@@ -10,7 +10,10 @@ import (
 	"golang.org/x/image/draw"
 )
 
-const previewThumbnailSize = 256
+const (
+	previewThumbnailSize = 640
+	previewCacheLimit    = 64
+)
 
 type cachedPreview struct {
 	source  ui.ImageSource
@@ -64,7 +67,7 @@ func (a *island) queuePreview(key string, load func() ui.ImageSource) *cachedPre
 	if a.previewJobs == nil {
 		return nil
 	}
-	if len(a.previews) >= 96 {
+	if len(a.previews) >= previewCacheLimit {
 		oldestKey := ""
 		oldestUse := ^uint64(0)
 		for key, entry := range a.previews {
