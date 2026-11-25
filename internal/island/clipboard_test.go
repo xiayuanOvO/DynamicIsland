@@ -242,7 +242,7 @@ func TestClipboardRecordsKeepOldEntriesAndNewestTenThousand(t *testing.T) {
 	}
 	a.openClipboard(true)
 	view := ui.NewTester(func(c *ui.Context) { a.clipboardView(c, true, nil) }, panelWidth, clipboardPanelHeight)
-	if !slices.Equal(a.clipboard.entries, entries[:clipboardPageSize]) || !a.clipboard.hasMore || !view.HasText("最新") || len(view.Texts()) > 60 {
+	if !slices.Equal(a.clipboard.entries, entries[:clipboardPageSize]) || !a.clipboard.hasMore || !view.HasText("最新") || len(view.Texts()) > 80 {
 		t.Fatal("the panel should read only the newest page and build only visible rows even with a full history")
 	}
 	a.loadMoreClipboardEntries()
@@ -691,5 +691,77 @@ func TestClipboardPinMovesToTopAndSurvivesLimit(t *testing.T) {
 	}
 	if len(a.clipboard.entries) == 0 || a.clipboard.entries[0].Pinned {
 		t.Fatalf("unpinning should clear the pinned flag: %+v", a.clipboard.entries[:min(3, len(a.clipboard.entries))])
+	}
+}
+
+func TestClipboardImagePreviewHeightAndThumbnailResolution(t *testing.T) {
+	if h := clipboardImagePreviewHeight(1920, 1080); h != clipboardImagePreviewMaxHeight {
+		t.Fatalf("expected 16:9 preview height %v, got %v", clipboardImagePreviewMaxHeight, h)
+	}
+	if h := clipboardImagePreviewHeight(1920, 100); h != clipboardImagePreviewMinHeight {
+		t.Fatalf("expected ultra-wide preview height %v, got %v", clipboardImagePreviewMinHeight, h)
+	}
+	if h := clipboardImagePreviewHeight(1920, 500); h <= clipboardImagePreviewMinHeight || h >= clipboardImagePreviewMaxHeight {
+		t.Fatalf("expected mid-wide preview height between %v and %v, got %v", clipboardImagePreviewMinHeight, clipboardImagePreviewMaxHeight, h)
+	}
+	if h := clipboardImagePreviewHeight(400, 800); h != clipboardImagePreviewMaxHeight {
+		t.Fatalf("expected portrait preview height %v, got %v", clipboardImagePreviewMaxHeight, h)
+	}
+	if h := clipboardImagePreviewHeight(0, 0); h != clipboardImagePreviewMinHeight {
+		t.Fatalf("expected fallback preview height %v, got %v", clipboardImagePreviewMinHeight, h)
+	}
+
+	large := image.NewNRGBA(image.Rect(0, 0, 1920, 1080))
+	thumb := clipboardThumbnail(large)
+	if b := thumb.Bounds(); b.Dx() != previewThumbnailSize || b.Dy() != previewThumbnailSize*1080/1920 {
+		t.Fatalf("expected large thumbnail %dx%d, got %dx%d", previewThumbnailSize, previewThumbnailSize*1080/1920, b.Dx(), b.Dy())
+	}
+	small := image.NewNRGBA(image.Rect(0, 0, 320, 180))
+	if b := clipboardThumbnail(small).Bounds(); b.Dx() != 320 || b.Dy() != 180 {
+		t.Fatalf("expected small image to keep original size 320x180, got %dx%d", b.Dx(), b.Dy())
+	}
+}
+
+func TestClipboardImageRowShowsLargePreview(t *testing.T) {
+	a := newTestClipboard(t, true, "普通文字")
+	bitmap := sampleClipboardPNG(t)
+	now := time.Now()
+	if !a.recordClipboard(transfer.New(transfer.NewItem(
+		transfer.Bytes(transfer.PNG, bitmap),
+		transfer.Bytes(transfer.Text, []byte("带说明的截图")),
+	)), now.Add(time.Second)) {
+		t.Fatal(a.clipboard.problem)
+	}
+	if !a.recordClipboard(transfer.New(transfer.NewItem(
+		transfer.Bytes(transfer.PNG, bitmap),
+	)), now.Add(2*time.Second)) {
+		t.Fatal(a.clipboard.problem)
+	}
+
+	a.openClipboard(false)
+	var copiedImage []byte
+	view := ui.NewTester(func(c *ui.Context) {
+		a.clipboardView(c, true, func(data transfer.Data) error {
+			var err error
+			copiedImage, err = data.Read(transfer.PNG)
+			return err
+		})
+	}, panelWidth, clipboardPanelHeight)
+
+	imgBtn, ok := view.Find("复制 图片 320 × 180")
+	if !ok {
+		t.Fatal("expected image entry to be visible")
+	}
+	if imgBtn.W < panelBodyWidth-10 || imgBtn.H < clipboardImagePreviewMaxHeight {
+		t.Fatalf("expected large image preview area, got %+v", imgBtn)
+	}
+	if !view.HasText("带说明的截图") {
+		t.Fatal("expected mixed image+text entry to show its text preview")
+	}
+	if err := view.Click("复制 图片 320 × 180"); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(copiedImage, bitmap) {
+		t.Fatal("clicking the image preview should copy the original PNG bytes")
 	}
 }
