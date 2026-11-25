@@ -64,6 +64,17 @@ func (c Cache) Size() (int64, error) {
 	return size, nil
 }
 
+func (c Cache) Delete(song Song) error {
+	if c.dir == "" {
+		return nil
+	}
+	err := os.Remove(c.path(song))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	return err
+}
+
 func (c Cache) Clear() error {
 	return os.RemoveAll(c.dir)
 }

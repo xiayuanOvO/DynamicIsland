@@ -498,6 +498,9 @@ func (a *island) menu(m *ui.Menu) {
 		if offset != 0 && m.Item("重置歌词偏移 ("+formatLyricOffset(offset)+")").Chosen() {
 			a.setLyricOffset(song, 0)
 		}
+		if m.Item("重新获取当前歌词").Chosen() {
+			a.refetchCurrentLyrics()
+		}
 		m.Separator()
 	}
 	if m.Item("回到屏幕顶部").Chosen() {

@@ -2,10 +2,15 @@ package island
 
 import (
 	"bytes"
+	"context"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"dynamicisland/internal/lyrics"
+	"dynamicisland/internal/nowplaying"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
@@ -245,5 +250,110 @@ func TestLyricScrollAdjustsToPlaybackDeadline(t *testing.T) {
 	veryShort.retarget(now, now, now.Add(time.Second), overflow)
 	if veryShort.start != now || veryShort.offset(now.Add(time.Second)) != lyricScrollMaxRate {
 		t.Fatal("when time is tight, scrolling should start immediately at the maximum speed")
+	}
+}
+
+func TestLyricsEmptyResultRetriesAfterTTLAndRefetchClearsCache(t *testing.T) {
+	dir := t.TempDir()
+	var calls atomic.Int32
+	applyCh := make(chan func(), 4)
+
+	a := &island{
+		statePath: filepath.Join(dir, "state.json"),
+		settings:  appSettings{ShowLyricTranslation: true},
+	}
+	a.lyrics.diskCache = lyrics.NewCache(dir)
+	a.lyrics.dispatch = func(fn func()) { applyCh <- fn }
+	a.lyrics.loadLyrics = func(_ context.Context, _ string, _ lyrics.Song) (lyrics.Lines, bool) {
+		n := calls.Add(1)
+		if n == 1 {
+			// Simulate transient network timeout / empty result on first attempt.
+			return nil, false
+		}
+		return lyrics.Lines{
+			{At: 0, Text: "Hello world", Translation: "你好世界"},
+			{At: 200, Text: "Next line", Translation: "下一句"},
+		}, true
+	}
+
+	view := ui.NewTester(func(c *ui.Context) {
+		a.updateLyrics(c, islandFrame{width: compactMediaWidth, height: idleCapsuleHeight}, compactMediaWidth, idleCapsuleHeight)
+	}, compactMediaWidth, idleCapsuleHeight)
+
+	a.media.track = nowplaying.Track{
+		Title: "Hello", Artist: "Tester", Duration: 240,
+		Position: 5, Rate: 1, Playing: true, Sampled: view.Now(),
+	}
+
+	// 1. First lookup returns empty (timeout).
+	view.Frame()
+	(<-applyCh)()
+	if calls.Load() != 1 {
+		t.Fatalf("expected call 1, got %d", calls.Load())
+	}
+	view.Frame()
+	if a.lyrics.rows[1] != "" {
+		t.Fatalf("expected no lyric after failed first lookup, got %q", a.lyrics.rows[1])
+	}
+
+	// 2. Within TTL cooldown, no retry should fire.
+	view.Advance(lyricEmptyRetryTTL / 2)
+	if calls.Load() != 1 {
+		t.Fatalf("should not retry before TTL expires, calls=%d", calls.Load())
+	}
+
+	// 3. After TTL expires, automatic retry fires and loads lyrics + translation.
+	view.Advance(lyricEmptyRetryTTL/2 + time.Second)
+	(<-applyCh)()
+	if calls.Load() != 2 {
+		t.Fatalf("expected automatic retry call 2, got %d", calls.Load())
+	}
+	view.Frame()
+	if a.lyrics.rows[1] != "Hello world" || a.lyrics.translation != "你好世界" {
+		t.Fatalf("expected recovered lyric + translation, got row=%q trans=%q", a.lyrics.rows[1], a.lyrics.translation)
+	}
+
+	// 4. Manual refetch clears disk & memory cache and triggers a fresh lookup.
+	a.refetchCurrentLyrics()
+	if size, err := a.lyrics.diskCache.Size(); err != nil || size != 0 {
+		t.Fatalf("refetch should delete current song disk cache, got size=%d err=%v", size, err)
+	}
+	view.Frame()
+	(<-applyCh)()
+	if calls.Load() != 3 {
+		t.Fatalf("expected refetch call 3, got %d", calls.Load())
+	}
+}
+
+func TestBilingualLyricOverlayFits16To28pxWithoutOverlapOrClipping(t *testing.T) {
+	anchor := mygo.Rectangle{X: 400, Y: 10, Width: 200, Height: 40}
+	area := mygo.Rectangle{X: 0, Y: 0, Width: 1280, Height: 800}
+	prevLine := "Previous lyric line"
+	currLine := strings.Repeat("Dreaming under the quiet sky, ", 3)
+	transLine := "在安静的夜空下做梦"
+	nextLine := "Next lyric line"
+
+	for _, fontSize := range []int{lyricMinFontSize, lyricDefaultFontSize, lyricMaxFontSize} {
+		bounds := lyricBoundsWithTranslation(anchor, area, dockNone, fontSize, true)
+		o := lyricOverlay{
+			rows:            [3]string{prevLine, currLine, nextLine},
+			translation:     transLine,
+			showTranslation: true,
+			style:           lyricStyle{FontSize: fontSize},
+		}
+		view := ui.NewTester(o.view, bounds.Width, bounds.Height)
+		prev, ok1 := view.Find(prevLine)
+		curr, ok2 := view.Find(currLine)
+		trans, ok3 := view.Find(transLine)
+		next, ok4 := view.Find(nextLine)
+		if !ok1 || !ok2 || !ok3 || !ok4 {
+			t.Fatalf("fontSize=%d: missing bilingual lines: prev=%v curr=%v trans=%v next=%v", fontSize, ok1, ok2, ok3, ok4)
+		}
+		if prev.Y < 0 || next.Y+next.H > float32(bounds.Height) {
+			t.Fatalf("fontSize=%d: clipped vertically inside height=%d: prev=%+v next=%+v", fontSize, bounds.Height, prev, next)
+		}
+		if prev.Y+prev.H > curr.Y+1 || curr.Y+curr.H > trans.Y+1 || trans.Y+trans.H > next.Y+1 {
+			t.Fatalf("fontSize=%d: overlapping bilingual lines: prev=%+v curr=%+v trans=%+v next=%+v", fontSize, prev, curr, trans, next)
+		}
 	}
 }

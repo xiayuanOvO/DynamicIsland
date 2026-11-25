@@ -64,3 +64,65 @@ func TestNetEaseLoadsLyricsForTitleVariant(t *testing.T) {
 		t.Errorf("lyrics at 1:52 = %q", text)
 	}
 }
+
+func TestSplitTitleArtistCandidates(t *testing.T) {
+	candidates := splitTitleArtistCandidates(Song{Title: "周杰伦 - 晴天", Artist: "", Duration: 269})
+	if len(candidates) != 2 {
+		t.Fatalf("expected 2 candidates, got %+v", candidates)
+	}
+	if candidates[0].Artist != "周杰伦" || candidates[0].Title != "晴天" {
+		t.Fatalf("primary candidate = %+v, want Artist=周杰伦 Title=晴天", candidates[0])
+	}
+	if candidates[1].Artist != "晴天" || candidates[1].Title != "周杰伦" {
+		t.Fatalf("secondary candidate = %+v, want Artist=晴天 Title=周杰伦", candidates[1])
+	}
+	emDash := splitTitleArtistCandidates(Song{Title: "Aimer — Ref:rain"})
+	if len(emDash) != 2 || emDash[0].Artist != "Aimer" || emDash[0].Title != "Ref:rain" {
+		t.Fatalf("em-dash split = %+v", emDash)
+	}
+	if got := splitTitleArtistCandidates(Song{Title: "纯歌名无分隔符"}); len(got) != 0 {
+		t.Fatalf("expected no candidates without separator, got %+v", got)
+	}
+}
+
+func TestNetEaseMergesBilingualTranslationAndCacheDelete(t *testing.T) {
+	song := Song{Title: "Lemon", Artist: "米津玄师", Duration: 255}
+	client := &http.Client{Transport: lyricTransport(func(r *http.Request) (*http.Response, error) {
+		var body string
+		switch r.URL.Path {
+		case "/api/search/get/web":
+			body = `{"code":200,"result":{"songs":[{"id":99,"name":"Lemon","duration":255000,"album":{"name":"Lemon"},"artists":[{"name":"米津玄师"}]}]}}`
+		case "/api/song/lyric":
+			if tv := r.URL.Query().Get("tv"); tv != "1" {
+				t.Fatalf("expected tv=1 to request translation lyrics, got %q", tv)
+			}
+			body = `{"code":200,"lrc":{"lyric":"[00:05.00]夢ならばどれほどよかったでしょう"},"tlyric":{"lyric":"[00:05.05]如果這是一場夢該有多好"}}`
+		default:
+			t.Fatalf("unexpected query: %s", r.URL)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+
+	lines := searchNetEase(t.Context(), client, song).Simplified()
+	rows, idx, _ := lines.Surrounding(6)
+	if rows[1] != "夢ならばどれほどよかったでしょう" {
+		t.Fatalf("Japanese original line should be preserved, got %q", rows[1])
+	}
+	if tr := lines.TranslationAt(idx); tr != "如果这是一场梦该有多好" {
+		t.Fatalf("translation should be merged and simplified, got %q", tr)
+	}
+
+	cache := NewCache(t.TempDir())
+	if err := cache.Save(song, lines); err != nil {
+		t.Fatal(err)
+	}
+	if size, err := cache.Size(); err != nil || size == 0 {
+		t.Fatalf("expected non-empty cache, got size=%d err=%v", size, err)
+	}
+	if err := cache.Delete(song); err != nil {
+		t.Fatal(err)
+	}
+	if size, err := cache.Size(); err != nil || size != 0 {
+		t.Fatalf("expected cache to be empty after Delete, got size=%d err=%v", size, err)
+	}
+}

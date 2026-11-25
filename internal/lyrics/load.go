@@ -45,14 +45,57 @@ func (c Cache) Load(ctx context.Context, folder string, song Song) (lines Lines,
 			cachedFallback = cached
 		}
 	}
-	if song.Artist == "" || ctx.Err() != nil {
+	if ctx.Err() != nil {
 		return cachedFallback, false
 	}
-	lines = loadOnline(ctx, http.DefaultClient, song)
-	if len(lines) == 0 && len(cachedFallback) > 0 {
+	candidates := splitTitleArtistCandidates(song)
+	if len(candidates) == 0 {
 		return cachedFallback, false
 	}
-	return lines, len(lines) > 0
+	for _, candidate := range candidates {
+		if ctx.Err() != nil {
+			break
+		}
+		if found := loadOnline(ctx, http.DefaultClient, candidate); len(found) > 0 {
+			return found, true
+		}
+	}
+	if len(cachedFallback) > 0 {
+		return cachedFallback, false
+	}
+	return nil, false
+}
+
+// splitTitleArtistCandidates returns search candidates for a song. When Artist
+// is empty and Title contains a standard separator (e.g. "Artist - Title"), it
+// splits into (Artist, Title) and (Title, Artist) candidates.
+func splitTitleArtistCandidates(song Song) []Song {
+	if strings.TrimSpace(song.Artist) != "" {
+		return []Song{song}
+	}
+	title := strings.TrimSpace(song.Title)
+	if title == "" {
+		return nil
+	}
+	for _, sep := range []string{" - ", " — ", " – ", "－", "—", "–", "-"} {
+		left, right, ok := strings.Cut(title, sep)
+		if !ok {
+			continue
+		}
+		left, right = strings.TrimSpace(left), strings.TrimSpace(right)
+		if left == "" || right == "" {
+			continue
+		}
+		primary := song
+		primary.Artist, primary.Title = left, right
+		secondary := song
+		secondary.Artist, secondary.Title = right, left
+		if strings.EqualFold(left, right) {
+			return []Song{primary}
+		}
+		return []Song{primary, secondary}
+	}
+	return nil
 }
 
 func containsHan(s string) bool {

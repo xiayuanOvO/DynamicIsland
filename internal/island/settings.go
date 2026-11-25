@@ -32,8 +32,9 @@ type appSettings struct {
 	Theme            int              `json:"theme,omitempty"`
 	Mode             int              `json:"waveColorMode"`
 	Color            ui.Color         `json:"waveColor"`
-	HideLyrics       bool             `json:"hideLyrics,omitempty"`
-	LyricTransition  int              `json:"lyricTransition,omitempty"`
+	HideLyrics           bool                `json:"hideLyrics,omitempty"`
+	ShowLyricTranslation bool                `json:"showLyricTranslation,omitempty"`
+	LyricTransition      int                 `json:"lyricTransition,omitempty"`
 	LyricStyle       lyricStyle       `json:"lyricStyle,omitzero"`
 	WeatherCity      weatherCity      `json:"weatherCity,omitzero"`
 	WeatherSource    int              `json:"weatherSource,omitempty"`
