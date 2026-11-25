@@ -88,26 +88,14 @@ func TestDarkIdleCapsuleHasLightEyes(t *testing.T) {
 	}
 }
 
-func TestIdleFaceNewExpressionsAndCatchlight(t *testing.T) {
+func TestIdleFaceNewExpressions(t *testing.T) {
 	const scale = 4
 	eye := color.RGBA{48, 48, 48, 255}
 	background := color.RGBA{240, 240, 240, 255}
-
-	// 1. Neutral open eye includes subtle upper-right catchlight brighter than eye fill.
 	a := island{}
 	a.shownFrame = a.targetFrame()
-	neutralImg := ui.Render(func(c *ui.Context) {
-		c.Root().Background(ui.RGB(240, 240, 240))
-		now := c.Now()
-		a.face = idleFaceState{mood: moodNeutral, moodAt: now.Add(-time.Second), blinkAt: now.Add(time.Second)}
-		a.header(c, 0)
-	}, int(a.shownFrame.width), idleCapsuleHeight, scale)
-	glint := neutralImg.RGBAAt(20*scale+1, 17*scale)
-	if glint.R <= eye.R+40 {
-		t.Fatalf("expected visible eye catchlight in neutral open eye, got %v", glint)
-	}
 
-	// 2. Wink: left eye stays open at center (19, 20), right eye squints upward (31, 20 clear, 31, 16 filled).
+	// 1. Wink: left eye stays open at center (19, 20), right eye squints upward (31, 20 clear, 31, 16 filled).
 	winkImg := ui.Render(func(c *ui.Context) {
 		c.Root().Background(ui.RGB(240, 240, 240))
 		now := c.Now()

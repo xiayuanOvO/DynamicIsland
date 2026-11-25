@@ -287,24 +287,17 @@ func paintIdleFaceWithEffects(p *ui.Painter, r ui.Rect, mood idleMood, amount, e
 		radiusX := float32(3) + 0.5*blinkSquash
 		upper, lower := eyeHeight/2, eyeHeight/2
 		var lowerCurve float32
-		squinted := false
 
 		if hoverSmile > 0.01 {
 			upper -= eyeHeight * 0.14 * hoverSmile
 			lower -= eyeHeight * 0.62 * hoverSmile
 			lowerCurve += eyeHeight * 0.19 * hoverSmile
-			if hoverSmile > 0.45 {
-				squinted = true
-			}
 		} else {
 			switch mood {
 			case moodSleepy:
 				upper -= eyeHeight * 0.445 * amount
 				lower -= eyeHeight * 0.27 * amount
 				y += 2 * amount
-				if amount > 0.4 {
-					squinted = true
-				}
 			case moodBored:
 				upper -= eyeHeight * (0.23 + 0.16*float32(index)) * amount
 				x -= 0.8 * amount
@@ -313,9 +306,6 @@ func paintIdleFaceWithEffects(p *ui.Painter, r ui.Rect, mood idleMood, amount, e
 				lower -= eyeHeight * 0.62 * amount
 				// Lift the bottom through the center while keeping the tips rounded.
 				lowerCurve = eyeHeight * 0.19 * amount
-				if amount > 0.4 {
-					squinted = true
-				}
 			case moodLooking:
 				x += gaze.X * 2.5 * amount
 				y += gaze.Y * 2.0 * amount
@@ -325,9 +315,6 @@ func paintIdleFaceWithEffects(p *ui.Painter, r ui.Rect, mood idleMood, amount, e
 					upper -= eyeHeight * 0.16 * amount
 					lower -= eyeHeight * 0.66 * amount
 					lowerCurve = eyeHeight * 0.20 * amount
-					if amount > 0.35 {
-						squinted = true
-					}
 				} else {
 					y -= 0.4 * amount
 					radiusX += 0.25 * amount
@@ -372,14 +359,5 @@ func paintIdleFaceWithEffects(p *ui.Painter, r ui.Rect, mood idleMood, amount, e
 			CubeTo(x-handleX, bottom, left, lowerY+lowerSide, left, lowerY).
 			Close()
 		p.FillPath(&eye, eyeColor)
-
-		// Subtle eye catchlight on dark eyes when open for extra liveliness.
-		if !p.Theme().Dark && !squinted && upper+lower >= 8.5 {
-			gx := x + 1.15 + gaze.X*0.25
-			gy := y - upper*0.42 + gaze.Y*0.25
-			var glint ui.Path
-			glint.Circle(gx, gy, 0.9)
-			p.FillPath(&glint, white.Alpha(0.72))
-		}
 	}
 }
