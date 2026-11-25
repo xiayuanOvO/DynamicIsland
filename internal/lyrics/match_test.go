@@ -64,3 +64,36 @@ func TestNetEaseLoadsLyricsForTitleVariant(t *testing.T) {
 		t.Errorf("lyrics at 1:52 = %q", text)
 	}
 }
+
+func TestMatchScoreAndLoadOnlineTraditionalChineseToSimplified(t *testing.T) {
+	song := Song{Title: "再見太難", Artist: "利得彙", Album: "再見太難", Duration: 288}
+	if score := matchScore(song, "再见太难", []string{"利得汇"}, "再见太难", 288.48); math.IsInf(score, 1) || score > 1 {
+		t.Fatalf("expected Traditional song to match Simplified candidate, got score %v", score)
+	}
+
+	var queries []string
+	client := &http.Client{Transport: lyricTransport(func(r *http.Request) (*http.Response, error) {
+		switch r.URL.Host {
+		case "music.163.com":
+			if r.URL.Path == "/api/search/get/web" {
+				q := r.URL.Query().Get("s")
+				queries = append(queries, q)
+				if q == "再见太难 利得汇" {
+					body := `{"code":200,"result":{"songs":[{"id":42,"name":"再见太难","duration":288480,"album":{"name":"再见太难"},"artists":[{"name":"利得汇"}]}]}}`
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"code":200,"result":{"songs":[]}}`))}, nil
+			}
+			if r.URL.Path == "/api/song/lyric" {
+				body := `{"code":200,"lrc":{"lyric":"[00:10.00]再见太难"}}`
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+			}
+		}
+		return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(""))}, nil
+	})}
+
+	lines := loadOnline(t.Context(), client, song)
+	if text, _ := lines.Current(12); text != "再见太难" {
+		t.Fatalf("expected Simplified fallback query to load lyrics, got %q (queries=%v)", text, queries)
+	}
+}

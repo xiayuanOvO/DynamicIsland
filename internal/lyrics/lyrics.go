@@ -27,6 +27,19 @@ var simplifiedChinese = sync.OnceValue(func() *gocc.Converter {
 	return converter
 })
 
+func simplifyText(s string) string {
+	if s == "" || strings.ContainsFunc(s, func(r rune) bool {
+		return unicode.In(r, unicode.Hiragana, unicode.Katakana)
+	}) {
+		return s
+	}
+	converter := simplifiedChinese()
+	if converter == nil {
+		return s
+	}
+	return converter.Convert(s)
+}
+
 // Simplified returns display lyrics without changing the source lines.
 func (l Lines) Simplified() Lines {
 	if len(l) == 0 {

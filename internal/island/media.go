@@ -112,7 +112,7 @@ func (a *island) maybeLoadArtwork() {
 	m.artworkLoading = true
 	cacheDir := m.artworkCacheDir
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		data := load(ctx)
 		cover, color := decodeArtwork(data)
@@ -139,7 +139,7 @@ func (a *island) applyMediaTrack(track nowplaying.Track, cover ui.ImageSource, c
 		m.catalogDuration = 0
 		if track.Duration <= 0 && track.IsNetEase() && track.Artist != "" {
 			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				defer cancel()
 				duration := lyrics.NetEaseDuration(ctx, lyrics.Song{Title: track.Title, Artist: track.Artist, Album: track.Album})
 				if duration > 0 {
