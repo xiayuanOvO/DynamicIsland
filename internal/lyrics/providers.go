@@ -33,6 +33,11 @@ func NetEaseDuration(ctx context.Context, song Song) float64 {
 		return 0
 	}
 	_, duration := findNetEaseTrack(ctx, http.DefaultClient, song)
+	if duration == 0 {
+		if simplified := simplifySong(song); simplified != song {
+			_, duration = findNetEaseTrack(ctx, http.DefaultClient, simplified)
+		}
+	}
 	return duration
 }
 

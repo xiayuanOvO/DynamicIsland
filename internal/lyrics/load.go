@@ -84,6 +84,21 @@ func lyricsMatchSongLanguage(song Song, lines Lines) bool {
 	return false
 }
 
+func simplifySong(song Song) Song {
+	song.Title = simplifyText(song.Title)
+	song.Artist = simplifyText(song.Artist)
+	song.Album = simplifyText(song.Album)
+	return song
+}
+
+func sameText(a, b string) bool {
+	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+	if strings.EqualFold(a, b) {
+		return true
+	}
+	return strings.EqualFold(simplifyText(a), simplifyText(b))
+}
+
 func loadOnline(ctx context.Context, client *http.Client, song Song) Lines {
 	sources := []func(context.Context, *http.Client, Song) Lines{
 		func(ctx context.Context, client *http.Client, song Song) Lines {
@@ -93,25 +108,31 @@ func loadOnline(ctx context.Context, client *http.Client, song Song) Lines {
 		searchQQ,
 		searchKugou,
 	}
+	variants := []Song{song}
+	if simplified := simplifySong(song); simplified != song {
+		variants = append(variants, simplified)
+	}
 	var fallback Lines
-	for _, source := range sources {
-		attempt, cancel := context.WithTimeout(ctx, 3*time.Second)
-		lines := source(attempt, client, song)
-		cancel()
-		if ctx.Err() != nil {
-			if len(lines) > 0 && lyricsMatchSongLanguage(song, lines) {
+	for _, query := range variants {
+		for _, source := range sources {
+			attempt, cancel := context.WithTimeout(ctx, 3*time.Second)
+			lines := source(attempt, client, query)
+			cancel()
+			if ctx.Err() != nil {
+				if len(lines) > 0 && lyricsMatchSongLanguage(song, lines) {
+					return lines
+				}
+				return fallback
+			}
+			if len(lines) == 0 {
+				continue
+			}
+			if lyricsMatchSongLanguage(song, lines) {
 				return lines
 			}
-			return fallback
-		}
-		if len(lines) == 0 {
-			continue
-		}
-		if lyricsMatchSongLanguage(song, lines) {
-			return lines
-		}
-		if len(fallback) == 0 {
-			fallback = lines
+			if len(fallback) == 0 {
+				fallback = lines
+			}
 		}
 	}
 	return fallback
@@ -147,22 +168,22 @@ func matchScore(song Song, title string, artists []string, album string, duratio
 			return math.Inf(1)
 		}
 	}
-	sameAlbum := song.Album != "" && strings.EqualFold(strings.TrimSpace(album), song.Album)
+	sameAlbum := song.Album != "" && sameText(album, song.Album)
 	sameRelease := sameAlbum && song.Duration > 0 && duration > 0 && difference <= 2
 	artistScore := math.Inf(1)
 	for _, artist := range artists {
-		if strings.EqualFold(strings.TrimSpace(artist), song.Artist) {
+		if sameText(artist, song.Artist) {
 			artistScore = 0
 			break
 		}
 	}
-	if !strings.EqualFold(strings.TrimSpace(title), song.Title) {
+	if !sameText(title, song.Title) {
 		if artistScore != 0 || !sameRelease {
 			return math.Inf(1)
 		}
 		playing, playingLanguage := comparableTitle(song.Title)
 		candidate, candidateLanguage := comparableTitle(title)
-		if !strings.EqualFold(playing, candidate) || (playingLanguage != "" && candidateLanguage != "" && playingLanguage != candidateLanguage) {
+		if !sameText(playing, candidate) || (playingLanguage != "" && candidateLanguage != "" && playingLanguage != candidateLanguage) {
 			return math.Inf(1)
 		}
 		return 12 + difference // Prefer an exact title when both versions match.

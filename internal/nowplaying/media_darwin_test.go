@@ -17,6 +17,8 @@ func TestReadKeepsSystemTimelineWithArtworkFallback(t *testing.T) {
 	}{
 		{"Music with no artwork", "com.apple.Music", "", true},
 		{"Music with artwork", "com.apple.Music", "Y292ZXI=", false},
+		{"Spotify with no artwork", "com.spotify.client", "", true},
+		{"Spotify with artwork", "com.spotify.client", "Y292ZXI=", false},
 		{"other app with no artwork", "com.example.player", "", false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -44,6 +46,31 @@ func TestReadKeepsSystemTimelineWithArtworkFallback(t *testing.T) {
 				t.Errorf("artwork bytes = %d, fallback available = %v", len(track.Artwork), track.ArtworkLoader != nil)
 			}
 		})
+	}
+}
+
+func TestSpotifyArtworkLoaderDownloadsHTTPSArtwork(t *testing.T) {
+	origURL := fetchSpotifyArtworkURL
+	origDownload := downloadArtworkURL
+	t.Cleanup(func() {
+		fetchSpotifyArtworkURL = origURL
+		downloadArtworkURL = origDownload
+	})
+
+	var gotTitle, gotArtist, gotURL string
+	fetchSpotifyArtworkURL = func(_ context.Context, title, artist string) string {
+		gotTitle, gotArtist = title, artist
+		return "https://i.scdn.co/image/example"
+	}
+	downloadArtworkURL = func(_ context.Context, rawURL string) []byte {
+		gotURL = rawURL
+		return []byte("jpeg-bytes")
+	}
+
+	loader := spotifyArtworkLoader(Track{Source: "com.spotify.client", Title: "再見太難", Artist: "利得彙"})
+	data := loader(t.Context())
+	if gotTitle != "再見太難" || gotArtist != "利得彙" || gotURL != "https://i.scdn.co/image/example" || string(data) != "jpeg-bytes" {
+		t.Fatalf("unexpected loader result: title=%q artist=%q url=%q data=%q", gotTitle, gotArtist, gotURL, data)
 	}
 }
 

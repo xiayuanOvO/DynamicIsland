@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"net/http"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -114,6 +115,9 @@ func Read(ctx context.Context, adapter string, withArtwork bool) (Track, error) 
 
 func resolveDarwinTrack(ctx context.Context, track Track, hasTimeline bool) Track {
 	isMusic := track.Source == "com.apple.Music"
+	if track.Source == "com.spotify.client" && track.Title != "" && len(track.Artwork) == 0 {
+		track.ArtworkLoader = spotifyArtworkLoader(track)
+	}
 	if track.Title != "" && track.Playing && (!isMusic || hasTimeline) {
 		if isMusic && len(track.Artwork) == 0 {
 			track.ArtworkLoader = musicArtworkLoader("", track)
@@ -268,6 +272,61 @@ func killProcessGroup(cmd *exec.Cmd) {
 	}
 	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 	_ = cmd.Process.Kill()
+}
+
+const spotifyArtworkScript = `on run argv
+	if application id "com.spotify.client" is not running then return ""
+	tell application id "com.spotify.client"
+		set selectedTrack to current track
+		if name of selectedTrack is not item 1 of argv then return ""
+		if artist of selectedTrack is not item 2 of argv then return ""
+		return artwork url of selectedTrack
+	end tell
+end run`
+
+var fetchSpotifyArtworkURL = func(ctx context.Context, title, artist string) string {
+	cmd := exec.CommandContext(ctx, "/usr/bin/osascript", "-", title, artist)
+	cmd.Stdin = strings.NewReader(spotifyArtworkScript)
+	data, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
+}
+
+var downloadArtworkURL = func(ctx context.Context, rawURL string) []byte {
+	if !strings.HasPrefix(rawURL, "https://") {
+		return nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil
+	}
+	const maxBytes = 8 << 20
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil || len(data) == 0 || len(data) > maxBytes {
+		return nil
+	}
+	return data
+}
+
+func spotifyArtworkLoader(track Track) func(context.Context) []byte {
+	title, artist := track.Title, track.Artist
+	return func(ctx context.Context) []byte {
+		rawURL := fetchSpotifyArtworkURL(ctx, title, artist)
+		if rawURL == "" {
+			return nil
+		}
+		return downloadArtworkURL(ctx, rawURL)
+	}
 }
 
 func musicArtworkLoader(persistentID string, track Track) func(context.Context) []byte {
