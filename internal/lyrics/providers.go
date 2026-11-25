@@ -75,15 +75,16 @@ func searchNetEase(ctx context.Context, client *http.Client, song Song) Lines {
 		return nil
 	}
 
-	params := url.Values{"id": {strconv.FormatInt(id, 10)}, "lv": {"1"}, "kv": {"1"}, "tv": {"-1"}}
+	params := url.Values{"id": {strconv.FormatInt(id, 10)}, "lv": {"1"}, "kv": {"1"}, "tv": {"1"}}
 	var lyrics struct {
-		Code int
-		LRC  struct{ Lyric string }
+		Code   int
+		LRC    struct{ Lyric string }
+		TLyric struct{ Lyric string } `json:"tlyric"`
 	}
 	if !fetchJSON(ctx, client, netEaseHost+"/api/song/lyric?"+params.Encode(), netEaseHost+"/", nil, &lyrics) || lyrics.Code != 200 {
 		return nil
 	}
-	return Parse(lyrics.LRC.Lyric)
+	return MergeTranslation(Parse(lyrics.LRC.Lyric), Parse(lyrics.TLyric.Lyric))
 }
 
 func searchQQ(ctx context.Context, client *http.Client, song Song) Lines {
@@ -137,6 +138,7 @@ func searchQQ(ctx context.Context, client *http.Client, song Song) Lines {
 	var lyrics struct {
 		Code  int
 		Lyric string
+		Trans string `json:"trans"`
 	}
 	if !fetchJSON(ctx, client, "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?"+params.Encode(), referer, nil, &lyrics) || lyrics.Code != 0 {
 		return nil
@@ -145,7 +147,13 @@ func searchQQ(ctx context.Context, client *http.Client, song Song) Lines {
 	if err != nil {
 		return nil
 	}
-	return Parse(html.UnescapeString(string(text)))
+	base := Parse(html.UnescapeString(string(text)))
+	if lyrics.Trans != "" {
+		if transBytes, err := base64.StdEncoding.DecodeString(lyrics.Trans); err == nil {
+			base = MergeTranslation(base, Parse(html.UnescapeString(string(transBytes))))
+		}
+	}
+	return base
 }
 
 func searchKugou(ctx context.Context, client *http.Client, song Song) Lines {

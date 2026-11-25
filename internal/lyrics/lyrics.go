@@ -13,8 +13,9 @@ import (
 )
 
 type Line struct {
-	At   float64
-	Text string
+	At          float64
+	Text        string
+	Translation string `json:"Translation,omitempty"`
 }
 
 type Lines []Line
@@ -52,14 +53,64 @@ func (l Lines) Simplified() Lines {
 	result := slices.Clone(l)
 	for i, line := range result {
 		// Preserve Japanese lines that contain kana and share kanji with Chinese.
-		if strings.ContainsFunc(line.Text, func(r rune) bool {
+		if !strings.ContainsFunc(line.Text, func(r rune) bool {
 			return unicode.In(r, unicode.Hiragana, unicode.Katakana)
 		}) {
-			continue
+			result[i].Text = converter.Convert(line.Text)
 		}
-		result[i].Text = converter.Convert(line.Text)
+		if line.Translation != "" && !strings.ContainsFunc(line.Translation, func(r rune) bool {
+			return unicode.In(r, unicode.Hiragana, unicode.Katakana)
+		}) {
+			result[i].Translation = converter.Convert(line.Translation)
+		}
 	}
 	return result
+}
+
+// MergeTranslation attaches translated lyric lines to base lines with matching timestamps.
+func MergeTranslation(base, translation Lines) Lines {
+	if len(base) == 0 || len(translation) == 0 {
+		return base
+	}
+	const tolerance = 0.15
+	result := slices.Clone(base)
+	ti := 0
+	for i, line := range result {
+		if strings.TrimSpace(line.Text) == "" {
+			continue
+		}
+		for ti < len(translation) && translation[ti].At < line.At-tolerance {
+			ti++
+		}
+		bestIdx := -1
+		bestDiff := tolerance + 1
+		for j := ti; j < len(translation) && translation[j].At <= line.At+tolerance; j++ {
+			t := strings.TrimSpace(translation[j].Text)
+			if t == "" || strings.EqualFold(t, strings.TrimSpace(line.Text)) {
+				continue
+			}
+			diff := translation[j].At - line.At
+			if diff < 0 {
+				diff = -diff
+			}
+			if diff < bestDiff {
+				bestDiff = diff
+				bestIdx = j
+			}
+		}
+		if bestIdx >= 0 {
+			result[i].Translation = strings.TrimSpace(translation[bestIdx].Text)
+		}
+	}
+	return result
+}
+
+// TranslationAt returns the translation for the line at index, if any.
+func (l Lines) TranslationAt(index int) string {
+	if index < 0 || index >= len(l) {
+		return ""
+	}
+	return l[index].Translation
 }
 
 func Parse(text string) Lines {

@@ -462,7 +462,7 @@ func TestClearLyricCacheFromSettings(t *testing.T) {
 	if err := cache.Save(song, lines); err != nil {
 		t.Fatal(err)
 	}
-	a := island{lyrics: lyricOverlay{diskCache: cache, cache: map[lyrics.Song]lyrics.Lines{song: lines, other: lines}, song: song}}
+	a := island{lyrics: lyricOverlay{diskCache: cache, cache: map[lyrics.Song]lyricCacheEntry{song: {lines: lines}, other: {lines: lines}}, song: song}}
 	a.refreshLyricCacheSize()
 	a.settingsPage = settingsPageMedia
 	view := ui.NewTester(a.settingsView, settingsWidth, settingsHeight)
@@ -470,7 +470,7 @@ func TestClearLyricCacheFromSettings(t *testing.T) {
 	if !view.HasText("< 0.01 MB") {
 		t.Fatalf("expected small cache size in MB: %v", view.Texts())
 	}
-	for range 12 {
+	for range 14 {
 		if view.Focused("清理缓存") {
 			break
 		}
@@ -487,7 +487,7 @@ func TestClearLyricCacheFromSettings(t *testing.T) {
 	if announced := view.Announcements(); !slices.Contains(announced, "歌词缓存已清理") {
 		t.Fatalf("clear result was not announced: %v", announced)
 	}
-	if got := a.lyrics.cache[song]; len(got) != len(lines) || len(a.lyrics.cache) != 1 {
+	if got := a.lyrics.cache[song]; len(got.lines) != len(lines) || len(a.lyrics.cache) != 1 {
 		t.Fatalf("clearing did not preserve only the current lyrics: %v", a.lyrics.cache)
 	}
 	if size, err := cache.Size(); err != nil || size != 0 {
