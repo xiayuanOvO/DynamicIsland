@@ -17,10 +17,10 @@ func TestSimplifiedLyrics(t *testing.T) {
 	want := slices.Clone(original)
 	want[0].Text = "风把头发吹乱了，Hello! 🎵"
 	want[1].Text = "乾隆年间的干燥花"
-	if got := source.Simplified(); !slices.Equal(got, want) {
+	if got := source.Simplified(); !slices.EqualFunc(got, want, Line.Equal) {
 		t.Fatalf("Simplified() = %v, want %v", got, want)
 	}
-	if !slices.Equal(source, original) {
+	if !slices.EqualFunc(source, original, Line.Equal) {
 		t.Fatalf("Simplified() changed the source lyrics: %v", source)
 	}
 }

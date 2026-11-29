@@ -26,7 +26,7 @@ func TestCachePersistsLyricsWithoutNetwork(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if got, downloaded := cache.Load(ctx, "", song); downloaded || !slices.Equal(got, want) {
+	if got, downloaded := cache.Load(ctx, "", song); downloaded || !slices.EqualFunc(got, want, Line.Equal) {
 		t.Fatalf("offline cache returned %v, downloaded = %v", got, downloaded)
 	}
 	other := song
@@ -43,7 +43,7 @@ func TestCachePersistsLyricsWithoutNetwork(t *testing.T) {
 		t.Fatal(err)
 	}
 	local := Lines{{At: 14, Text: "云散了"}}
-	if got, downloaded := cache.Load(ctx, folder, song); downloaded || !slices.Equal(got, local) {
+	if got, downloaded := cache.Load(ctx, folder, song); downloaded || !slices.EqualFunc(got, local, Line.Equal) {
 		t.Fatalf("lookup with manual lyrics returned %v, downloaded = %v", got, downloaded)
 	}
 	if err := cache.Clear(); err != nil {
@@ -55,7 +55,7 @@ func TestCachePersistsLyricsWithoutNetwork(t *testing.T) {
 	if got, _ := cache.Load(ctx, "", song); len(got) != 0 {
 		t.Fatalf("cleared cache still has lyrics: %v", got)
 	}
-	if got, _ := cache.Load(ctx, folder, song); !slices.Equal(got, local) {
+	if got, _ := cache.Load(ctx, folder, song); !slices.EqualFunc(got, local, Line.Equal) {
 		t.Fatalf("clearing affected manually added lyrics: %v", got)
 	}
 }

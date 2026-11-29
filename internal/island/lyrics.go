@@ -74,12 +74,17 @@ type lyricOverlay struct {
 	song            lyrics.Song
 	index           int
 	rows            [3]string
+	words           []lyrics.Word
 	translation     string
 	prevTranslation string
 	showTranslation bool
 	outgoing        string
 	currentSince    time.Time
 	lineEndsAt      time.Time
+	sampledAt       time.Time
+	sampledPos      float64
+	playRate        float64
+	lyricOffset     float64
 	scroll          lyricScroll
 	previousOffset  float32
 	transitionAt    time.Time
@@ -103,6 +108,7 @@ func (a *island) refetchCurrentLyrics() {
 	overlay.loading = false
 	overlay.index = -1
 	overlay.rows = [3]string{}
+	overlay.words = nil
 	overlay.translation = ""
 	overlay.prevTranslation = ""
 	overlay.outgoing = ""
@@ -120,10 +126,13 @@ func (a *island) updateLyrics(c *ui.Context, frame islandFrame, width, height in
 	var song lyrics.Song
 	index := -1
 	var rows [3]string
+	var words []lyrics.Word
 	var translation string
 	var anchor mygo.Rectangle
 	var side dockSide
 	var lineEndsAt time.Time
+	var sampledAt time.Time
+	var sampledPos, playRate, lyricOffset float64
 	if !a.settings.HideLyrics && (a.win == nil || a.win.IsVisible()) && track.Playing && track.Title != "" && track.HasPosition() {
 		song = lyrics.Song{
 			Title: strings.TrimSpace(track.Title), Artist: strings.TrimSpace(track.Artist),
@@ -187,6 +196,10 @@ func (a *island) updateLyrics(c *ui.Context, frame islandFrame, width, height in
 			position := track.Elapsed(now) + offset
 			var next float64
 			rows, index, next = lines.Surrounding(position)
+			if line, ok := lines.LineAt(index); ok {
+				words = line.Words
+			}
+			sampledAt, sampledPos, playRate, lyricOffset = track.Sampled, track.Position, track.Rate, offset
 			if a.settings.ShowLyricTranslation {
 				translation = lines.TranslationAt(index)
 			}
@@ -217,7 +230,9 @@ func (a *island) updateLyrics(c *ui.Context, frame islandFrame, width, height in
 	if transitionChanged {
 		overlay.transition, overlay.transitionAt = transition, time.Time{}
 	}
-	if song != overlay.song || index != overlay.index || rows != overlay.rows || translation != overlay.translation {
+	overlay.sampledAt, overlay.sampledPos, overlay.playRate, overlay.lyricOffset = sampledAt, sampledPos, playRate, lyricOffset
+	wordsChanged := len(words) != len(overlay.words) || (len(words) > 0 && (words[0] != overlay.words[0] || words[len(words)-1] != overlay.words[len(overlay.words)-1]))
+	if song != overlay.song || index != overlay.index || rows != overlay.rows || translation != overlay.translation || wordsChanged {
 		// Start from settled rows when advancing to the next visible line of the same song.
 		if !transitionChanged && transition != lyricTransitionNone && !c.Preferences().ReduceMotion &&
 			song == overlay.song && index == overlay.index+1 && overlay.rows[1] != "" && rows[1] != "" &&
@@ -231,7 +246,7 @@ func (a *island) updateLyrics(c *ui.Context, frame islandFrame, width, height in
 		}
 		overlay.currentSince = now
 		overlay.scroll = lyricScroll{}
-		overlay.song, overlay.index, overlay.rows, overlay.translation = song, index, rows, translation
+		overlay.song, overlay.index, overlay.rows, overlay.words, overlay.translation = song, index, rows, words, translation
 	} else if !transitionChanged && !styleChanged && !showTranslationChanged && anchor == overlay.anchor && side == overlay.side && lineEndsAt.Equal(overlay.lineEndsAt) {
 		return
 	}
@@ -435,6 +450,41 @@ func (o *lyricOverlay) view(c *ui.Context) {
 					continue
 				}
 			}
+			if i == 2 && !reduceMotion && len(o.words) > 0 && !wrapped {
+				pos := o.positionAt(now)
+				lineW, _ := c.MeasureText(0, ui.Span{Text: line, Size: size, Weight: weight})
+				lineW = min(textWidth, max(1, lineW))
+				fillW := wordFillWidth(line, o.words, pos, func(s string) float32 {
+					w, _ := c.MeasureText(0, ui.Span{Text: s, Size: size, Weight: weight})
+					return w
+				})
+				if o.playRate > 0 && pos < o.words[len(o.words)-1].End {
+					c.AnimationFrame()
+				}
+				startX := float32(0)
+				if align == ui.Center {
+					startX = max(0, (textWidth-lineW)/2)
+				} else if align == ui.End {
+					startX = max(0, textWidth-lineW)
+				}
+				baseColor := white.Alpha((0.36 + 0.14*emphasis) * opacity[i])
+				activeColor := white.Mix(highlightColor, emphasis).Alpha(0.58 + 0.42*emphasis)
+				style(ui.Box(c.Key(i))).Height(origRowHeight).Role(ui.RoleText).Label(line).Children(func() {
+					ui.Text(c, line).Absolute().Left(startX).Top(0).Width(lineW).Height(origRowHeight).
+						SingleLine().NoWrap().TextAlign(ui.Start).
+						TextColor(baseColor).AccessHidden(true)
+					if fillW > 0 {
+						ui.Box(c.Key("word-fill")).Absolute().Left(startX).Top(0).Width(min(lineW, fillW)).Height(origRowHeight).
+							ClipX().Children(func() {
+							ui.Text(c, line).Absolute().Left(0).Top(0).Width(lineW).Height(origRowHeight).
+								SingleLine().NoWrap().TextAlign(ui.Start).
+								TextColor(activeColor).AccessHidden(true)
+						})
+					}
+				})
+				renderTranslation(top + origRowHeight)
+				continue
+			}
 			text := style(ui.Text(c.Key(i), line))
 			if wrapped {
 				text.MaxLines(2).FixedLineHeight(lineHeight)
@@ -445,6 +495,53 @@ func (o *lyricOverlay) view(c *ui.Context) {
 			}
 		}
 	})
+}
+
+func (o *lyricOverlay) positionAt(now time.Time) float64 {
+	pos := o.sampledPos + o.lyricOffset
+	if !o.sampledAt.IsZero() && o.playRate > 0 {
+		pos += max(0, now.Sub(o.sampledAt).Seconds()) * o.playRate
+	}
+	return pos
+}
+
+// wordFillWidth computes the exact horizontal pixel extent sung so far for a
+// word-timed lyric line, using prefix measurements to preserve kerning.
+func wordFillWidth(line string, words []lyrics.Word, position float64, measure func(string) float32) float32 {
+	if len(words) == 0 || line == "" {
+		return 0
+	}
+	if position <= words[0].Start {
+		return 0
+	}
+	if position >= words[len(words)-1].End {
+		return measure(line)
+	}
+	bytePos := 0
+	for _, w := range words {
+		nextPos := min(len(line), bytePos+len(w.Text))
+		if position < w.Start {
+			if bytePos == 0 {
+				return 0
+			}
+			return measure(line[:bytePos])
+		}
+		if position < w.End {
+			prevW := float32(0)
+			if bytePos > 0 {
+				prevW = measure(line[:bytePos])
+			}
+			nextW := measure(line[:nextPos])
+			dur := w.End - w.Start
+			ratio := float32(0)
+			if dur > 0 {
+				ratio = float32((position - w.Start) / dur)
+			}
+			return prevW + (nextW-prevW)*min(1, max(0, ratio))
+		}
+		bytePos = nextPos
+	}
+	return measure(line)
 }
 
 type lyricScroll struct {

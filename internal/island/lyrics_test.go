@@ -357,3 +357,66 @@ func TestBilingualLyricOverlayFits16To28pxWithoutOverlapOrClipping(t *testing.T)
 		}
 	}
 }
+
+func TestWordFillWidthInterpolation(t *testing.T) {
+	words := []lyrics.Word{
+		{Text: "窗", Start: 1.0, End: 2.0},
+		{Text: "外", Start: 2.0, End: 3.0},
+		{Text: "风", Start: 3.5, End: 4.5},
+	}
+	measure := func(s string) float32 { return float32(len([]rune(s))) * 20 }
+	if got := wordFillWidth("窗外风", words, 0.5, measure); got != 0 {
+		t.Fatalf("before start = %v, want 0", got)
+	}
+	if got := wordFillWidth("窗外风", words, 1.5, measure); got != 10 {
+		t.Fatalf("mid first word = %v, want 10", got)
+	}
+	if got := wordFillWidth("窗外风", words, 3.2, measure); got != 40 {
+		t.Fatalf("gap between words = %v, want 40", got)
+	}
+	if got := wordFillWidth("窗外风", words, 5.0, measure); got != 60 {
+		t.Fatalf("after end = %v, want 60", got)
+	}
+}
+
+func TestLyricOverlayWordByWordHighlightAdvancesPixels(t *testing.T) {
+	green := ui.RGB(24, 255, 86)
+	line := "故事的小黄花"
+	words := []lyrics.Word{
+		{Text: "故事", Start: 10.0, End: 11.0},
+		{Text: "的小", Start: 11.0, End: 12.0},
+		{Text: "黄花", Start: 12.0, End: 13.0},
+	}
+	o := lyricOverlay{
+		rows:       [3]string{"前一句", line, "后一句"},
+		words:      words,
+		sampledPos: 10.0,
+		playRate:   1.0,
+		style:      lyricStyle{Color: &green},
+	}
+	view := ui.NewTester(o.view, 436, lyricOverlayHeight)
+	o.sampledAt = view.Now()
+	view.Frame()
+	if !view.HasText(line) {
+		t.Fatal("word-timed current line should remain discoverable")
+	}
+	countGreen := func(img []byte) int {
+		n := 0
+		for i := 0; i < len(img); i += 4 {
+			if img[i+1] > 180 && img[i] < 120 && img[i+2] < 150 {
+				n++
+			}
+		}
+		return n
+	}
+	startGreen := countGreen(view.Image().Pix)
+	view.Advance(1500 * time.Millisecond)
+	view.Frame()
+	midGreen := countGreen(view.Image().Pix)
+	view.Advance(1500 * time.Millisecond)
+	view.Frame()
+	endGreen := countGreen(view.Image().Pix)
+	if !(startGreen < midGreen && midGreen < endGreen) {
+		t.Fatalf("expected highlighted pixels to grow across words: start=%d mid=%d end=%d", startGreen, midGreen, endGreen)
+	}
+}

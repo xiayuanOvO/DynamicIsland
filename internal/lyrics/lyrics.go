@@ -12,13 +12,25 @@ import (
 	"github.com/go-ego/gocc"
 )
 
+type Word struct {
+	Text  string  `json:"Text"`
+	Start float64 `json:"Start"`
+	End   float64 `json:"End"`
+}
+
 type Line struct {
 	At          float64
+	End         float64 `json:"End,omitempty"`
 	Text        string
 	Translation string `json:"Translation,omitempty"`
+	Words       []Word `json:"Words,omitempty"`
 }
 
 type Lines []Line
+
+func (l Line) Equal(other Line) bool {
+	return l.At == other.At && l.End == other.End && l.Text == other.Text && l.Translation == other.Translation && slices.Equal(l.Words, other.Words)
+}
 
 var simplifiedChinese = sync.OnceValue(func() *gocc.Converter {
 	converter, err := gocc.New("t2s")
@@ -57,6 +69,13 @@ func (l Lines) Simplified() Lines {
 			return unicode.In(r, unicode.Hiragana, unicode.Katakana)
 		}) {
 			result[i].Text = converter.Convert(line.Text)
+			if len(line.Words) > 0 {
+				words := slices.Clone(line.Words)
+				for j := range words {
+					words[j].Text = converter.Convert(words[j].Text)
+				}
+				result[i].Words = words
+			}
 		}
 		if line.Translation != "" && !strings.ContainsFunc(line.Translation, func(r rune) bool {
 			return unicode.In(r, unicode.Hiragana, unicode.Katakana)
@@ -105,12 +124,121 @@ func MergeTranslation(base, translation Lines) Lines {
 	return result
 }
 
+// LineAt returns the line at index, if any.
+func (l Lines) LineAt(index int) (Line, bool) {
+	if index < 0 || index >= len(l) {
+		return Line{}, false
+	}
+	return l[index], true
+}
+
+// HasWords reports whether at least one line carries word-level timestamps.
+func (l Lines) HasWords() bool {
+	for _, line := range l {
+		if len(line.Words) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // TranslationAt returns the translation for the line at index, if any.
 func (l Lines) TranslationAt(index int) string {
 	if index < 0 || index >= len(l) {
 		return ""
 	}
 	return l[index].Translation
+}
+
+func parseStamp(tag string) (float64, bool) {
+	minutes, seconds, timed := strings.Cut(tag, ":")
+	if !timed {
+		return 0, false
+	}
+	min, minErr := strconv.ParseUint(minutes, 10, 32)
+	sec, secErr := strconv.ParseFloat(strings.Replace(seconds, ":", ".", 1), 64)
+	if minErr != nil || secErr != nil || !(sec >= 0 && sec < 60) {
+		return 0, false
+	}
+	return float64(min)*60 + sec, true
+}
+
+// parseEnhancedWords extracts <mm:ss.xxx> word timing from a lyric line body.
+// It returns the plain text and valid word segments (nil if timing is absent or incomplete).
+func parseEnhancedWords(body string, lineAt float64) (string, []Word) {
+	if !strings.Contains(body, "<") {
+		return body, nil
+	}
+	type mark struct {
+		start int
+		end   int
+		at    float64
+	}
+	var marks []mark
+	for i := 0; i < len(body); i++ {
+		if body[i] != '<' {
+			continue
+		}
+		closeRel := strings.IndexByte(body[i+1:], '>')
+		if closeRel < 0 {
+			break
+		}
+		closeIdx := i + 1 + closeRel
+		if at, ok := parseStamp(body[i+1 : closeIdx]); ok {
+			marks = append(marks, mark{start: i, end: closeIdx + 1, at: at})
+			i = closeIdx
+		}
+	}
+	if len(marks) < 2 {
+		return body, nil
+	}
+
+	var plain strings.Builder
+	cursor := 0
+	for _, m := range marks {
+		plain.WriteString(body[cursor:m.start])
+		cursor = m.end
+	}
+	plain.WriteString(body[cursor:])
+	text := plain.String()
+
+	var words []Word
+	for i := 0; i+1 < len(marks); i++ {
+		word := body[marks[i].end:marks[i+1].start]
+		if word == "" {
+			continue
+		}
+		startAt, endAt := marks[i].at, marks[i+1].at
+		if endAt > startAt && endAt-startAt <= 60 {
+			words = append(words, Word{Text: word, Start: startAt, End: endAt})
+		} else if endAt == startAt && isPunctuationOrSpace(word) && len(words) > 0 {
+			words[len(words)-1].Text += word
+		}
+	}
+	if len(words) == 0 {
+		return text, nil
+	}
+
+	var joined strings.Builder
+	for i, w := range words {
+		if w.Start < lineAt-0.001 || (i > 0 && w.Start < words[i-1].End-0.001) {
+			return text, nil
+		}
+		joined.WriteString(w.Text)
+	}
+	if joined.String() != text {
+		return text, nil
+	}
+	return text, words
+}
+
+func isPunctuationOrSpace(s string) bool {
+	for _, r := range s {
+		if !unicode.IsSpace(r) && !unicode.IsPunct(r) && !unicode.IsSymbol(r) {
+			return false
+		}
+	}
+	return true
 }
 
 func Parse(text string) Lines {
@@ -129,23 +257,27 @@ func Parse(text string) Lines {
 		start := len(lines)
 		for strings.HasPrefix(raw, "[") {
 			tag, rest, ok := strings.Cut(raw[1:], "]")
-			minutes, seconds, timed := strings.Cut(tag, ":")
-			if !ok || !timed {
+			if !ok {
 				break
 			}
-			min, minErr := strconv.ParseUint(minutes, 10, 32)
-			sec, secErr := strconv.ParseFloat(strings.Replace(seconds, ":", ".", 1), 64)
-			if minErr != nil || secErr != nil || !(sec >= 0 && sec < 60) {
+			at, timed := parseStamp(tag)
+			if !timed {
 				break
 			}
-			lines = append(lines, Line{At: float64(min)*60 + sec})
+			lines = append(lines, Line{At: at})
 			raw = rest
 		}
 		if start < len(lines) {
-			text := strings.TrimSpace(raw)
-			hasText = hasText || text != ""
+			body := strings.TrimSpace(raw)
 			for i := start; i < len(lines); i++ {
-				lines[i].Text = text
+				plain, words := parseEnhancedWords(body, lines[i].At)
+				plain = strings.TrimSpace(plain)
+				hasText = hasText || plain != ""
+				lines[i].Text = plain
+				if len(words) > 0 && strings.TrimSpace(plain) == plain {
+					lines[i].Words = words
+					lines[i].End = words[len(words)-1].End
+				}
 			}
 		}
 	}
@@ -154,6 +286,13 @@ func Parse(text string) Lines {
 	}
 	for i := range lines {
 		lines[i].At = max(0, lines[i].At+offset)
+		if lines[i].End > 0 {
+			lines[i].End = max(0, lines[i].End+offset)
+		}
+		for j := range lines[i].Words {
+			lines[i].Words[j].Start = max(0, lines[i].Words[j].Start+offset)
+			lines[i].Words[j].End = max(0, lines[i].Words[j].End+offset)
+		}
 	}
 	slices.SortStableFunc(lines, func(a, b Line) int {
 		if a.At < b.At {

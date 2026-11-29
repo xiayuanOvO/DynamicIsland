@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 )
@@ -142,53 +143,135 @@ func sameText(a, b string) bool {
 	return strings.EqualFold(simplifyText(a), simplifyText(b))
 }
 
+const (
+	providerPriorityQQ      = 0
+	providerPriorityNetEase = 1
+	providerPriorityLRCLIB  = 2
+	providerPriorityKugou   = 3
+)
+
+type scoredLyrics struct {
+	lines    Lines
+	score    float64
+	priority int
+}
+
+func (s scoredLyrics) hasTranslation() bool {
+	for _, line := range s.lines {
+		if line.Translation != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func loadOnline(ctx context.Context, client *http.Client, song Song) Lines {
-	sources := []func(context.Context, *http.Client, Song) Lines{
-		func(ctx context.Context, client *http.Client, song Song) Lines {
-			return search(ctx, client, "https://lrclib.net/api/search", song)
+	sources := []func(context.Context, *http.Client, Song) scoredLyrics{
+		searchQQScored,
+		searchNetEaseScored,
+		func(ctx context.Context, client *http.Client, song Song) scoredLyrics {
+			return searchLRCLIBScored(ctx, client, "https://lrclib.net/api/search", song)
 		},
-		searchNetEase,
-		searchQQ,
-		searchKugou,
+		searchKugouScored,
 	}
 	variants := []Song{song}
 	if simplified := simplifySong(song); simplified != song {
 		variants = append(variants, simplified)
 	}
-	var fallback Lines
+	var fallback []scoredLyrics
 	for _, query := range variants {
-		for _, source := range sources {
-			attempt, cancel := context.WithTimeout(ctx, 3*time.Second)
-			lines := source(attempt, client, query)
-			cancel()
-			if ctx.Err() != nil {
-				if len(lines) > 0 && lyricsMatchSongLanguage(song, lines) {
-					return lines
-				}
-				return fallback
-			}
-			if len(lines) == 0 {
+		if ctx.Err() != nil {
+			break
+		}
+		results := make([]scoredLyrics, len(sources))
+		var wg sync.WaitGroup
+		for i, source := range sources {
+			wg.Add(1)
+			go func(idx int, fn func(context.Context, *http.Client, Song) scoredLyrics) {
+				defer wg.Done()
+				attempt, cancel := context.WithTimeout(ctx, 4*time.Second)
+				defer cancel()
+				results[idx] = fn(attempt, client, query)
+			}(i, source)
+		}
+		wg.Wait()
+
+		var matched []scoredLyrics
+		for _, r := range results {
+			if len(r.lines) == 0 {
 				continue
 			}
-			if lyricsMatchSongLanguage(song, lines) {
-				return lines
-			}
-			if len(fallback) == 0 {
-				fallback = lines
+			if lyricsMatchSongLanguage(song, r.lines) {
+				matched = append(matched, r)
+			} else {
+				fallback = append(fallback, r)
 			}
 		}
+		if best := chooseBestOnline(matched); len(best) > 0 {
+			return best
+		}
 	}
-	return fallback
+	return chooseBestOnline(fallback)
+}
+
+// chooseBestOnline picks the most accurate lyrics across providers.
+// Within 3 score points of the best match (e.g. <= 3s duration delta), word-timed
+// lyrics are preferred, then provider priority (QQ > NetEase > LRCLIB > Kugou).
+func chooseBestOnline(candidates []scoredLyrics) Lines {
+	if len(candidates) == 0 {
+		return nil
+	}
+	minScore := math.Inf(1)
+	for _, c := range candidates {
+		if len(c.lines) > 0 && c.score < minScore {
+			minScore = c.score
+		}
+	}
+	if math.IsInf(minScore, 1) {
+		return nil
+	}
+	bestIdx := -1
+	for i, c := range candidates {
+		if len(c.lines) == 0 || c.score > minScore+3 {
+			continue
+		}
+		if bestIdx < 0 || betterOnlineCandidate(c, candidates[bestIdx]) {
+			bestIdx = i
+		}
+	}
+	if bestIdx < 0 {
+		return nil
+	}
+	return candidates[bestIdx].lines
+}
+
+func betterOnlineCandidate(a, b scoredLyrics) bool {
+	aw, bw := a.lines.HasWords(), b.lines.HasWords()
+	if aw != bw {
+		return aw
+	}
+	if a.priority != b.priority {
+		return a.priority < b.priority
+	}
+	if a.score != b.score {
+		return a.score < b.score
+	}
+	at, bt := a.hasTranslation(), b.hasTranslation()
+	return at && !bt
 }
 
 func search(ctx context.Context, client *http.Client, endpoint string, song Song) Lines {
+	return searchLRCLIBScored(ctx, client, endpoint, song).lines
+}
+
+func searchLRCLIBScored(ctx context.Context, client *http.Client, endpoint string, song Song) scoredLyrics {
 	params := url.Values{"track_name": {song.Title}, "artist_name": {song.Artist}}
 	var matches []struct {
 		TrackName, ArtistName, AlbumName, SyncedLyrics string
 		Duration                                       float64
 	}
 	if !fetchJSON(ctx, client, endpoint+"?"+params.Encode(), "", nil, &matches) {
-		return nil
+		return scoredLyrics{score: math.Inf(1)}
 	}
 	var best Lines
 	bestScore := math.Inf(1)
@@ -200,7 +283,10 @@ func search(ctx context.Context, client *http.Client, endpoint string, song Song
 			}
 		}
 	}
-	return best
+	if len(best) == 0 {
+		return scoredLyrics{score: math.Inf(1)}
+	}
+	return scoredLyrics{lines: best, score: bestScore, priority: providerPriorityLRCLIB}
 }
 
 func matchScore(song Song, title string, artists []string, album string, duration float64) float64 {
@@ -268,6 +354,9 @@ func fetchJSON(ctx context.Context, client *http.Client, address, referer string
 		return false
 	}
 	req.Header.Set("User-Agent", "DynamicIsland/0.1.0")
+	if strings.Contains(address, "u.y.qq.com/cgi-bin/musics.fcg") {
+		req.Header.Set("User-Agent", "QQMusic 14090508(android 12)")
+	}
 	req.Header.Set("Accept", "application/json")
 	if referer != "" {
 		req.Header.Set("Referer", referer)
