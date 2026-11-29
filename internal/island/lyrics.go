@@ -23,7 +23,7 @@ const (
 )
 
 const (
-	lyricTransitionDuration     = 240 * time.Millisecond
+	lyricTransitionDuration     = 420 * time.Millisecond
 	lyricOverlayHeight          = 120
 	lyricOverlayBilingualHeight = 144
 	lyricEmptyRetryTTL          = 2 * time.Minute
@@ -91,6 +91,7 @@ type lyricOverlay struct {
 	playRate        float64
 	lyricOffset     float64
 	scroll          lyricScroll
+	wordLayout      cachedWordLayout
 	previousOffset  float32
 	transitionAt    time.Time
 	transition      int
@@ -417,80 +418,171 @@ func splitWordLines(line string, words []lyrics.Word, width float32, font ui.Fon
 	}
 }
 
-func renderAppleWordRow(
+// appleSpring is a critically damped spring normalized to [0, 1] over t in [0, 1],
+// giving a brisk launch and a long, silky deceleration tail like Apple Music.
+func appleSpring(t float32) float32 {
+	if t <= 0 {
+		return 0
+	}
+	if t >= 1 {
+		return 1
+	}
+	const w = 7.5
+	v := 1 - (1+w*t)*float32(math.Exp(float64(-w*t)))
+	end := 1 - (1+w)*float32(math.Exp(float64(-w)))
+	return min(1, max(0, v/end))
+}
+
+type wordSpanLayout struct {
+	startX float32
+	endX   float32
+	start  float64
+	end    float64
+}
+
+type cachedWordRow struct {
+	text  string
+	lineW float32
+	spans []wordSpanLayout
+}
+
+type cachedWordLayout struct {
+	line      string
+	wordCount int
+	firstWord lyrics.Word
+	lastWord  lyrics.Word
+	textWidth float32
+	size      float32
+	weight    int
+	wrapped   bool
+	direction ui.Direction
+	rows      []cachedWordRow
+}
+
+func (l *cachedWordLayout) ensure(
 	c *ui.Context,
-	rowKey string,
-	segText string,
-	segWords []lyrics.Word,
-	pos float64,
-	topY, rowH, textWidth, size float32,
+	line string,
+	words []lyrics.Word,
+	textWidth, size float32,
 	weight int,
-	align ui.Align,
-	baseColor, activeColor, glowColor ui.Color,
-) {
+	wrapped bool,
+	direction ui.Direction,
+) []cachedWordRow {
+	if len(words) == 0 {
+		return nil
+	}
+	if l.line == line && l.wordCount == len(words) &&
+		l.firstWord == words[0] && l.lastWord == words[len(words)-1] &&
+		l.textWidth == textWidth && l.size == size && l.weight == weight &&
+		l.wrapped == wrapped && l.direction == direction {
+		return l.rows
+	}
 	measure := func(s string) float32 {
 		w, _ := c.MeasureText(0, ui.Span{Text: s, Size: size, Weight: weight})
 		return w
 	}
-	lineW := min(textWidth, max(1, measure(segText)))
+	var segs []wordRowSegment
+	if wrapped {
+		font := ui.Font{Family: c.Theme().Font, Size: size, Weight: weight, Lang: c.Locale()}
+		segs = splitWordLines(line, words, textWidth, font, direction)
+	}
+	if len(segs) == 0 {
+		segs = []wordRowSegment{{text: line, words: words}}
+	}
+	rows := make([]cachedWordRow, 0, len(segs))
+	for _, seg := range segs {
+		lineW := min(textWidth, max(1, measure(seg.text)))
+		spans := make([]wordSpanLayout, 0, len(seg.words))
+		bytePos := 0
+		prevX := float32(0)
+		for _, w := range seg.words {
+			nextPos := min(len(seg.text), bytePos+len(w.Text))
+			endX := measure(seg.text[:nextPos])
+			spans = append(spans, wordSpanLayout{
+				startX: prevX,
+				endX:   endX,
+				start:  w.Start,
+				end:    w.End,
+			})
+			prevX = endX
+			bytePos = nextPos
+		}
+		rows = append(rows, cachedWordRow{text: seg.text, lineW: lineW, spans: spans})
+	}
+	*l = cachedWordLayout{
+		line:      line,
+		wordCount: len(words),
+		firstWord: words[0],
+		lastWord:  words[len(words)-1],
+		textWidth: textWidth,
+		size:      size,
+		weight:    weight,
+		wrapped:   wrapped,
+		direction: direction,
+		rows:      rows,
+	}
+	return rows
+}
+
+func rowFillAndGlow(row cachedWordRow, pos float64) (fillW, glow float32) {
+	if len(row.spans) == 0 {
+		return 0, 0
+	}
+	if pos <= row.spans[0].start {
+		return 0, 0
+	}
+	last := row.spans[len(row.spans)-1]
+	if pos >= last.end {
+		return row.lineW, 0
+	}
+	for _, s := range row.spans {
+		if pos < s.start {
+			return min(row.lineW, s.startX), 0
+		}
+		if pos < s.end {
+			dur := max(0.001, s.end-s.start)
+			ratio := float32(min(1, max(0, (pos-s.start)/dur)))
+			_, g := appleWordMotion(pos-s.start, dur)
+			return min(row.lineW, s.startX+(s.endX-s.startX)*ratio), g
+		}
+	}
+	return row.lineW, 0
+}
+
+func renderCachedWordRow(
+	c *ui.Context,
+	rowKey string,
+	row cachedWordRow,
+	pos float64,
+	topY, rowH, textWidth float32,
+	align ui.Align,
+	baseColor, activeColor, glowColor ui.Color,
+) {
 	startX := float32(0)
 	if align == ui.Center {
-		startX = max(0, (textWidth-lineW)/2)
+		startX = max(0, (textWidth-row.lineW)/2)
 	} else if align == ui.End {
-		startX = max(0, textWidth-lineW)
+		startX = max(0, textWidth-row.lineW)
 	}
-	bytePos := 0
-	for idx, w := range segWords {
-		nextPos := min(len(segText), bytePos+len(w.Text))
-		wordText := segText[bytePos:nextPos]
-		if wordText == "" {
-			bytePos = nextPos
-			continue
-		}
-		x := float32(0)
-		if bytePos > 0 {
-			x = measure(segText[:bytePos])
-		}
-		xEnd := measure(segText[:nextPos])
-		wordW := max(1, xEnd-x)
-		bytePos = nextPos
-
-		liftPx, glow := appleWordMotion(pos-w.Start, w.End-w.Start)
-		switch {
-		case pos <= w.Start:
-			ui.Text(c.Key(fmt.Sprintf("%s-w%d", rowKey, idx)), wordText).
-				Absolute().Left(startX+x).Top(topY).Width(wordW+1).Height(rowH).
-				SingleLine().NoWrap().TextAlign(ui.Start).
-				TextColor(baseColor).AccessHidden(true)
-		case pos >= w.End:
-			elem := ui.Text(c.Key(fmt.Sprintf("%s-w%d", rowKey, idx)), wordText).
-				Absolute().Left(startX+x).Top(topY+liftPx).Width(wordW+1).Height(rowH).
+	fillW, glow := rowFillAndGlow(row, pos)
+	// Render the full line intact (no per-character splitting) to avoid subpixel
+	// kerning jitter and keep GPU node count minimal for 60/120fps fluidity.
+	ui.Text(c.Key(rowKey+"-base"), row.text).
+		Absolute().Left(startX).Top(topY).Width(row.lineW+1).Height(rowH).
+		SingleLine().NoWrap().TextAlign(ui.Start).
+		TextColor(baseColor).AccessHidden(true)
+	if fillW > 0 {
+		ui.Box(c.Key(rowKey+"-fill")).
+			Absolute().Left(startX).Top(topY).Width(min(row.lineW+1, fillW)).Height(rowH).
+			ClipX().Children(func() {
+			elem := ui.Text(c, row.text).
+				Absolute().Left(0).Top(0).Width(row.lineW+1).Height(rowH).
 				SingleLine().NoWrap().TextAlign(ui.Start).
 				TextColor(activeColor).AccessHidden(true)
 			if glow > 0.01 {
-				elem.TextShadow(0, 0, 5+8*glow, glowColor.Alpha(0.45*glow))
+				elem.TextShadow(0, 0, 6+10*glow, glowColor.Alpha(0.5*glow))
 			}
-		default:
-			ratio := float32(min(1, max(0, (pos-w.Start)/max(0.001, w.End-w.Start))))
-			fillW := wordW * ratio
-			ui.Text(c.Key(fmt.Sprintf("%s-wb%d", rowKey, idx)), wordText).
-				Absolute().Left(startX+x).Top(topY+liftPx).Width(wordW+1).Height(rowH).
-				SingleLine().NoWrap().TextAlign(ui.Start).
-				TextColor(baseColor).AccessHidden(true)
-			if fillW > 0 {
-				ui.Box(c.Key(fmt.Sprintf("%s-wf%d", rowKey, idx))).
-					Absolute().Left(startX+x).Top(topY+liftPx).Width(min(wordW+1, fillW)).Height(rowH).
-					ClipX().Children(func() {
-					elem := ui.Text(c, wordText).
-						Absolute().Left(0).Top(0).Width(wordW+1).Height(rowH).
-						SingleLine().NoWrap().TextAlign(ui.Start).
-						TextColor(activeColor).AccessHidden(true)
-					if glow > 0.01 {
-						elem.TextShadow(0, 0, 6+10*glow, glowColor.Alpha(0.55*glow))
-					}
-				})
-			}
-		}
+		})
 	}
 }
 
@@ -517,23 +609,23 @@ func (o *lyricOverlay) view(c *ui.Context) {
 	transitionElapsed := lyricTransitionDuration
 	now := c.Now()
 	reduceMotion := c.Preferences().ReduceMotion
-	staggerMax := time.Duration(max(0, nextSlots)*16) * time.Millisecond
+	staggerStep := 28 * time.Millisecond
 	totalTransition := lyricTransitionDuration
 	if o.transition == lyricTransitionSlide && nextSlots > 1 {
-		totalTransition += staggerMax
+		totalTransition += time.Duration(nextSlots-1) * staggerStep
 	}
 	if !o.transitionAt.IsZero() && !reduceMotion && o.transition != lyricTransitionNone {
 		elapsed := now.Sub(o.transitionAt)
 		transitionElapsed = elapsed
 		if elapsed < totalTransition {
-			progress := ui.EaseOut(min(1, max(0, float32(elapsed)/float32(lyricTransitionDuration))))
+			rawT := min(1, max(0, float32(elapsed)/float32(lyricTransitionDuration)))
 			switch o.transition {
 			case lyricTransitionSlide:
-				slide = progress
+				slide = appleSpring(rawT)
 			case lyricTransitionFade:
-				fade = 0.6 + 0.4*progress
+				fade = 0.6 + 0.4*ui.EaseOut(rawT)
 			case lyricTransitionZoom:
-				scale = 0.84 + 0.16*progress
+				scale = 0.84 + 0.16*appleSpring(rawT)
 			}
 			c.AnimationFrame()
 		}
@@ -644,14 +736,14 @@ func (o *lyricOverlay) view(c *ui.Context) {
 			if line == "" || opacity[i] == 0 {
 				continue
 			}
-			// Staggered spring-like cascade for lines below the active line.
+			// Staggered spring cascade for lines below the active line.
 			rowSlide := slide
-			if o.transition == lyricTransitionSlide && !reduceMotion && i >= 3 && transitionElapsed < totalTransition {
-				delay := time.Duration(i-2) * 16 * time.Millisecond
+			if o.transition == lyricTransitionSlide && !reduceMotion && i >= 4 && transitionElapsed < totalTransition {
+				delay := time.Duration(i-3) * staggerStep
 				if transitionElapsed <= delay {
 					rowSlide = 0
 				} else {
-					rowSlide = ui.EaseOut(min(1, float32(transitionElapsed-delay)/float32(lyricTransitionDuration)))
+					rowSlide = appleSpring(min(1, float32(transitionElapsed-delay)/float32(lyricTransitionDuration)))
 				}
 			}
 			emphasis := highlight[i]
@@ -749,19 +841,18 @@ func (o *lyricOverlay) view(c *ui.Context) {
 				}
 				baseColor := white.Alpha((0.36 + 0.12*emphasis) * opacity[i])
 				activeColor := white.Mix(highlightColor, emphasis).Alpha(0.58 + 0.42*emphasis)
-				if wrapped {
-					font := ui.Font{Family: c.Theme().Font, Size: size, Weight: weight, Lang: c.Locale()}
-					if segs := splitWordLines(line, o.words, textWidth, font, c.Direction()); len(segs) == 2 {
-						style(ui.Box(c.Key(i))).Height(2 * lineHeight).Role(ui.RoleText).Label(line).Children(func() {
-							renderAppleWordRow(c, "r0", segs[0].text, segs[0].words, pos, 0, lineHeight, textWidth, size, weight, align, baseColor, activeColor, highlightColor)
-							renderAppleWordRow(c, "r1", segs[1].text, segs[1].words, pos, lineHeight, lineHeight, textWidth, size, weight, align, baseColor, activeColor, highlightColor)
-						})
-						renderTranslation(top + 2*lineHeight)
-						continue
-					}
-				} else {
+				cachedRows := o.wordLayout.ensure(c, line, o.words, textWidth, size, weight, wrapped, c.Direction())
+				if wrapped && len(cachedRows) == 2 {
+					style(ui.Box(c.Key(i))).Height(2 * lineHeight).Role(ui.RoleText).Label(line).Children(func() {
+						renderCachedWordRow(c, "r0", cachedRows[0], pos, 0, lineHeight, textWidth, align, baseColor, activeColor, highlightColor)
+						renderCachedWordRow(c, "r1", cachedRows[1], pos, lineHeight, lineHeight, textWidth, align, baseColor, activeColor, highlightColor)
+					})
+					renderTranslation(top + 2*lineHeight)
+					continue
+				}
+				if !wrapped && len(cachedRows) >= 1 {
 					style(ui.Box(c.Key(i))).Height(origRowHeight).Role(ui.RoleText).Label(line).Children(func() {
-						renderAppleWordRow(c, "r0", line, o.words, pos, 0, origRowHeight, textWidth, size, weight, align, baseColor, activeColor, highlightColor)
+						renderCachedWordRow(c, "r0", cachedRows[0], pos, 0, origRowHeight, textWidth, align, baseColor, activeColor, highlightColor)
 					})
 					renderTranslation(top + origRowHeight)
 					continue
