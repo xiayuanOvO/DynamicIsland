@@ -23,7 +23,7 @@ const (
 )
 
 const (
-	lyricTransitionDuration     = 420 * time.Millisecond
+	lyricTransitionDuration     = 520 * time.Millisecond
 	lyricOverlayHeight          = 120
 	lyricOverlayBilingualHeight = 144
 	lyricEmptyRetryTTL          = 2 * time.Minute
@@ -428,8 +428,8 @@ func splitWordLines(line string, words []lyrics.Word, width float32, font ui.Fon
 	}
 }
 
-// appleSpring is a critically damped spring normalized to [0, 1] over t in [0, 1],
-// giving a brisk launch and a long, silky deceleration tail like Apple Music.
+// appleSpring is a lightly underdamped spring normalized to [0, 1] over t in [0, 1],
+// reproducing Apple Music's brisk rise, subtle ~3% overshoot, and silky settle.
 func appleSpring(t float32) float32 {
 	if t <= 0 {
 		return 0
@@ -437,10 +437,45 @@ func appleSpring(t float32) float32 {
 	if t >= 1 {
 		return 1
 	}
-	const w = 7.5
-	v := 1 - (1+w*t)*float32(math.Exp(float64(-w*t)))
-	end := 1 - (1+w)*float32(math.Exp(float64(-w)))
-	return min(1, max(0, v/end))
+	// Underdamped harmonic response: 1 - e^(-zeta*w*t) * (cos(wd*t) + (zeta/sqrt(1-zeta^2))*sin(wd*t))
+	const (
+		zeta = 0.78
+		w    = 10.5
+	)
+	tf := float64(t)
+	wd := w * math.Sqrt(1-zeta*zeta)
+	decay := math.Exp(-zeta * w * tf)
+	v := 1 - decay*(math.Cos(wd*tf)+(zeta/math.Sqrt(1-zeta*zeta))*math.Sin(wd*tf))
+	// Smoothly blend the last 12% to exact 1.0 so the settle is seamless.
+	if tf > 0.88 {
+		blend := (tf - 0.88) / 0.12
+		blend = blend * blend * (3 - 2*blend)
+		v = v*(1-blend) + blend
+	}
+	return float32(v)
+}
+
+// appleCascadeProgress returns the staggered spring progress for a lyric slot
+// so each lower line launches slightly after the line above it, creating the
+// signature Apple Music wave scroll while still settling within lyricTransitionDuration.
+func appleCascadeProgress(elapsed time.Duration, slot int) float32 {
+	if elapsed <= 0 {
+		return 0
+	}
+	if elapsed >= lyricTransitionDuration {
+		return 1
+	}
+	// Slot 0 & 1 (exiting/previous) lead immediately; current & upcoming rows follow in a wave.
+	delay := time.Duration(0)
+	if slot >= 2 {
+		delay = time.Duration(slot-1) * 34 * time.Millisecond
+	}
+	if elapsed <= delay {
+		return 0
+	}
+	activeDur := max(180*time.Millisecond, lyricTransitionDuration-delay)
+	t := min(1, float32(elapsed-delay)/float32(activeDur))
+	return appleSpring(t)
 }
 
 type wordSpanLayout struct {
@@ -617,23 +652,18 @@ func (o *lyricOverlay) view(c *ui.Context) {
 	transitionElapsed := lyricTransitionDuration
 	now := c.Now()
 	reduceMotion := c.Preferences().ReduceMotion
-	staggerStep := 28 * time.Millisecond
-	totalTransition := lyricTransitionDuration
-	if o.transition == lyricTransitionSlide && nextSlots > 1 {
-		totalTransition += time.Duration(nextSlots-1) * staggerStep
-	}
 	if !o.transitionAt.IsZero() && !reduceMotion && o.transition != lyricTransitionNone {
 		elapsed := now.Sub(o.transitionAt)
 		transitionElapsed = elapsed
-		if elapsed < totalTransition {
+		if elapsed < lyricTransitionDuration {
 			rawT := min(1, max(0, float32(elapsed)/float32(lyricTransitionDuration)))
 			switch o.transition {
 			case lyricTransitionSlide:
-				slide = appleSpring(rawT)
+				slide = min(1, max(0, appleSpring(rawT)))
 			case lyricTransitionFade:
 				fade = 0.6 + 0.4*ui.EaseOut(rawT)
 			case lyricTransitionZoom:
-				scale = 0.84 + 0.16*appleSpring(rawT)
+				scale = 0.84 + 0.16*min(1, max(0, appleSpring(rawT)))
 			}
 			c.AnimationFrame()
 		}
@@ -744,19 +774,26 @@ func (o *lyricOverlay) view(c *ui.Context) {
 			if line == "" || opacity[i] == 0 {
 				continue
 			}
-			// Staggered spring cascade for lines below the active line.
+			// Staggered spring wave: each lower line launches slightly after the one above it.
 			rowSlide := slide
-			if o.transition == lyricTransitionSlide && !reduceMotion && i >= 4 && transitionElapsed < totalTransition {
-				delay := time.Duration(i-3) * staggerStep
-				if transitionElapsed <= delay {
-					rowSlide = 0
-				} else {
-					rowSlide = appleSpring(min(1, float32(transitionElapsed-delay)/float32(lyricTransitionDuration)))
+			if o.transition == lyricTransitionSlide && !reduceMotion && transitionElapsed < lyricTransitionDuration {
+				rowSlide = appleCascadeProgress(transitionElapsed, i)
+			}
+			clampedSlide := min(1, max(0, rowSlide))
+			emphasis := highlight[i]
+			if o.transition == lyricTransitionSlide && !reduceMotion && transitionElapsed < lyricTransitionDuration {
+				if i == 1 {
+					emphasis = 1 - clampedSlide
+				} else if i == 2 {
+					emphasis = clampedSlide
 				}
 			}
-			emphasis := highlight[i]
 			rowHeight := adjacentHeight + (activeHeight[i]-adjacentHeight)*emphasis
 			center := anchorY + before[i]*(1-rowSlide) + after[i]*rowSlide
+			// Newly entering bottom row rises gently into view instead of popping in.
+			if o.transition == lyricTransitionSlide && !reduceMotion && i == 2+nextSlots && transitionElapsed < lyricTransitionDuration {
+				center += 8 * (1 - clampedSlide)
+			}
 			wrapped := wraps[i] && emphasis >= 0.6
 			hasTrans := translations[i] != "" && emphasis > 0.01
 			transExtra := float32(0)
@@ -766,6 +803,15 @@ func (o *lyricOverlay) view(c *ui.Context) {
 			origRowHeight := max(adjacentHeight, rowHeight-transExtra)
 			size, weight := adjacentSize+(currentSize-adjacentSize)*emphasis, 500+int((currentWeight-500)*emphasis)
 			top, lineHeight := center-rowHeight/2, min(extraLineHeight, origRowHeight/2)
+			rowOpacity := opacity[i]
+			if o.transition == lyricTransitionSlide && !reduceMotion && transitionElapsed < lyricTransitionDuration {
+				switch {
+				case i == 0:
+					rowOpacity = (1 - clampedSlide) * (1 - clampedSlide)
+				case i == 2+nextSlots && nextSlots > 0:
+					rowOpacity = clampedSlide
+				}
+			}
 			depthDist := i - 2
 			if i == 0 {
 				depthDist = -1
@@ -783,7 +829,7 @@ func (o *lyricOverlay) view(c *ui.Context) {
 				if i == 2 {
 					toAlpha = 1
 				}
-				depthAlpha = fromAlpha*(1-slide) + toAlpha*slide
+				depthAlpha = fromAlpha*(1-clampedSlide) + toAlpha*clampedSlide
 			}
 			textAlpha := depthAlpha
 			style := func(e ui.Element) ui.Element {
@@ -791,7 +837,7 @@ func (o *lyricOverlay) view(c *ui.Context) {
 					e = e.Scale(scale, scale).TransformOrigin(originX, 0.5)
 				}
 				return e.Absolute().Left(inset).Right(inset).Top(top).
-					TextAlign(align).Opacity(opacity[i]).FontSize(size).FontWeight(weight).
+					TextAlign(align).Opacity(rowOpacity).FontSize(size).FontWeight(weight).
 					TextColor(white.Mix(highlightColor, emphasis).Alpha(textAlpha)).
 					TextShadow(0, 1, 4+2*emphasis, ink.Alpha(0.9+0.05*emphasis))
 			}
@@ -847,11 +893,21 @@ func (o *lyricOverlay) view(c *ui.Context) {
 				if o.playRate > 0 && pos < o.words[len(o.words)-1].End+0.35 {
 					c.AnimationFrame()
 				}
-				baseColor := white.Alpha(0.30 * opacity[i])
+				baseColor := white.Alpha(0.30 * rowOpacity)
 				activeColor := white.Mix(highlightColor, emphasis).Alpha(0.65 + 0.35*emphasis)
-				cachedRows := o.wordLayout.ensure(c, line, o.words, textWidth, size, weight, wrapped, c.Direction())
+				// Layout at the settled currentSize/currentWeight so wordLayout stays
+				// 100% cached during the upward slide, and smoothly scale via GPU transform.
+				cachedRows := o.wordLayout.ensure(c, line, o.words, textWidth, currentSize, currentWeight, wrapped, c.Direction())
+				wordScale := scale * (adjacentSize/currentSize + (1-adjacentSize/currentSize)*emphasis)
+				wordBoxStyle := func(e ui.Element) ui.Element {
+					if wordScale != 1 {
+						e = e.Scale(wordScale, wordScale).TransformOrigin(originX, 0.5)
+					}
+					return e.Absolute().Left(inset).Right(inset).Top(top).
+						TextAlign(align).Opacity(rowOpacity).FontSize(currentSize).FontWeight(currentWeight)
+				}
 				if wrapped && len(cachedRows) == 2 {
-					style(ui.Box(c.Key(i))).Height(2 * lineHeight).Role(ui.RoleText).Label(line).Children(func() {
+					wordBoxStyle(ui.Box(c.Key(i))).Height(2 * lineHeight).Role(ui.RoleText).Label(line).Children(func() {
 						renderCachedWordRow(c, "r0", cachedRows[0], pos, 0, lineHeight, textWidth, align, baseColor, activeColor, highlightColor)
 						renderCachedWordRow(c, "r1", cachedRows[1], pos, lineHeight, lineHeight, textWidth, align, baseColor, activeColor, highlightColor)
 					})
@@ -859,7 +915,7 @@ func (o *lyricOverlay) view(c *ui.Context) {
 					continue
 				}
 				if !wrapped && len(cachedRows) >= 1 {
-					style(ui.Box(c.Key(i))).Height(origRowHeight).Role(ui.RoleText).Label(line).Children(func() {
+					wordBoxStyle(ui.Box(c.Key(i))).Height(origRowHeight).Role(ui.RoleText).Label(line).Children(func() {
 						renderCachedWordRow(c, "r0", cachedRows[0], pos, 0, origRowHeight, textWidth, align, baseColor, activeColor, highlightColor)
 					})
 					renderTranslation(top + origRowHeight)
