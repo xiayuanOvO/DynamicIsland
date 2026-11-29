@@ -30,6 +30,9 @@ const (
 	lyricDefaultFontSize        = 21
 	lyricMinFontSize            = 16
 	lyricMaxFontSize            = 28
+	lyricMinLines               = 1
+	lyricDefaultLines           = 3
+	lyricMaxLines               = 5
 	lyricScrollDelay            = 500 * time.Millisecond
 	lyricScrollHold             = 250 * time.Millisecond
 	lyricScrollMaxRate          = 280 // DIPs per second
@@ -74,10 +77,12 @@ type lyricOverlay struct {
 	song            lyrics.Song
 	index           int
 	rows            [3]string
+	extraNext       [2]string
 	words           []lyrics.Word
 	translation     string
 	prevTranslation string
 	showTranslation bool
+	lineCount       int
 	outgoing        string
 	currentSince    time.Time
 	lineEndsAt      time.Time
@@ -108,6 +113,7 @@ func (a *island) refetchCurrentLyrics() {
 	overlay.loading = false
 	overlay.index = -1
 	overlay.rows = [3]string{}
+	overlay.extraNext = [2]string{}
 	overlay.words = nil
 	overlay.translation = ""
 	overlay.prevTranslation = ""
@@ -126,6 +132,7 @@ func (a *island) updateLyrics(c *ui.Context, frame islandFrame, width, height in
 	var song lyrics.Song
 	index := -1
 	var rows [3]string
+	var extraNext [2]string
 	var words []lyrics.Word
 	var translation string
 	var anchor mygo.Rectangle
@@ -196,6 +203,12 @@ func (a *island) updateLyrics(c *ui.Context, frame islandFrame, width, height in
 			position := track.Elapsed(now) + offset
 			var next float64
 			rows, index, next = lines.Surrounding(position)
+			if upcoming := lines.Upcoming(index, 3); len(upcoming) > 1 {
+				extraNext[0] = upcoming[1]
+				if len(upcoming) > 2 {
+					extraNext[1] = upcoming[2]
+				}
+			}
 			if line, ok := lines.LineAt(index); ok {
 				words = line.Words
 			}
@@ -225,14 +238,17 @@ func (a *island) updateLyrics(c *ui.Context, frame islandFrame, width, height in
 	transitionChanged := transition != overlay.transition
 	styleChanged := overlay.style != a.settings.LyricStyle
 	showTranslationChanged := overlay.showTranslation != a.settings.ShowLyricTranslation
+	lineCount := a.settings.lyricLines()
+	lineCountChanged := overlay.effectiveLineCount() != lineCount
 	overlay.style = a.settings.LyricStyle
 	overlay.showTranslation = a.settings.ShowLyricTranslation
+	overlay.lineCount = lineCount
 	if transitionChanged {
 		overlay.transition, overlay.transitionAt = transition, time.Time{}
 	}
 	overlay.sampledAt, overlay.sampledPos, overlay.playRate, overlay.lyricOffset = sampledAt, sampledPos, playRate, lyricOffset
 	wordsChanged := len(words) != len(overlay.words) || (len(words) > 0 && (words[0] != overlay.words[0] || words[len(words)-1] != overlay.words[len(overlay.words)-1]))
-	if song != overlay.song || index != overlay.index || rows != overlay.rows || translation != overlay.translation || wordsChanged {
+	if song != overlay.song || index != overlay.index || rows != overlay.rows || extraNext != overlay.extraNext || translation != overlay.translation || wordsChanged {
 		// Start from settled rows when advancing to the next visible line of the same song.
 		if !transitionChanged && transition != lyricTransitionNone && !c.Preferences().ReduceMotion &&
 			song == overlay.song && index == overlay.index+1 && overlay.rows[1] != "" && rows[1] != "" &&
@@ -246,8 +262,8 @@ func (a *island) updateLyrics(c *ui.Context, frame islandFrame, width, height in
 		}
 		overlay.currentSince = now
 		overlay.scroll = lyricScroll{}
-		overlay.song, overlay.index, overlay.rows, overlay.words, overlay.translation = song, index, rows, words, translation
-	} else if !transitionChanged && !styleChanged && !showTranslationChanged && anchor == overlay.anchor && side == overlay.side && lineEndsAt.Equal(overlay.lineEndsAt) {
+		overlay.song, overlay.index, overlay.rows, overlay.extraNext, overlay.words, overlay.translation = song, index, rows, extraNext, words, translation
+	} else if !transitionChanged && !styleChanged && !showTranslationChanged && !lineCountChanged && anchor == overlay.anchor && side == overlay.side && lineEndsAt.Equal(overlay.lineEndsAt) {
 		return
 	}
 	overlay.anchor, overlay.side, overlay.lineEndsAt = anchor, side, lineEndsAt
@@ -264,22 +280,36 @@ func (a *island) updateLyrics(c *ui.Context, frame islandFrame, width, height in
 				display = mygo.Screen.DisplayMatching(overlay.anchor)
 			}
 			bilingual := overlay.showTranslation && (overlay.translation != "" || overlay.prevTranslation != "")
-			bounds = lyricBoundsWithTranslation(overlay.anchor, display.WorkArea, overlay.side, overlay.style.fontSize(), bilingual)
+			bounds = lyricBoundsForLines(overlay.anchor, display.WorkArea, overlay.side, overlay.style.fontSize(), bilingual, overlay.effectiveLineCount())
 		}
 		a.placeOverlay(&overlay.win, bounds, "歌词", overlay.view)
 	})
 }
 
+func (o *lyricOverlay) effectiveLineCount() int {
+	if o.lineCount < lyricMinLines || o.lineCount > lyricMaxLines {
+		return lyricDefaultLines
+	}
+	return o.lineCount
+}
+
 func lyricBounds(island, area mygo.Rectangle, side dockSide, fontSize int) mygo.Rectangle {
-	return lyricBoundsWithTranslation(island, area, side, fontSize, false)
+	return lyricBoundsForLines(island, area, side, fontSize, false, lyricDefaultLines)
 }
 
 func lyricBoundsWithTranslation(island, area mygo.Rectangle, side dockSide, fontSize int, bilingual bool) mygo.Rectangle {
+	return lyricBoundsForLines(island, area, side, fontSize, bilingual, lyricDefaultLines)
+}
+
+func lyricBoundsForLines(island, area mygo.Rectangle, side dockSide, fontSize int, bilingual bool, lineCount int) mygo.Rectangle {
 	const gap = 10
+	if lineCount < lyricMinLines || lineCount > lyricMaxLines {
+		lineCount = lyricDefaultLines
+	}
 	width := min(436, area.Width)
-	baseHeight := lyricOverlayHeight
+	baseHeight := lyricOverlayHeight + (lineCount-lyricDefaultLines)*28
 	if bilingual {
-		baseHeight = lyricOverlayBilingualHeight
+		baseHeight += lyricOverlayBilingualHeight - lyricOverlayHeight
 	}
 	height := min(int(math.Ceil(float64(baseHeight*fontSize)/lyricDefaultFontSize)), area.Height)
 	x, y := island.X+(island.Width-width)/2, island.Y+island.Height+gap
@@ -304,6 +334,166 @@ func lyricBoundsWithTranslation(island, area mygo.Rectangle, side dockSide, font
 	return mygo.Rectangle{X: x, Y: y, Width: width, Height: height}
 }
 
+// appleWordMotion computes the subtle upward float (negative px) and soft glow
+// intensity for a word currently being sung, matching Apple Music's lyric feel.
+func appleWordMotion(elapsed, duration float64) (liftPx, glow float32) {
+	if elapsed <= 0 {
+		return 0, 0
+	}
+	liftDenom := max(0.65, duration)
+	liftT := min(1, elapsed/liftDenom)
+	easedLift := liftT * liftT * (3 - 2*liftT)
+	sustain := min(1, max(0, (duration-0.35)/0.9))
+	liftPx = float32(-easedLift * (1.25 + 0.55*sustain))
+	glowT := min(1, elapsed/max(0.05, duration))
+	glow = float32(math.Sin(glowT*math.Pi) * (0.35 + 0.35*sustain))
+	return liftPx, glow
+}
+
+// appleLineOpacity returns the depth-of-field opacity multiplier for a lyric
+// line at a given signed distance from the active line.
+func appleLineOpacity(distance int) float32 {
+	switch distance {
+	case 0:
+		return 1
+	case -1:
+		return 0.48
+	case 1:
+		return 0.56
+	case 2:
+		return 0.36
+	default:
+		return 0.24
+	}
+}
+
+type wordRowSegment struct {
+	text  string
+	words []lyrics.Word
+}
+
+// splitWordLines splits a wrapped lyric line and its word timings into 2 visual
+// lines using MyGo's text shaping so both rows animate word-by-word smoothly.
+func splitWordLines(line string, words []lyrics.Word, width float32, font ui.Font, direction ui.Direction) []wordRowSegment {
+	layout := ui.ShapeRichTextWith([]ui.Span{{Text: line}}, font, ui.TextShape{Width: width, Direction: direction})
+	shaped := layout.Lines()
+	if len(shaped) != 2 {
+		return nil
+	}
+	splitUTF16 := shaped[1].Start
+	splitByte := len(line)
+	u16 := 0
+	for i, r := range line {
+		if u16 >= splitUTF16 {
+			splitByte = i
+			break
+		}
+		u16 += utf16.RuneLen(r)
+	}
+	if splitByte <= 0 || splitByte >= len(line) {
+		return nil
+	}
+	var firstWords, secondWords []lyrics.Word
+	cursor := 0
+	for _, w := range words {
+		end := cursor + len(w.Text)
+		if end <= splitByte {
+			firstWords = append(firstWords, w)
+		} else if cursor >= splitByte {
+			secondWords = append(secondWords, w)
+		} else {
+			// Split a multi-character word crossing the line boundary proportionally.
+			cut := splitByte - cursor
+			ratio := float64(cut) / float64(len(w.Text))
+			mid := w.Start + (w.End-w.Start)*ratio
+			firstWords = append(firstWords, lyrics.Word{Text: w.Text[:cut], Start: w.Start, End: mid})
+			secondWords = append(secondWords, lyrics.Word{Text: w.Text[cut:], Start: mid, End: w.End})
+		}
+		cursor = end
+	}
+	return []wordRowSegment{
+		{text: line[:splitByte], words: firstWords},
+		{text: line[splitByte:], words: secondWords},
+	}
+}
+
+func renderAppleWordRow(
+	c *ui.Context,
+	rowKey string,
+	segText string,
+	segWords []lyrics.Word,
+	pos float64,
+	topY, rowH, textWidth, size float32,
+	weight int,
+	align ui.Align,
+	baseColor, activeColor, glowColor ui.Color,
+) {
+	measure := func(s string) float32 {
+		w, _ := c.MeasureText(0, ui.Span{Text: s, Size: size, Weight: weight})
+		return w
+	}
+	lineW := min(textWidth, max(1, measure(segText)))
+	startX := float32(0)
+	if align == ui.Center {
+		startX = max(0, (textWidth-lineW)/2)
+	} else if align == ui.End {
+		startX = max(0, textWidth-lineW)
+	}
+	bytePos := 0
+	for idx, w := range segWords {
+		nextPos := min(len(segText), bytePos+len(w.Text))
+		wordText := segText[bytePos:nextPos]
+		if wordText == "" {
+			bytePos = nextPos
+			continue
+		}
+		x := float32(0)
+		if bytePos > 0 {
+			x = measure(segText[:bytePos])
+		}
+		xEnd := measure(segText[:nextPos])
+		wordW := max(1, xEnd-x)
+		bytePos = nextPos
+
+		liftPx, glow := appleWordMotion(pos-w.Start, w.End-w.Start)
+		switch {
+		case pos <= w.Start:
+			ui.Text(c.Key(fmt.Sprintf("%s-w%d", rowKey, idx)), wordText).
+				Absolute().Left(startX+x).Top(topY).Width(wordW+1).Height(rowH).
+				SingleLine().NoWrap().TextAlign(ui.Start).
+				TextColor(baseColor).AccessHidden(true)
+		case pos >= w.End:
+			elem := ui.Text(c.Key(fmt.Sprintf("%s-w%d", rowKey, idx)), wordText).
+				Absolute().Left(startX+x).Top(topY+liftPx).Width(wordW+1).Height(rowH).
+				SingleLine().NoWrap().TextAlign(ui.Start).
+				TextColor(activeColor).AccessHidden(true)
+			if glow > 0.01 {
+				elem.TextShadow(0, 0, 5+8*glow, glowColor.Alpha(0.45*glow))
+			}
+		default:
+			ratio := float32(min(1, max(0, (pos-w.Start)/max(0.001, w.End-w.Start))))
+			fillW := wordW * ratio
+			ui.Text(c.Key(fmt.Sprintf("%s-wb%d", rowKey, idx)), wordText).
+				Absolute().Left(startX+x).Top(topY+liftPx).Width(wordW+1).Height(rowH).
+				SingleLine().NoWrap().TextAlign(ui.Start).
+				TextColor(baseColor).AccessHidden(true)
+			if fillW > 0 {
+				ui.Box(c.Key(fmt.Sprintf("%s-wf%d", rowKey, idx))).
+					Absolute().Left(startX+x).Top(topY+liftPx).Width(min(wordW+1, fillW)).Height(rowH).
+					ClipX().Children(func() {
+					elem := ui.Text(c, wordText).
+						Absolute().Left(0).Top(0).Width(wordW+1).Height(rowH).
+						SingleLine().NoWrap().TextAlign(ui.Start).
+						TextColor(activeColor).AccessHidden(true)
+					if glow > 0.01 {
+						elem.TextShadow(0, 0, 6+10*glow, glowColor.Alpha(0.55*glow))
+					}
+				})
+			}
+		}
+	}
+}
+
 func (o *lyricOverlay) view(c *ui.Context) {
 	c.SetTheme(islandThemes[themeLight])
 	c.Root().Background(ui.Transparent)
@@ -316,13 +506,27 @@ func (o *lyricOverlay) view(c *ui.Context) {
 	if c.Direction() == ui.RightToLeft {
 		originX = 1 - originX
 	}
+	lineCount := o.effectiveLineCount()
+	showPrev := lineCount >= 3
+	nextSlots := max(0, lineCount-1)
+	if showPrev {
+		nextSlots = lineCount - 2
+	}
+
 	slide, fade, scale := float32(1), float32(1), float32(1)
+	transitionElapsed := lyricTransitionDuration
 	now := c.Now()
 	reduceMotion := c.Preferences().ReduceMotion
+	staggerMax := time.Duration(max(0, nextSlots)*16) * time.Millisecond
+	totalTransition := lyricTransitionDuration
+	if o.transition == lyricTransitionSlide && nextSlots > 1 {
+		totalTransition += staggerMax
+	}
 	if !o.transitionAt.IsZero() && !reduceMotion && o.transition != lyricTransitionNone {
 		elapsed := now.Sub(o.transitionAt)
-		if elapsed < lyricTransitionDuration {
-			progress := ui.EaseOut(max(0, float32(elapsed)/float32(lyricTransitionDuration)))
+		transitionElapsed = elapsed
+		if elapsed < totalTransition {
+			progress := ui.EaseOut(min(1, max(0, float32(elapsed)/float32(lyricTransitionDuration))))
 			switch o.transition {
 			case lyricTransitionSlide:
 				slide = progress
@@ -347,16 +551,49 @@ func (o *lyricOverlay) view(c *ui.Context) {
 	adjacentSize, highlightColor := 14*fontScale, o.style.highlightColor()
 	width, height := c.Size()
 	textWidth := max(1, width-2*inset)
-	lines := [4]string{o.outgoing, o.rows[0], o.rows[1], o.rows[2]}
-	var translations [4]string
+
+	// Slots: 0=outgoing(prev-1), 1=prev, 2=current, 3=next1, 4=next2, 5=next3.
+	lines := [6]string{o.outgoing, o.rows[0], o.rows[1], o.rows[2], o.extraNext[0], o.extraNext[1]}
+	if !showPrev {
+		lines[0] = ""
+	}
+	if nextSlots < 1 {
+		lines[3] = ""
+	}
+	if nextSlots < 2 {
+		lines[4] = ""
+	}
+	if nextSlots < 3 {
+		lines[5] = ""
+	}
+
+	var translations [6]string
 	if o.showTranslation {
 		translations[1] = o.prevTranslation
 		translations[2] = o.translation
 	}
-	opacity := [4]float32{1 - slide, 1, fade, slide}
-	highlight := [4]float32{0, 1 - slide, slide, 0}
-	activeHeight := [4]float32{adjacentHeight, currentHeight, currentHeight, adjacentHeight}
-	var wraps [4]bool
+
+	var opacity [6]float32
+	if showPrev {
+		opacity[0] = 1 - slide
+		opacity[1] = 1
+	} else {
+		opacity[1] = 1 - slide
+	}
+	opacity[2] = fade
+	if nextSlots >= 1 {
+		opacity[3] = slide
+	}
+	if nextSlots >= 2 {
+		opacity[4] = slide
+	}
+	if nextSlots >= 3 {
+		opacity[5] = slide
+	}
+
+	highlight := [6]float32{0, 1 - slide, slide, 0, 0, 0}
+	activeHeight := [6]float32{adjacentHeight, currentHeight, currentHeight, adjacentHeight, adjacentHeight, adjacentHeight}
+	var wraps [6]bool
 	for i := 1; i <= 2; i++ {
 		if lines[i] == "" || highlight[i] == 0 {
 			continue
@@ -372,9 +609,34 @@ func (o *lyricOverlay) view(c *ui.Context) {
 	}
 	beforeSpacing := rowSpacing + (activeHeight[1]-currentHeight)/2
 	afterSpacing := rowSpacing + (activeHeight[2]-currentHeight)/2
-	// Move between the two layouts while reserving space for a wrapped current line.
-	before := [4]float32{-beforeSpacing, 0, beforeSpacing, beforeSpacing + rowSpacing}
-	after := [4]float32{-afterSpacing - rowSpacing, -afterSpacing, 0, afterSpacing}
+	// Anchor the active line optically according to the configured line count:
+	// 1 line -> centered, 2 lines -> upper half, 3 lines -> centered, 4-5 lines -> Apple Music upper-third anchor.
+	anchorY := height / 2
+	switch lineCount {
+	case 2:
+		anchorY = height/2 - rowSpacing/2
+	case 4:
+		anchorY = height/2 - rowSpacing/2
+	case 5:
+		anchorY = height/2 - rowSpacing
+	}
+	before := [6]float32{
+		-beforeSpacing,
+		0,
+		beforeSpacing,
+		beforeSpacing + rowSpacing,
+		beforeSpacing + 2*rowSpacing,
+		beforeSpacing + 3*rowSpacing,
+	}
+	after := [6]float32{
+		-afterSpacing - rowSpacing,
+		-afterSpacing,
+		0,
+		afterSpacing,
+		afterSpacing + rowSpacing,
+		afterSpacing + 2*rowSpacing,
+	}
+
 	root := ui.Box(c.Key("lyrics")).Fill().Clip()
 	marquee := ui.Local(root, "marquee", func() lyricMarquee { return lyricMarquee{} })
 	root.Children(func() {
@@ -382,9 +644,19 @@ func (o *lyricOverlay) view(c *ui.Context) {
 			if line == "" || opacity[i] == 0 {
 				continue
 			}
+			// Staggered spring-like cascade for lines below the active line.
+			rowSlide := slide
+			if o.transition == lyricTransitionSlide && !reduceMotion && i >= 3 && transitionElapsed < totalTransition {
+				delay := time.Duration(i-2) * 16 * time.Millisecond
+				if transitionElapsed <= delay {
+					rowSlide = 0
+				} else {
+					rowSlide = ui.EaseOut(min(1, float32(transitionElapsed-delay)/float32(lyricTransitionDuration)))
+				}
+			}
 			emphasis := highlight[i]
 			rowHeight := adjacentHeight + (activeHeight[i]-adjacentHeight)*emphasis
-			center := height/2 + before[i]*(1-slide) + after[i]*slide
+			center := anchorY + before[i]*(1-rowSlide) + after[i]*rowSlide
 			wrapped := wraps[i] && emphasis >= 0.6
 			hasTrans := translations[i] != "" && emphasis > 0.01
 			transExtra := float32(0)
@@ -394,13 +666,33 @@ func (o *lyricOverlay) view(c *ui.Context) {
 			origRowHeight := max(adjacentHeight, rowHeight-transExtra)
 			size, weight := adjacentSize+(currentSize-adjacentSize)*emphasis, 500+int((currentWeight-500)*emphasis)
 			top, lineHeight := center-rowHeight/2, min(extraLineHeight, origRowHeight/2)
+			depthDist := i - 2
+			if i == 0 {
+				depthDist = -1
+			} else if i == 2 && emphasis == 0 {
+				depthDist = 1
+			}
+			depthAlpha := appleLineOpacity(depthDist)
+			if i == 1 || i == 2 {
+				// Blend smoothly between prev/next depth and active highlight so transition frame 0 matches settled frame.
+				fromAlpha := appleLineOpacity(i - 1)
+				if i == 1 {
+					fromAlpha = 1
+				}
+				toAlpha := appleLineOpacity(i - 2)
+				if i == 2 {
+					toAlpha = 1
+				}
+				depthAlpha = fromAlpha*(1-slide) + toAlpha*slide
+			}
+			textAlpha := depthAlpha
 			style := func(e ui.Element) ui.Element {
 				if i == 2 && scale != 1 {
 					e = e.Scale(scale, scale).TransformOrigin(originX, 0.5)
 				}
 				return e.Absolute().Left(inset).Right(inset).Top(top).
 					TextAlign(align).Opacity(opacity[i]).FontSize(size).FontWeight(weight).
-					TextColor(white.Mix(highlightColor, emphasis).Alpha(0.58+0.42*emphasis)).
+					TextColor(white.Mix(highlightColor, emphasis).Alpha(textAlpha)).
 					TextShadow(0, 1, 4+2*emphasis, ink.Alpha(0.9+0.05*emphasis))
 			}
 			renderTranslation := func(origBottom float32) {
@@ -450,40 +742,30 @@ func (o *lyricOverlay) view(c *ui.Context) {
 					continue
 				}
 			}
-			if i == 2 && !reduceMotion && len(o.words) > 0 && !wrapped {
+			if i == 2 && !reduceMotion && len(o.words) > 0 {
 				pos := o.positionAt(now)
-				lineW, _ := c.MeasureText(0, ui.Span{Text: line, Size: size, Weight: weight})
-				lineW = min(textWidth, max(1, lineW))
-				fillW := wordFillWidth(line, o.words, pos, func(s string) float32 {
-					w, _ := c.MeasureText(0, ui.Span{Text: s, Size: size, Weight: weight})
-					return w
-				})
-				if o.playRate > 0 && pos < o.words[len(o.words)-1].End {
+				if o.playRate > 0 && pos < o.words[len(o.words)-1].End+0.15 {
 					c.AnimationFrame()
 				}
-				startX := float32(0)
-				if align == ui.Center {
-					startX = max(0, (textWidth-lineW)/2)
-				} else if align == ui.End {
-					startX = max(0, textWidth-lineW)
-				}
-				baseColor := white.Alpha((0.36 + 0.14*emphasis) * opacity[i])
+				baseColor := white.Alpha((0.36 + 0.12*emphasis) * opacity[i])
 				activeColor := white.Mix(highlightColor, emphasis).Alpha(0.58 + 0.42*emphasis)
-				style(ui.Box(c.Key(i))).Height(origRowHeight).Role(ui.RoleText).Label(line).Children(func() {
-					ui.Text(c, line).Absolute().Left(startX).Top(0).Width(lineW).Height(origRowHeight).
-						SingleLine().NoWrap().TextAlign(ui.Start).
-						TextColor(baseColor).AccessHidden(true)
-					if fillW > 0 {
-						ui.Box(c.Key("word-fill")).Absolute().Left(startX).Top(0).Width(min(lineW, fillW)).Height(origRowHeight).
-							ClipX().Children(func() {
-							ui.Text(c, line).Absolute().Left(0).Top(0).Width(lineW).Height(origRowHeight).
-								SingleLine().NoWrap().TextAlign(ui.Start).
-								TextColor(activeColor).AccessHidden(true)
+				if wrapped {
+					font := ui.Font{Family: c.Theme().Font, Size: size, Weight: weight, Lang: c.Locale()}
+					if segs := splitWordLines(line, o.words, textWidth, font, c.Direction()); len(segs) == 2 {
+						style(ui.Box(c.Key(i))).Height(2 * lineHeight).Role(ui.RoleText).Label(line).Children(func() {
+							renderAppleWordRow(c, "r0", segs[0].text, segs[0].words, pos, 0, lineHeight, textWidth, size, weight, align, baseColor, activeColor, highlightColor)
+							renderAppleWordRow(c, "r1", segs[1].text, segs[1].words, pos, lineHeight, lineHeight, textWidth, size, weight, align, baseColor, activeColor, highlightColor)
 						})
+						renderTranslation(top + 2*lineHeight)
+						continue
 					}
-				})
-				renderTranslation(top + origRowHeight)
-				continue
+				} else {
+					style(ui.Box(c.Key(i))).Height(origRowHeight).Role(ui.RoleText).Label(line).Children(func() {
+						renderAppleWordRow(c, "r0", line, o.words, pos, 0, origRowHeight, textWidth, size, weight, align, baseColor, activeColor, highlightColor)
+					})
+					renderTranslation(top + origRowHeight)
+					continue
+				}
 			}
 			text := style(ui.Text(c.Key(i), line))
 			if wrapped {

@@ -333,3 +333,25 @@ func (l Lines) Surrounding(position float64) (rows [3]string, index int, next fl
 	}
 	return rows, i - 1, next
 }
+
+// Upcoming returns up to count non-empty lyric texts after index.
+func (l Lines) Upcoming(index, count int) []string {
+	if count <= 0 {
+		return nil
+	}
+	start := max(0, index+1)
+	if start >= len(l) {
+		return nil
+	}
+	out := make([]string, 0, count)
+	for _, line := range l[start:] {
+		if line.Text == "" {
+			continue
+		}
+		out = append(out, line.Text)
+		if len(out) == count {
+			break
+		}
+	}
+	return out
+}

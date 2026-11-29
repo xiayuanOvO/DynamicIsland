@@ -277,6 +277,19 @@ func (a *island) mediaSettings(c *ui.Context) bool {
 				})
 			})
 			settingsDivider(c)
+			settingsRow(c.Key("lyric-lines-settings")).Children(func() {
+				ui.Text(c, "歌词行数").Grow(1).FontSize(13).TextColor(c.Theme().Text).AccessHidden(true)
+				ui.Row(c).Width(settingsControlWidth).Gap(8).AlignItems(ui.Center).Children(func() {
+					count := float64(a.settings.lyricLines())
+					if ui.Slider(c.Key("lyric-line-count"), &count, lyricMinLines, lyricMaxLines).
+						Step(1).Grow(1).Height(24).Label("歌词行数").Changed() {
+						a.settings.LyricLineCount = int(count)
+						changed = true
+					}
+					ui.Text(c, fmt.Sprint(a.settings.lyricLines())).Width(20).FontSize(12).TextAlign(ui.End).TextColor(c.Theme().TextMuted).AccessHidden(true)
+				})
+			})
+			settingsDivider(c)
 			settingsRow(c.Key("lyric-color-settings")).Children(func() {
 				ui.Text(c, "歌词高亮颜色").Grow(1).FontSize(13).TextColor(c.Theme().Text).AccessHidden(true)
 				color := style.highlightColor()

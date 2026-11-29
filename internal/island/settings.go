@@ -35,6 +35,7 @@ type appSettings struct {
 	HideLyrics           bool                `json:"hideLyrics,omitempty"`
 	ShowLyricTranslation bool                `json:"showLyricTranslation,omitempty"`
 	LyricTransition      int                 `json:"lyricTransition,omitempty"`
+	LyricLineCount       int                 `json:"lyricLineCount,omitempty"`
 	LyricStyle       lyricStyle       `json:"lyricStyle,omitzero"`
 	WeatherCity      weatherCity      `json:"weatherCity,omitzero"`
 	WeatherSource    int              `json:"weatherSource,omitempty"`
@@ -46,6 +47,13 @@ type appSettings struct {
 	ToggleShortcut   string           `json:"toggleShortcut,omitempty"`
 	DisplayID        int64            `json:"displayId,omitempty"`
 	Position         islandPosition   `json:"position,omitzero"`
+}
+
+func (s appSettings) lyricLines() int {
+	if s.LyricLineCount < lyricMinLines || s.LyricLineCount > lyricMaxLines {
+		return lyricDefaultLines
+	}
+	return s.LyricLineCount
 }
 
 func (s appSettings) toggleHotkey() string {
@@ -110,6 +118,9 @@ func loadSettings(path string) (appSettings, error) {
 	}
 	if settings.LyricTransition < lyricTransitionSlide || settings.LyricTransition > lyricTransitionNone {
 		settings.LyricTransition = lyricTransitionSlide
+	}
+	if settings.LyricLineCount != 0 && (settings.LyricLineCount < lyricMinLines || settings.LyricLineCount > lyricMaxLines) {
+		settings.LyricLineCount = lyricDefaultLines
 	}
 	if settings.LyricStyle.FontSize < lyricMinFontSize || settings.LyricStyle.FontSize > lyricMaxFontSize {
 		settings.LyricStyle.FontSize = 0

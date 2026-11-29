@@ -420,3 +420,96 @@ func TestLyricOverlayWordByWordHighlightAdvancesPixels(t *testing.T) {
 		t.Fatalf("expected highlighted pixels to grow across words: start=%d mid=%d end=%d", startGreen, midGreen, endGreen)
 	}
 }
+
+func TestAppleWordMotionLiftAndGlow(t *testing.T) {
+	if lift, glow := appleWordMotion(0, 1.0); lift != 0 || glow != 0 {
+		t.Fatalf("at onset got lift=%v glow=%v, want 0/0", lift, glow)
+	}
+	liftMid, glowMid := appleWordMotion(0.5, 1.0)
+	if liftMid >= 0 || glowMid <= 0 {
+		t.Fatalf("mid-word should lift upward and glow: lift=%v glow=%v", liftMid, glowMid)
+	}
+	liftEnd, glowEnd := appleWordMotion(1.0, 1.0)
+	if liftEnd >= 0 || glowEnd > 0.01 {
+		t.Fatalf("word end should hold subtle lift and settle glow: lift=%v glow=%v", liftEnd, glowEnd)
+	}
+}
+
+func TestLyricOverlayLineCount1To5(t *testing.T) {
+	anchor := mygo.Rectangle{X: 400, Y: 10, Width: 200, Height: 40}
+	area := mygo.Rectangle{X: 0, Y: 0, Width: 1280, Height: 800}
+
+	prevH := 0
+	for count := lyricMinLines; count <= lyricMaxLines; count++ {
+		bounds := lyricBoundsForLines(anchor, area, dockNone, lyricDefaultFontSize, false, count)
+		if bounds.Height <= prevH {
+			t.Fatalf("lineCount=%d height=%d did not grow past %d", count, bounds.Height, prevH)
+		}
+		prevH = bounds.Height
+
+		o := lyricOverlay{
+			rows:      [3]string{"上一句歌词", "当前高亮歌词", "下一句预告一"},
+			extraNext: [2]string{"下一句预告二", "下一句预告三"},
+			lineCount: count,
+		}
+		view := ui.NewTester(o.view, bounds.Width, bounds.Height)
+		if !view.HasText("当前高亮歌词") {
+			t.Fatalf("lineCount=%d: missing current line", count)
+		}
+		if got := view.HasText("上一句歌词"); got != (count >= 3) {
+			t.Fatalf("lineCount=%d: prev visible=%v, want %v", count, got, count >= 3)
+		}
+		if got := view.HasText("下一句预告一"); got != (count >= 2) {
+			t.Fatalf("lineCount=%d: next1 visible=%v, want %v", count, got, count >= 2)
+		}
+		if got := view.HasText("下一句预告二"); got != (count >= 4) {
+			t.Fatalf("lineCount=%d: next2 visible=%v, want %v", count, got, count >= 4)
+		}
+		if got := view.HasText("下一句预告三"); got != (count >= 5) {
+			t.Fatalf("lineCount=%d: next3 visible=%v, want %v", count, got, count >= 5)
+		}
+	}
+}
+
+func TestLyricOverlayWrappedWordByWordHighlight(t *testing.T) {
+	green := ui.RGB(24, 255, 86)
+	words := []lyrics.Word{
+		{Text: "我并", Start: 1.0, End: 1.5},
+		{Text: "不在乎", Start: 1.5, End: 2.0},
+		{Text: "自己究竟", Start: 2.0, End: 2.5},
+		{Text: "多伤痕", Start: 2.5, End: 3.0},
+		{Text: "累累在雪中", Start: 3.0, End: 3.5},
+		{Text: "倒映出", Start: 3.5, End: 4.0},
+		{Text: "深深的痕迹", Start: 4.0, End: 4.5},
+	}
+	var line string
+	for _, w := range words {
+		line += w.Text
+	}
+	o := lyricOverlay{
+		rows:       [3]string{"上一句", line, "下一句"},
+		words:      words,
+		sampledPos: 1.0,
+		playRate:   1.0,
+		style:      lyricStyle{Color: &green},
+	}
+	view := ui.NewTester(o.view, 436, lyricOverlayHeight)
+	o.sampledAt = view.Now()
+	view.Frame()
+	countGreen := func(img []byte) int {
+		n := 0
+		for i := 0; i < len(img); i += 4 {
+			if img[i+1] > 180 && img[i] < 120 && img[i+2] < 150 {
+				n++
+			}
+		}
+		return n
+	}
+	early := countGreen(view.Image().Pix)
+	view.Advance(3 * time.Second)
+	view.Frame()
+	late := countGreen(view.Image().Pix)
+	if late <= early {
+		t.Fatalf("wrapped word-timed line should highlight across both rows: early=%d late=%d", early, late)
+	}
+}
