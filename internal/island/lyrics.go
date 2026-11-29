@@ -336,29 +336,23 @@ func lyricBoundsForLines(island, area mygo.Rectangle, side dockSide, fontSize in
 }
 
 // appleWordMotion computes the upward float (negative px) and soft glow
-// intensity for a word currently being sung, matching Apple Music's lyric feel.
+// intensity for a word currently being sung, matching Apple Music's lyric feel:
+// each word eases upward at onset and stays lifted until the line changes.
 func appleWordMotion(elapsed, duration float64) (liftPx, glow float32) {
 	if elapsed <= 0 {
 		return 0, 0
 	}
-	dur := max(0.18, duration)
 	sustain := min(1, max(0, (duration-0.25)/0.85))
-	peakLift := 2.4 + 1.0*sustain
-	if elapsed < dur {
-		t := min(1, elapsed/dur)
-		// Rise smoothly to peak and begin settling near word end.
-		rise := math.Sin(t * math.Pi * 0.65)
-		liftPx = float32(-rise * peakLift)
-		glow = float32(math.Sin(t*math.Pi) * (0.45 + 0.4*sustain))
-		return liftPx, glow
+	peakLift := 2.2 + 0.8*sustain
+	liftDenom := max(0.32, min(0.75, duration))
+	liftT := min(1, elapsed/liftDenom)
+	easedLift := liftT * liftT * (3 - 2*liftT)
+	liftPx = float32(-easedLift * peakLift)
+	if elapsed < duration {
+		glowT := min(1, elapsed/max(0.05, duration))
+		glow = float32(math.Sin(glowT*math.Pi) * (0.45 + 0.4*sustain))
 	}
-	// Gently settle back to a subtle resting lift after the word finishes.
-	settleT := min(1, (elapsed-dur)/0.28)
-	eased := settleT * settleT * (3 - 2*settleT)
-	endLift := math.Sin(math.Pi*0.65) * peakLift
-	restLift := 0.55
-	liftPx = float32(-(endLift*(1-eased) + restLift*eased))
-	return liftPx, 0
+	return liftPx, glow
 }
 
 // appleLineOpacity returns the depth-of-field opacity multiplier for a lyric
