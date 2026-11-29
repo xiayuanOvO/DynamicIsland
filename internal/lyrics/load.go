@@ -135,12 +135,58 @@ func simplifySong(song Song) Song {
 	return song
 }
 
+var comparableReplacer = strings.NewReplacer(
+	"（", "(",
+	"）", ")",
+	"【", "[",
+	"】", "]",
+	"　", " ",
+)
+
+func normalizeComparableText(s string) string {
+	s = comparableReplacer.Replace(strings.TrimSpace(s))
+	if s == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	prevSpace := false
+	for _, r := range s {
+		if unicode.IsSpace(r) {
+			prevSpace = true
+			continue
+		}
+		// Ignore whitespace directly before/after opening or closing brackets so
+		// "无情画(副标题)" matches "无情画 (副标题)".
+		if prevSpace && b.Len() > 0 && r != '(' && r != ')' && r != '[' && r != ']' {
+			last := b.String()[b.Len()-1]
+			if last != '(' && last != '[' {
+				b.WriteByte(' ')
+			}
+		}
+		prevSpace = false
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func normalizeAlbumName(album string) string {
+	album = strings.TrimSpace(album)
+	lower := strings.ToLower(album)
+	for _, suffix := range []string{" - single", " - ep"} {
+		if strings.HasSuffix(lower, suffix) {
+			return strings.TrimSpace(album[:len(album)-len(suffix)])
+		}
+	}
+	return album
+}
+
 func sameText(a, b string) bool {
-	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
-	if strings.EqualFold(a, b) {
+	na, nb := normalizeComparableText(a), normalizeComparableText(b)
+	if strings.EqualFold(na, nb) {
 		return true
 	}
-	return strings.EqualFold(simplifyText(a), simplifyText(b))
+	return strings.EqualFold(simplifyText(na), simplifyText(nb))
 }
 
 const (
@@ -297,7 +343,7 @@ func matchScore(song Song, title string, artists []string, album string, duratio
 			return math.Inf(1)
 		}
 	}
-	sameAlbum := song.Album != "" && sameText(album, song.Album)
+	sameAlbum := song.Album != "" && sameText(normalizeAlbumName(album), normalizeAlbumName(song.Album))
 	sameRelease := sameAlbum && song.Duration > 0 && duration > 0 && difference <= 2
 	artistScore := math.Inf(1)
 	for _, artist := range artists {
@@ -333,15 +379,32 @@ func comparableTitle(title string) (base, language string) {
 	title = titleSpelling.Replace(strings.TrimSpace(title))
 	if end, ok := strings.CutSuffix(title, ")"); ok {
 		if i := strings.LastIndexByte(end, '('); i > 0 {
-			switch strings.ToLower(strings.TrimSpace(end[i+1:])) {
+			tag := strings.ToLower(strings.TrimSpace(end[i+1:]))
+			switch tag {
 			case "国", "國", "国语", "國語", "国语版", "國語版", "普通话", "普通話", "mandarin", "mandarin version":
 				return strings.TrimSpace(end[:i]), "mandarin"
 			case "粤", "粵", "粤语", "粵語", "粤语版", "粵語版", "cantonese", "cantonese version":
 				return strings.TrimSpace(end[:i]), "cantonese"
 			}
+			if !isEditionTag(tag) {
+				return strings.TrimSpace(end[:i]), ""
+			}
 		}
 	}
 	return title, ""
+}
+
+func isEditionTag(tag string) bool {
+	for _, keyword := range []string{
+		"live", "remix", "dj", "instrumental", "karaoke", "acoustic", "cover",
+		"demo", "edit", "mix", "ver", "version", "remaster", "radio", "sped", "slowed",
+		"伴奏", "纯音乐", "现场", "翻唱", "版", "变调", "加速", "降调",
+	} {
+		if strings.Contains(tag, keyword) {
+			return true
+		}
+	}
+	return false
 }
 
 func fetchJSON(ctx context.Context, client *http.Client, address, referer string, body []byte, out any) bool {

@@ -159,3 +159,27 @@ func TestNetEaseMergesBilingualTranslationAndCacheDelete(t *testing.T) {
 		t.Fatalf("expected cache to be empty after Delete, got size=%d err=%v", size, err)
 	}
 }
+
+func TestMatchScoreNormalizesBracketSpacingAndSingleAlbumSuffix(t *testing.T) {
+	song := Song{
+		Title:    "无情画(愿为你放下万千的荣华)",
+		Artist:   "王唯旖",
+		Album:    "无情画(愿为你放下万千的荣华) - Single",
+		Duration: 221,
+	}
+	// QQ Music returns a space before '(' and omits Apple Music's " - Single" suffix.
+	if score := matchScore(song, "无情画 (愿为你放下万千的荣华)", []string{"王唯旖"}, "无情画 (愿为你放下万千的荣华)", 221); score != 0 {
+		t.Fatalf("expected exact normalized match score 0, got %v", score)
+	}
+	// Kugou returns the base title on the identical release.
+	if score := matchScore(song, "无情画", []string{"王唯旖"}, "无情画 (愿为你放下万千的荣华)", 221); math.IsInf(score, 1) {
+		t.Fatalf("expected subtitle-stripped base title on same release to match, got +Inf")
+	}
+	// Edition tags like Live / Instrumental must still be rejected.
+	if score := matchScore(song, "无情画 (Live)", []string{"王唯旖"}, "无情画 (愿为你放下万千的荣华)", 221); !math.IsInf(score, 1) {
+		t.Fatalf("expected Live edition to be rejected, got %v", score)
+	}
+	if score := matchScore(song, "无情画 (伴奏)", []string{"王唯旖"}, "无情画 (愿为你放下万千的荣华)", 221); !math.IsInf(score, 1) {
+		t.Fatalf("expected instrumental edition to be rejected, got %v", score)
+	}
+}
