@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -45,9 +46,12 @@ func TestLoadOnlineFallsBackToKugou(t *testing.T) {
 		{name: "only different recordings"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			var mu sync.Mutex
 			var calls []string
 			client := &http.Client{Transport: lyricTransport(func(r *http.Request) (*http.Response, error) {
+				mu.Lock()
 				calls = append(calls, r.URL.Host)
+				mu.Unlock()
 				params := r.URL.Query()
 				var body string
 				switch r.URL.Host {
@@ -84,13 +88,15 @@ func TestLoadOnlineFallsBackToKugou(t *testing.T) {
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 			})}
 
-			if got := loadOnline(t.Context(), client, song); !slices.Equal(got, test.want) {
+			if got := loadOnline(t.Context(), client, song); !slices.EqualFunc(got, test.want, Line.Equal) {
 				t.Errorf("lyrics = %+v, want %+v", got, test.want)
 			}
 			wantCalls := []string{"lrclib.net", "music.163.com", "u.y.qq.com", "mobiles.kugou.com", "krcs.kugou.com"}
 			if len(test.want) > 0 {
 				wantCalls = append(wantCalls, "lyrics.kugou.com")
 			}
+			slices.Sort(calls)
+			slices.Sort(wantCalls)
 			if !slices.Equal(calls, wantCalls) {
 				t.Errorf("called %v, want %v", calls, wantCalls)
 			}

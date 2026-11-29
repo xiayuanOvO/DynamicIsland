@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 )
@@ -134,61 +135,189 @@ func simplifySong(song Song) Song {
 	return song
 }
 
+var comparableReplacer = strings.NewReplacer(
+	"（", "(",
+	"）", ")",
+	"【", "[",
+	"】", "]",
+	"　", " ",
+)
+
+func normalizeComparableText(s string) string {
+	s = comparableReplacer.Replace(strings.TrimSpace(s))
+	if s == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	prevSpace := false
+	for _, r := range s {
+		if unicode.IsSpace(r) {
+			prevSpace = true
+			continue
+		}
+		// Ignore whitespace directly before/after opening or closing brackets so
+		// "无情画(副标题)" matches "无情画 (副标题)".
+		if prevSpace && b.Len() > 0 && r != '(' && r != ')' && r != '[' && r != ']' {
+			last := b.String()[b.Len()-1]
+			if last != '(' && last != '[' {
+				b.WriteByte(' ')
+			}
+		}
+		prevSpace = false
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func normalizeAlbumName(album string) string {
+	album = strings.TrimSpace(album)
+	lower := strings.ToLower(album)
+	for _, suffix := range []string{" - single", " - ep"} {
+		if strings.HasSuffix(lower, suffix) {
+			return strings.TrimSpace(album[:len(album)-len(suffix)])
+		}
+	}
+	return album
+}
+
 func sameText(a, b string) bool {
-	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
-	if strings.EqualFold(a, b) {
+	na, nb := normalizeComparableText(a), normalizeComparableText(b)
+	if strings.EqualFold(na, nb) {
 		return true
 	}
-	return strings.EqualFold(simplifyText(a), simplifyText(b))
+	return strings.EqualFold(simplifyText(na), simplifyText(nb))
+}
+
+const (
+	providerPriorityQQ      = 0
+	providerPriorityNetEase = 1
+	providerPriorityLRCLIB  = 2
+	providerPriorityKugou   = 3
+)
+
+type scoredLyrics struct {
+	lines    Lines
+	score    float64
+	priority int
+}
+
+func (s scoredLyrics) hasTranslation() bool {
+	for _, line := range s.lines {
+		if line.Translation != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func loadOnline(ctx context.Context, client *http.Client, song Song) Lines {
-	sources := []func(context.Context, *http.Client, Song) Lines{
-		func(ctx context.Context, client *http.Client, song Song) Lines {
-			return search(ctx, client, "https://lrclib.net/api/search", song)
+	sources := []func(context.Context, *http.Client, Song) scoredLyrics{
+		searchQQScored,
+		searchNetEaseScored,
+		func(ctx context.Context, client *http.Client, song Song) scoredLyrics {
+			return searchLRCLIBScored(ctx, client, "https://lrclib.net/api/search", song)
 		},
-		searchNetEase,
-		searchQQ,
-		searchKugou,
+		searchKugouScored,
 	}
 	variants := []Song{song}
 	if simplified := simplifySong(song); simplified != song {
 		variants = append(variants, simplified)
 	}
-	var fallback Lines
+	var fallback []scoredLyrics
 	for _, query := range variants {
-		for _, source := range sources {
-			attempt, cancel := context.WithTimeout(ctx, 3*time.Second)
-			lines := source(attempt, client, query)
-			cancel()
-			if ctx.Err() != nil {
-				if len(lines) > 0 && lyricsMatchSongLanguage(song, lines) {
-					return lines
-				}
-				return fallback
-			}
-			if len(lines) == 0 {
+		if ctx.Err() != nil {
+			break
+		}
+		results := make([]scoredLyrics, len(sources))
+		var wg sync.WaitGroup
+		for i, source := range sources {
+			wg.Add(1)
+			go func(idx int, fn func(context.Context, *http.Client, Song) scoredLyrics) {
+				defer wg.Done()
+				attempt, cancel := context.WithTimeout(ctx, 4*time.Second)
+				defer cancel()
+				results[idx] = fn(attempt, client, query)
+			}(i, source)
+		}
+		wg.Wait()
+
+		var matched []scoredLyrics
+		for _, r := range results {
+			if len(r.lines) == 0 {
 				continue
 			}
-			if lyricsMatchSongLanguage(song, lines) {
-				return lines
-			}
-			if len(fallback) == 0 {
-				fallback = lines
+			if lyricsMatchSongLanguage(song, r.lines) {
+				matched = append(matched, r)
+			} else {
+				fallback = append(fallback, r)
 			}
 		}
+		if best := chooseBestOnline(matched); len(best) > 0 {
+			return best
+		}
 	}
-	return fallback
+	return chooseBestOnline(fallback)
+}
+
+// chooseBestOnline picks the most accurate lyrics across providers.
+// Within 3 score points of the best match (e.g. <= 3s duration delta), word-timed
+// lyrics are preferred, then provider priority (QQ > NetEase > LRCLIB > Kugou).
+func chooseBestOnline(candidates []scoredLyrics) Lines {
+	if len(candidates) == 0 {
+		return nil
+	}
+	minScore := math.Inf(1)
+	for _, c := range candidates {
+		if len(c.lines) > 0 && c.score < minScore {
+			minScore = c.score
+		}
+	}
+	if math.IsInf(minScore, 1) {
+		return nil
+	}
+	bestIdx := -1
+	for i, c := range candidates {
+		if len(c.lines) == 0 || c.score > minScore+3 {
+			continue
+		}
+		if bestIdx < 0 || betterOnlineCandidate(c, candidates[bestIdx]) {
+			bestIdx = i
+		}
+	}
+	if bestIdx < 0 {
+		return nil
+	}
+	return candidates[bestIdx].lines
+}
+
+func betterOnlineCandidate(a, b scoredLyrics) bool {
+	aw, bw := a.lines.HasWords(), b.lines.HasWords()
+	if aw != bw {
+		return aw
+	}
+	if a.priority != b.priority {
+		return a.priority < b.priority
+	}
+	if a.score != b.score {
+		return a.score < b.score
+	}
+	at, bt := a.hasTranslation(), b.hasTranslation()
+	return at && !bt
 }
 
 func search(ctx context.Context, client *http.Client, endpoint string, song Song) Lines {
+	return searchLRCLIBScored(ctx, client, endpoint, song).lines
+}
+
+func searchLRCLIBScored(ctx context.Context, client *http.Client, endpoint string, song Song) scoredLyrics {
 	params := url.Values{"track_name": {song.Title}, "artist_name": {song.Artist}}
 	var matches []struct {
 		TrackName, ArtistName, AlbumName, SyncedLyrics string
 		Duration                                       float64
 	}
 	if !fetchJSON(ctx, client, endpoint+"?"+params.Encode(), "", nil, &matches) {
-		return nil
+		return scoredLyrics{score: math.Inf(1)}
 	}
 	var best Lines
 	bestScore := math.Inf(1)
@@ -200,7 +329,10 @@ func search(ctx context.Context, client *http.Client, endpoint string, song Song
 			}
 		}
 	}
-	return best
+	if len(best) == 0 {
+		return scoredLyrics{score: math.Inf(1)}
+	}
+	return scoredLyrics{lines: best, score: bestScore, priority: providerPriorityLRCLIB}
 }
 
 func matchScore(song Song, title string, artists []string, album string, duration float64) float64 {
@@ -211,7 +343,7 @@ func matchScore(song Song, title string, artists []string, album string, duratio
 			return math.Inf(1)
 		}
 	}
-	sameAlbum := song.Album != "" && sameText(album, song.Album)
+	sameAlbum := song.Album != "" && sameText(normalizeAlbumName(album), normalizeAlbumName(song.Album))
 	sameRelease := sameAlbum && song.Duration > 0 && duration > 0 && difference <= 2
 	artistScore := math.Inf(1)
 	for _, artist := range artists {
@@ -221,7 +353,7 @@ func matchScore(song Song, title string, artists []string, album string, duratio
 		}
 	}
 	if !sameText(title, song.Title) {
-		if artistScore != 0 || !sameRelease {
+		if artistScore != 0 || !(song.Duration > 0 && duration > 0 && difference <= 2) {
 			return math.Inf(1)
 		}
 		playing, playingLanguage := comparableTitle(song.Title)
@@ -229,7 +361,18 @@ func matchScore(song Song, title string, artists []string, album string, duratio
 		if !sameText(playing, candidate) || (playingLanguage != "" && candidateLanguage != "" && playingLanguage != candidateLanguage) {
 			return math.Inf(1)
 		}
-		return 12 + difference // Prefer an exact title when both versions match.
+		// Language-tagged variants (e.g. "(国语)" vs untagged) require the same
+		// release to avoid confusing Mandarin/Cantonese editions across albums.
+		// Non-edition descriptive subtitles (e.g. "(电视剧《东宫》插曲)") can match
+		// across platforms whose album titles are formatted differently.
+		if playingLanguage != candidateLanguage && !sameAlbum {
+			return math.Inf(1)
+		}
+		penalty := 12.0
+		if !sameAlbum {
+			penalty = 14.0
+		}
+		return penalty + difference // Prefer an exact title and matching album when available.
 	}
 	if artistScore != 0 && sameRelease {
 		// Providers can credit an alternative name on the identical release.
@@ -247,15 +390,32 @@ func comparableTitle(title string) (base, language string) {
 	title = titleSpelling.Replace(strings.TrimSpace(title))
 	if end, ok := strings.CutSuffix(title, ")"); ok {
 		if i := strings.LastIndexByte(end, '('); i > 0 {
-			switch strings.ToLower(strings.TrimSpace(end[i+1:])) {
+			tag := strings.ToLower(strings.TrimSpace(end[i+1:]))
+			switch tag {
 			case "国", "國", "国语", "國語", "国语版", "國語版", "普通话", "普通話", "mandarin", "mandarin version":
 				return strings.TrimSpace(end[:i]), "mandarin"
 			case "粤", "粵", "粤语", "粵語", "粤语版", "粵語版", "cantonese", "cantonese version":
 				return strings.TrimSpace(end[:i]), "cantonese"
 			}
+			if !isEditionTag(tag) {
+				return strings.TrimSpace(end[:i]), ""
+			}
 		}
 	}
 	return title, ""
+}
+
+func isEditionTag(tag string) bool {
+	for _, keyword := range []string{
+		"live", "remix", "dj", "instrumental", "karaoke", "acoustic", "cover",
+		"demo", "edit", "mix", "ver", "version", "remaster", "radio", "sped", "slowed",
+		"伴奏", "纯音乐", "现场", "翻唱", "版", "变调", "加速", "降调",
+	} {
+		if strings.Contains(tag, keyword) {
+			return true
+		}
+	}
+	return false
 }
 
 func fetchJSON(ctx context.Context, client *http.Client, address, referer string, body []byte, out any) bool {
@@ -268,6 +428,9 @@ func fetchJSON(ctx context.Context, client *http.Client, address, referer string
 		return false
 	}
 	req.Header.Set("User-Agent", "DynamicIsland/0.1.0")
+	if strings.Contains(address, "u.y.qq.com/cgi-bin/musics.fcg") {
+		req.Header.Set("User-Agent", "QQMusic 14090508(android 12)")
+	}
 	req.Header.Set("Accept", "application/json")
 	if referer != "" {
 		req.Header.Set("Referer", referer)

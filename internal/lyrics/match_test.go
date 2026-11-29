@@ -159,3 +159,75 @@ func TestNetEaseMergesBilingualTranslationAndCacheDelete(t *testing.T) {
 		t.Fatalf("expected cache to be empty after Delete, got size=%d err=%v", size, err)
 	}
 }
+
+func TestMatchScoreNormalizesBracketSpacingAndSingleAlbumSuffix(t *testing.T) {
+	song := Song{
+		Title:    "无情画(愿为你放下万千的荣华)",
+		Artist:   "王唯旖",
+		Album:    "无情画(愿为你放下万千的荣华) - Single",
+		Duration: 221,
+	}
+	// QQ Music returns a space before '(' and omits Apple Music's " - Single" suffix.
+	if score := matchScore(song, "无情画 (愿为你放下万千的荣华)", []string{"王唯旖"}, "无情画 (愿为你放下万千的荣华)", 221); score != 0 {
+		t.Fatalf("expected exact normalized match score 0, got %v", score)
+	}
+	// Kugou returns the base title on the identical release.
+	if score := matchScore(song, "无情画", []string{"王唯旖"}, "无情画 (愿为你放下万千的荣华)", 221); math.IsInf(score, 1) {
+		t.Fatalf("expected subtitle-stripped base title on same release to match, got +Inf")
+	}
+	// Edition tags like Live / Instrumental must still be rejected.
+	if score := matchScore(song, "无情画 (Live)", []string{"王唯旖"}, "无情画 (愿为你放下万千的荣华)", 221); !math.IsInf(score, 1) {
+		t.Fatalf("expected Live edition to be rejected, got %v", score)
+	}
+	if score := matchScore(song, "无情画 (伴奏)", []string{"王唯旖"}, "无情画 (愿为你放下万千的荣华)", 221); !math.IsInf(score, 1) {
+		t.Fatalf("expected instrumental edition to be rejected, got %v", score)
+	}
+}
+
+func TestMatchScoreAllowsDescriptiveSubtitleAcrossDifferentAlbumFormatting(t *testing.T) {
+	song := Song{
+		Title:    "爱殇 (电视剧《东宫》插曲)",
+		Artist:   "小时姑娘",
+		Album:    "爱殇 (电视剧《东宫》插曲) - Single",
+		Duration: 304,
+	}
+	if score := matchScore(song, "爱殇", []string{"小时姑娘"}, "爱殇《东宫》电视剧插曲", 304); math.IsInf(score, 1) {
+		t.Fatalf("expected descriptive OST subtitle to match base title with same artist and duration, got +Inf")
+	}
+	if score := matchScore(song, "爱殇", []string{"小时姑娘"}, "小时姑娘-爱殇", 197); !math.IsInf(score, 1) {
+		t.Fatalf("expected different duration cut to be rejected, got %v", score)
+	}
+}
+
+func TestNetEaseFallsBackToSecondMatchingCandidateWhenFirstHasEmptyLyrics(t *testing.T) {
+	song := Song{
+		Title:    "爱殇 (电视剧《东宫》插曲)",
+		Artist:   "小时姑娘",
+		Album:    "爱殇 (电视剧《东宫》插曲) - Single",
+		Duration: 304,
+	}
+	client := &http.Client{Transport: lyricTransport(func(r *http.Request) (*http.Response, error) {
+		var body string
+		switch r.URL.Path {
+		case "/api/search/get/web":
+			body = `{"code":200,"result":{"songs":[
+				{"id":1332153723,"name":"爱殇 (电视剧《东宫》插曲)","duration":304175,"album":{"name":"爱殇"},"artists":[{"name":"小时姑娘"}]},
+				{"id":28315295,"name":"爱殇","duration":303000,"album":{"name":"爱殇"},"artists":[{"name":"小时姑娘"}]}
+			]}}`
+		case "/api/song/lyric":
+			if r.URL.Query().Get("id") == "1332153723" {
+				body = `{"code":200,"lrc":{"lyric":""}}`
+			} else {
+				body = `{"code":200,"lrc":{"lyric":"[00:15.00]暮色起看天边斜阳"}}`
+			}
+		default:
+			t.Fatalf("unexpected query: %s", r.URL)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+
+	lines := searchNetEase(t.Context(), client, song)
+	if text, _ := lines.Current(16); text != "暮色起看天边斜阳" {
+		t.Fatalf("expected fallback to second candidate lyrics, got %q", text)
+	}
+}

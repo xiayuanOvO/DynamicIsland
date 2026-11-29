@@ -430,6 +430,14 @@ func TestLyricStyleSettingsCanBeChangedAndSaved(t *testing.T) {
 	}
 	view.Key(0, ui.KeyEnd)
 	view.Key(0, ui.KeyTab)
+	if !view.Focused("歌词行数") {
+		t.Fatal("the lyric line count slider was not reachable by Tab")
+	}
+	view.Key(0, ui.KeyHome)
+	if got := a.settings.lyricLines(); got != lyricMinLines {
+		t.Fatalf("Home should set lyric lines to %d, got %d", lyricMinLines, got)
+	}
+	view.Key(0, ui.KeyTab)
 	if !view.Focused("歌词高亮颜色") {
 		t.Fatal("the lyric color picker was not reachable by Tab")
 	}
@@ -441,8 +449,8 @@ func TestLyricStyleSettingsCanBeChangedAndSaved(t *testing.T) {
 	view.Advance(time.Second)
 	saved, err := loadSettings(a.settingsPath())
 	green := ui.Hex("#22c55e")
-	if err != nil || saved.LyricStyle.fontSize() != lyricMaxFontSize || saved.LyricStyle.highlightColor() != green {
-		t.Fatalf("lyric style did not persist, got size %d and color %v, %v", saved.LyricStyle.fontSize(), saved.LyricStyle.highlightColor(), err)
+	if err != nil || saved.LyricStyle.fontSize() != lyricMaxFontSize || saved.lyricLines() != lyricMinLines || saved.LyricStyle.highlightColor() != green {
+		t.Fatalf("lyric style did not persist, got size %d, lines %d and color %v, %v", saved.LyricStyle.fontSize(), saved.lyricLines(), saved.LyricStyle.highlightColor(), err)
 	}
 	if err := view.Click("恢复默认歌词颜色"); err != nil {
 		t.Fatal(err)
