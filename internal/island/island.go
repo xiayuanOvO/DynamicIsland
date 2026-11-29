@@ -64,6 +64,7 @@ type island struct {
 	idleSettingsList   ui.ListState
 	settingsPage       string
 	settingsWindow     *mygo.Window
+	lyricMgr           lyricManager
 	settingsSaveAt     time.Time
 	settingsSaveFailed bool
 	openAtLogin        bool
@@ -124,6 +125,9 @@ func (a *island) start() {
 		if a.settingsWindow != nil {
 			a.settingsWindow.Invalidate()
 		}
+		if a.lyricMgr.win != nil {
+			a.lyricMgr.win.Invalidate()
+		}
 	})
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
 		a.saveSettings()
@@ -149,6 +153,9 @@ func (a *island) start() {
 		a.hotkeyFailed = true
 		if a.settingsWindow != nil {
 			a.settingsWindow.Invalidate()
+		}
+		if a.lyricMgr.win != nil {
+			a.lyricMgr.win.Invalidate()
 		}
 	} else {
 		a.registeredHotkey = keys
