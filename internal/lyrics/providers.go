@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -41,12 +42,13 @@ func NetEaseDuration(ctx context.Context, song Song) float64 {
 	return duration
 }
 
-func findNetEaseTrack(ctx context.Context, client *http.Client, song Song) (id int64, duration float64) {
-	id, duration, _ = findNetEaseTrackScored(ctx, client, song)
-	return id, duration
+type netEaseCandidate struct {
+	id       int64
+	duration float64
+	score    float64
 }
 
-func findNetEaseTrackScored(ctx context.Context, client *http.Client, song Song) (id int64, duration, bestScore float64) {
+func findNetEaseCandidates(ctx context.Context, client *http.Client, song Song) []netEaseCandidate {
 	params := url.Values{"s": {song.Title + " " + song.Artist}, "type": {"1"}, "limit": {"10"}}
 	var result struct {
 		Code   int
@@ -61,17 +63,34 @@ func findNetEaseTrackScored(ctx context.Context, client *http.Client, song Song)
 		}
 	}
 	if !fetchJSON(ctx, client, netEaseHost+"/api/search/get/web?"+params.Encode(), netEaseHost+"/", nil, &result) || result.Code != 200 {
-		return 0, 0, math.Inf(1)
+		return nil
 	}
 
-	bestScore = math.Inf(1)
+	var matched []netEaseCandidate
 	for _, candidate := range result.Result.Songs {
 		seconds := candidate.Duration / 1000
-		if score := matchScore(song, candidate.Name, artistNames(candidate.Artists), candidate.Album.Name, seconds); candidate.ID > 0 && score < bestScore {
-			id, duration, bestScore = candidate.ID, seconds, score
+		if score := matchScore(song, candidate.Name, artistNames(candidate.Artists), candidate.Album.Name, seconds); candidate.ID > 0 && !math.IsInf(score, 1) {
+			matched = append(matched, netEaseCandidate{id: candidate.ID, duration: seconds, score: score})
 		}
 	}
-	return id, duration, bestScore
+	slices.SortStableFunc(matched, func(a, b netEaseCandidate) int {
+		if a.score < b.score {
+			return -1
+		}
+		if a.score > b.score {
+			return 1
+		}
+		return 0
+	})
+	return matched
+}
+
+func findNetEaseTrack(ctx context.Context, client *http.Client, song Song) (id int64, duration float64) {
+	matched := findNetEaseCandidates(ctx, client, song)
+	if len(matched) == 0 {
+		return 0, 0
+	}
+	return matched[0].id, matched[0].duration
 }
 
 func searchNetEase(ctx context.Context, client *http.Client, song Song) Lines {
@@ -80,25 +99,26 @@ func searchNetEase(ctx context.Context, client *http.Client, song Song) Lines {
 }
 
 func searchNetEaseScored(ctx context.Context, client *http.Client, song Song) scoredLyrics {
-	id, _, score := findNetEaseTrackScored(ctx, client, song)
-	if id == 0 {
-		return scoredLyrics{score: math.Inf(1)}
+	matched := findNetEaseCandidates(ctx, client, song)
+	for i := 0; i < len(matched) && i < 3; i++ {
+		if ctx.Err() != nil {
+			break
+		}
+		params := url.Values{"id": {strconv.FormatInt(matched[i].id, 10)}, "lv": {"1"}, "kv": {"1"}, "tv": {"1"}}
+		var lyrics struct {
+			Code   int
+			LRC    struct{ Lyric string }
+			TLyric struct{ Lyric string } `json:"tlyric"`
+		}
+		if !fetchJSON(ctx, client, netEaseHost+"/api/song/lyric?"+params.Encode(), netEaseHost+"/", nil, &lyrics) || lyrics.Code != 200 {
+			continue
+		}
+		lines := MergeTranslation(Parse(lyrics.LRC.Lyric), Parse(lyrics.TLyric.Lyric))
+		if len(lines) > 0 {
+			return scoredLyrics{lines: lines, score: matched[i].score, priority: providerPriorityNetEase}
+		}
 	}
-
-	params := url.Values{"id": {strconv.FormatInt(id, 10)}, "lv": {"1"}, "kv": {"1"}, "tv": {"1"}}
-	var lyrics struct {
-		Code   int
-		LRC    struct{ Lyric string }
-		TLyric struct{ Lyric string } `json:"tlyric"`
-	}
-	if !fetchJSON(ctx, client, netEaseHost+"/api/song/lyric?"+params.Encode(), netEaseHost+"/", nil, &lyrics) || lyrics.Code != 200 {
-		return scoredLyrics{score: math.Inf(1)}
-	}
-	lines := MergeTranslation(Parse(lyrics.LRC.Lyric), Parse(lyrics.TLyric.Lyric))
-	if len(lines) == 0 {
-		return scoredLyrics{score: math.Inf(1)}
-	}
-	return scoredLyrics{lines: lines, score: score, priority: providerPriorityNetEase}
+	return scoredLyrics{score: math.Inf(1)}
 }
 
 func searchQQ(ctx context.Context, client *http.Client, song Song) Lines {
@@ -164,9 +184,12 @@ func searchQQScored(ctx context.Context, client *http.Client, song Song) scoredL
 		return scoredLyrics{score: math.Inf(1)}
 	}
 
-	var bestID int64
-	var bestMid string
-	best := math.Inf(1)
+	type qqCandidate struct {
+		id    int64
+		mid   string
+		score float64
+	}
+	var matched []qqCandidate
 	for _, candidate := range section.Data.Body.Song.List {
 		name := candidate.SongName
 		if name == "" {
@@ -187,46 +210,56 @@ func searchQQScored(ctx context.Context, client *http.Client, song Song) scoredL
 		if songID == 0 && mid == "" {
 			continue
 		}
-		if score := matchScore(song, name, artistNames(candidate.Singer), album, candidate.Interval); score < best {
-			bestID, bestMid, best = songID, mid, score
+		if score := matchScore(song, name, artistNames(candidate.Singer), album, candidate.Interval); !math.IsInf(score, 1) {
+			matched = append(matched, qqCandidate{id: songID, mid: mid, score: score})
 		}
 	}
-	if bestID == 0 && bestMid == "" {
-		return scoredLyrics{score: math.Inf(1)}
-	}
-
-	// Prefer QRC endpoint (word-level timestamps + translation).
-	if bestID > 0 {
-		if lines := fetchQQPlayLyrics(ctx, client, bestID); len(lines) > 0 {
-			return scoredLyrics{lines: lines, score: best, priority: providerPriorityQQ}
+	slices.SortStableFunc(matched, func(a, b qqCandidate) int {
+		if a.score < b.score {
+			return -1
+		}
+		if a.score > b.score {
+			return 1
+		}
+		return 0
+	})
+	for i := 0; i < len(matched) && i < 3; i++ {
+		if ctx.Err() != nil {
+			break
+		}
+		c := matched[i]
+		if c.id > 0 {
+			if lines := fetchQQPlayLyrics(ctx, client, c.id); len(lines) > 0 {
+				return scoredLyrics{lines: lines, score: c.score, priority: providerPriorityQQ}
+			}
+		}
+		if c.mid == "" {
+			continue
+		}
+		params := url.Values{"songmid": {c.mid}, "format": {"json"}, "nobase64": {"0"}}
+		var legacy struct {
+			Code  int
+			Lyric string
+			Trans string `json:"trans"`
+		}
+		if !fetchJSON(ctx, client, "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?"+params.Encode(), referer, nil, &legacy) || legacy.Code != 0 {
+			continue
+		}
+		text, err := base64.StdEncoding.DecodeString(legacy.Lyric)
+		if err != nil {
+			continue
+		}
+		base := Parse(html.UnescapeString(string(text)))
+		if legacy.Trans != "" {
+			if transBytes, err := base64.StdEncoding.DecodeString(legacy.Trans); err == nil {
+				base = MergeTranslation(base, Parse(html.UnescapeString(string(transBytes))))
+			}
+		}
+		if len(base) > 0 {
+			return scoredLyrics{lines: base, score: c.score, priority: providerPriorityQQ}
 		}
 	}
-	if bestMid == "" {
-		return scoredLyrics{score: math.Inf(1)}
-	}
-	params := url.Values{"songmid": {bestMid}, "format": {"json"}, "nobase64": {"0"}}
-	var legacy struct {
-		Code  int
-		Lyric string
-		Trans string `json:"trans"`
-	}
-	if !fetchJSON(ctx, client, "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?"+params.Encode(), referer, nil, &legacy) || legacy.Code != 0 {
-		return scoredLyrics{score: math.Inf(1)}
-	}
-	text, err := base64.StdEncoding.DecodeString(legacy.Lyric)
-	if err != nil {
-		return scoredLyrics{score: math.Inf(1)}
-	}
-	base := Parse(html.UnescapeString(string(text)))
-	if legacy.Trans != "" {
-		if transBytes, err := base64.StdEncoding.DecodeString(legacy.Trans); err == nil {
-			base = MergeTranslation(base, Parse(html.UnescapeString(string(transBytes))))
-		}
-	}
-	if len(base) == 0 {
-		return scoredLyrics{score: math.Inf(1)}
-	}
-	return scoredLyrics{lines: base, score: best, priority: providerPriorityQQ}
+	return scoredLyrics{score: math.Inf(1)}
 }
 
 func fetchQQPlayLyrics(ctx context.Context, client *http.Client, songID int64) Lines {

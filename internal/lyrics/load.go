@@ -353,7 +353,7 @@ func matchScore(song Song, title string, artists []string, album string, duratio
 		}
 	}
 	if !sameText(title, song.Title) {
-		if artistScore != 0 || !sameRelease {
+		if artistScore != 0 || !(song.Duration > 0 && duration > 0 && difference <= 2) {
 			return math.Inf(1)
 		}
 		playing, playingLanguage := comparableTitle(song.Title)
@@ -361,7 +361,18 @@ func matchScore(song Song, title string, artists []string, album string, duratio
 		if !sameText(playing, candidate) || (playingLanguage != "" && candidateLanguage != "" && playingLanguage != candidateLanguage) {
 			return math.Inf(1)
 		}
-		return 12 + difference // Prefer an exact title when both versions match.
+		// Language-tagged variants (e.g. "(国语)" vs untagged) require the same
+		// release to avoid confusing Mandarin/Cantonese editions across albums.
+		// Non-edition descriptive subtitles (e.g. "(电视剧《东宫》插曲)") can match
+		// across platforms whose album titles are formatted differently.
+		if playingLanguage != candidateLanguage && !sameAlbum {
+			return math.Inf(1)
+		}
+		penalty := 12.0
+		if !sameAlbum {
+			penalty = 14.0
+		}
+		return penalty + difference // Prefer an exact title and matching album when available.
 	}
 	if artistScore != 0 && sameRelease {
 		// Providers can credit an alternative name on the identical release.
