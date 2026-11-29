@@ -77,7 +77,7 @@ func TestLyricManagerViewRendersSearchResultsAndActions(t *testing.T) {
 		Artist:   "周杰伦",
 		Album:    "叶惠美",
 		Duration: 269,
-		Lines:    lyrics.Lines{{At: 1, Text: "故事的小黄花"}},
+		Lines:    lyrics.Lines{{At: 1, Text: "故事的小黄花", Words: []lyrics.Word{{Text: "故事", Start: 1, End: 2}}}},
 	}
 	a := &island{
 		lyrics: lyricOverlay{
@@ -90,14 +90,14 @@ func TestLyricManagerViewRendersSearchResultsAndActions(t *testing.T) {
 	a.lyricMgr.results = []lyrics.SearchResult{cand}
 
 	view := ui.NewTester(a.lyricManagerView, lyricManagerWidth, lyricManagerHeight)
-	for _, want := range []string{"搜索", "全部", "QQ 音乐", "网易云", "晴天", "4:29", "取消", "确定"} {
+	for _, want := range []string{"搜索", "全部", "QQ 音乐", "网易云", "晴天", "4:29", "逐字", "取消", "确定"} {
 		if !view.HasText(want) {
 			t.Fatalf("lyric manager view missing expected text %q", want)
 		}
 	}
 	view.Click("晴天 周杰伦")
 	view.Frame()
-	if !a.lyricMgr.hasPreview || !view.HasText("已预览") {
-		t.Fatalf("clicking result row should preview lyrics (hasPreview=%v)", a.lyricMgr.hasPreview)
+	if !a.lyricMgr.hasPreview || view.HasText("已预览") {
+		t.Fatalf("clicking result row should preview without redundant label (hasPreview=%v)", a.lyricMgr.hasPreview)
 	}
 }

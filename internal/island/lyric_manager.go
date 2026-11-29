@@ -361,11 +361,16 @@ func (a *island) lyricManagerView(c *ui.Context) {
 							row.Background(colors.glass.Alpha(0.65))
 						}
 						row.Children(func() {
-							ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 								ui.Text(c, item.Title).Grow(1).MinWidth(0).FontSize(13).FontWeight(600).
 									SingleLine().Ellipsis("…").TextColor(c.Theme().Text)
 								if dur := formatLyricDuration(item.Duration); dur != "" {
 									ui.Text(c, dur).Shrink(0).FontSize(11).TextColor(c.Theme().TextMuted)
+								}
+								hasWords := item.Lines.HasWords() || (selected && m.hasPreview && m.previewErr == "" && m.previewLines.HasWords())
+								if hasWords {
+									ui.Text(c, "逐字").Shrink(0).Padding(2, 6).Radius(5).
+										Background(c.Theme().Accent.Alpha(0.14)).FontSize(10).TextColor(c.Theme().Accent)
 								}
 								ui.Text(c, lyrics.ProviderLabel(item.Provider)).Shrink(0).Padding(2, 6).Radius(5).
 									Background(colors.glass.Alpha(0.7)).FontSize(10).TextColor(c.Theme().TextMuted)
@@ -383,12 +388,6 @@ func (a *island) lyricManagerView(c *ui.Context) {
 									TextColor(c.Theme().TextMuted)
 								if fetching {
 									ui.Text(c, "加载中…").Shrink(0).FontSize(11).TextColor(c.Theme().Accent)
-								} else if selected && m.hasPreview && len(m.previewLines) > 0 && m.previewErr == "" {
-									tag := "已预览"
-									if m.previewLines.HasWords() {
-										tag = "逐字 · 已预览"
-									}
-									ui.Text(c, tag).Shrink(0).FontSize(11).TextColor(c.Theme().Accent)
 								}
 							})
 						})
