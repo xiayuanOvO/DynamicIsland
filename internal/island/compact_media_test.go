@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"dynamicisland/internal/lyrics"
 	"dynamicisland/internal/nowplaying"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -107,11 +108,22 @@ func TestCompactMediaLyricStyle(t *testing.T) {
 		t.Fatalf("expected track title fallback when lyric empty, texts=%v", view.Texts())
 	}
 
-	// Displays current playing lyric line when available.
+	// Displays current playing lyric line with word-by-word sweep when word timestamps are available.
 	a.lyrics.rows[1] = "都将成为泡沫"
+	a.lyrics.words = []lyrics.Word{
+		{Start: 90.0, End: 90.6, Text: "都将"},
+		{Start: 90.6, End: 91.2, Text: "成为"},
+		{Start: 91.2, End: 92.0, Text: "泡沫"},
+	}
+	a.lyrics.sampledAt = time.Now()
+	a.lyrics.sampledPos = 90.9
+	a.lyrics.playRate = 1
 	view.Frame()
 	if !view.HasText("都将成为泡沫") {
-		t.Fatalf("expected current lyric line in compact capsule, texts=%v", view.Texts())
+		t.Fatalf("expected word-by-word lyric line in compact capsule, texts=%v", view.Texts())
+	}
+	if len(a.lyrics.compactWordLayout.rows) == 0 || len(a.lyrics.compactWordLayout.rows[0].spans) != 3 {
+		t.Fatalf("expected 3 cached word spans in compact capsule, got %+v", a.lyrics.compactWordLayout.rows)
 	}
 
 	// Switching back to wave style restores compactMediaWidth and hides lyric text.

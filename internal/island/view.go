@@ -186,9 +186,7 @@ func (a *island) header(c *ui.Context, open float32) {
 					ui.Row(c.Key("compact-lyric-row")).Size(mediaWidth, mediaHeight).Shrink(0).
 						Gap(8).AlignItems(ui.Center).Children(func() {
 						a.media.cover(c.Key("compact-cover"), coverSize)
-						ui.Text(c.Key("compact-lyric"), line).Grow(1).MinWidth(0).
-							SingleLine().Ellipsis("…").FontSize(12.5).FontWeight(600).
-							TextColor(c.Theme().Text)
+						a.compactLyricContent(c, line, max(1, mediaWidth-coverSize-8), mediaHeight)
 					})
 					return
 				}

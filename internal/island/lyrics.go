@@ -95,8 +95,9 @@ type lyricOverlay struct {
 	sampledPos      float64
 	playRate        float64
 	lyricOffset     float64
-	scroll          lyricScroll
-	wordLayout      cachedWordLayout
+	scroll            lyricScroll
+	wordLayout        cachedWordLayout
+	compactWordLayout cachedWordLayout
 	previousOffset  float32
 	transitionAt    time.Time
 	transition      int
@@ -637,6 +638,104 @@ func renderCachedWordRow(
 			}
 		}
 	}
+}
+
+func (a *island) compactLyricContent(c *ui.Context, line string, width, height float32) {
+	overlay := &a.lyrics
+	const fontSize = float32(12.5)
+	const fontWeight = 600
+	hasWords := line != "" && line == strings.TrimSpace(overlay.rows[1]) && len(overlay.words) > 0 && !c.Preferences().ReduceMotion
+	if !hasWords {
+		ui.Text(c.Key("compact-lyric"), line).Grow(1).MinWidth(0).
+			SingleLine().Ellipsis("…").FontSize(fontSize).FontWeight(fontWeight).
+			TextColor(c.Theme().Text)
+		return
+	}
+
+	now := c.Now()
+	pos := overlay.sampledPos + overlay.lyricOffset
+	if !overlay.sampledAt.IsZero() {
+		pos += now.Sub(overlay.sampledAt).Seconds() * overlay.playRate
+	}
+	if overlay.playRate > 0 && pos < overlay.words[len(overlay.words)-1].End+0.35 {
+		c.AnimationFrame()
+	}
+
+	rows := overlay.compactWordLayout.ensure(c, overlay.rows[1], overlay.words, 10000, fontSize, fontWeight, false, c.Direction())
+	if len(rows) == 0 || len(rows[0].spans) == 0 {
+		ui.Text(c.Key("compact-lyric"), line).Grow(1).MinWidth(0).
+			SingleLine().Ellipsis("…").FontSize(fontSize).FontWeight(fontWeight).
+			TextColor(c.Theme().Text)
+		return
+	}
+	row := rows[0]
+	fullW := row.spans[len(row.spans)-1].endX
+	var scrollX float32
+	if fullW > width {
+		var activeX float32
+		for _, s := range row.spans {
+			if pos >= s.end {
+				activeX = s.endX
+				continue
+			}
+			if pos > s.start {
+				ratio := float32(min(1, max(0, (pos-s.start)/max(0.001, s.end-s.start))))
+				activeX = s.startX + (s.endX-s.startX)*ratio
+			}
+			break
+		}
+		scrollX = min(fullW-width, max(0, activeX-width*0.45))
+	}
+
+	activeColor := c.Theme().Text
+	baseColor := activeColor.Alpha(0.36)
+	rowH := float32(18)
+	topY := (height - rowH) / 2
+
+	ui.Box(c.Key("compact-lyric-words")).Grow(1).MinWidth(0).Height(height).Clip().
+		FontSize(fontSize).FontWeight(fontWeight).Label(line).Children(func() {
+		for idx, s := range row.spans {
+			if s.text == "" {
+				continue
+			}
+			wordW := max(1, s.endX-s.startX)
+			x := s.startX - scrollX
+			if x+wordW < -4 || x > width+4 {
+				continue
+			}
+			liftPx, _ := appleWordMotion(pos-s.start, s.end-s.start)
+			liftPx *= 0.45
+			switch {
+			case pos <= s.start:
+				ui.Text(c.Key(fmt.Sprintf("cl-w%d", idx)), s.text).
+					Absolute().Left(x).Top(topY).Width(wordW+1).Height(rowH).
+					SingleLine().NoWrap().TextAlign(ui.Start).
+					TextColor(baseColor).AccessHidden(true)
+			case pos >= s.end:
+				ui.Text(c.Key(fmt.Sprintf("cl-w%d", idx)), s.text).
+					Absolute().Left(x).Top(topY+liftPx).Width(wordW+1).Height(rowH).
+					SingleLine().NoWrap().TextAlign(ui.Start).
+					TextColor(activeColor).AccessHidden(true)
+			default:
+				ratio := float32(min(1, max(0, (pos-s.start)/max(0.001, s.end-s.start))))
+				fillW := wordW * ratio
+				ui.Text(c.Key(fmt.Sprintf("cl-wb%d", idx)), s.text).
+					Absolute().Left(x).Top(topY+liftPx).Width(wordW+1).Height(rowH).
+					SingleLine().NoWrap().TextAlign(ui.Start).
+					TextColor(baseColor).AccessHidden(true)
+				if fillW > 0 {
+					ui.Box(c.Key(fmt.Sprintf("cl-wf%d", idx))).
+						Absolute().Left(x).Top(topY+liftPx).Width(min(wordW+1, fillW)).Height(rowH).
+						ClipX().Children(func() {
+						ui.Text(c, s.text).
+							Absolute().Left(0).Top(0).Width(wordW+1).Height(rowH).
+							SingleLine().NoWrap().TextAlign(ui.Start).
+							TextColor(activeColor).AccessHidden(true)
+					})
+				}
+			}
+		}
+	})
 }
 
 func (o *lyricOverlay) view(c *ui.Context) {
