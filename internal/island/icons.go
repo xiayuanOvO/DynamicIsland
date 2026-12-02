@@ -28,21 +28,21 @@ var (
 var clipboardIcon = svg(`<rect x="8" y="3" width="8" height="4" rx="1.4"/><path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M8 12h8m-8 4h6"/>`)
 
 const weatherSVGDefs = `<style>` +
-	`.sun{fill:#ffbe1a}` +
-	`.ray{fill:none;stroke:#ffbe1a;stroke-linecap:round}` +
-	`.c{fill:#c7d2e0}` +
-	`.cb{fill:#9aaabf}` +
-	`.cs{fill:#94a3b8}` +
+	`.sun{fill:#ffb400}` +
+	`.ray{fill:none;stroke:#ffb400;stroke-linecap:round}` +
+	`.c{fill:#ffffff}` +
+	`.cb{fill:#dbe3ec}` +
+	`.cs{fill:#dce3ec}` +
 	`.rain{fill:#3b9eff}` +
 	`.snow{fill:#38bdf8}` +
-	`.bolt{fill:#ffb800}` +
-	`.fog-l{fill:none;stroke:#94a3b8;stroke-linecap:round}` +
+	`.bolt{fill:#ffb400}` +
+	`.fog-l{fill:none;stroke:#e2e8f0;stroke-linecap:round}` +
 	`@media (prefers-color-scheme:dark){` +
-	`.c{fill:#f1f5f9}` +
-	`.cb{fill:#b6c3d4}` +
-	`.cs{fill:#cbd5e1}` +
+	`.c{fill:#ffffff}` +
+	`.cb{fill:#c4cfdd}` +
+	`.cs{fill:#d5dee8}` +
 	`.snow{fill:#60d0ff}` +
-	`.fog-l{stroke:#cbd5e1}` +
+	`.fog-l{stroke:#d5dee8}` +
 	`}` +
 	`</style>`
 
@@ -54,17 +54,17 @@ const weatherUpperCloud = `<path class="c" d="M6.2 14.8h11.6a3.4 3.4 0 0 0 .35-6
 
 var (
 	weatherSunIcon = weatherSVG(
-		`<g class="ray" stroke-width="2">` +
-			`<path d="M12 1.8v2.4M12 19.8v2.4M1.8 12h2.4M19.8 12h2.4M4.8 4.8l1.7 1.7M17.5 17.5l1.7 1.7M4.8 19.2l1.7-1.7M17.5 6.5l1.7-1.7"/>` +
+		`<g class="ray" stroke-width="1.85">` +
+			`<path d="M12 2.1v1.8M12 20.1v1.8M2.1 12h1.8M20.1 12h1.8M5 5l1.27 1.27M17.73 17.73L19 19M5 19l1.27-1.27M17.73 6.27L19 5"/>` +
 			`</g>` +
-			`<circle class="sun" cx="12" cy="12" r="5.2"/>`,
+			`<circle class="sun" cx="12" cy="12" r="5.3"/>`,
 	)
 	weatherPartlyCloudyIcon = weatherSVG(
-		`<g class="ray" stroke-width="1.7">` +
-			`<path d="M15.4 1.6v2.1M22.4 8.6h-2.1M10.5 3.7l1.5 1.5M20.3 3.7l-1.5 1.5M20.3 13.5l-1.5-1.5"/>` +
+		`<g class="ray" stroke-width="1.45">` +
+			`<path d="M14.8 1.4v1.3M20.9 8.8h1.3M9.57 3.57l.92.92M20.03 3.57l-.92.92M20.03 14.03l-.92-.92"/>` +
 			`</g>` +
-			`<circle class="sun" cx="15.4" cy="8.6" r="4.1"/>` +
-			`<path class="c" d="M5.4 20.2h9.6a3.2 3.2 0 0 0 .35-6.38 4.6 4.6 0 0 0-8.7-1.32A3.6 3.6 0 0 0 5.4 20.2Z"/>`,
+			`<circle class="sun" cx="14.8" cy="8.8" r="4.2"/>` +
+			`<path class="c" d="M5.2 20.4h10.2a3.3 3.3 0 0 0 .35-6.58 4.7 4.7 0 0 0-8.9-1.35A3.65 3.65 0 0 0 5.2 20.4Z"/>`,
 	)
 	weatherCloudIcon = weatherSVG(
 		`<path class="cb" d="M10.2 14.6h8.2a2.6 2.6 0 0 0 .25-5.18 3.7 3.7 0 0 0-7.05-1.05A2.75 2.75 0 0 0 10.2 14.6Z"/>` +
