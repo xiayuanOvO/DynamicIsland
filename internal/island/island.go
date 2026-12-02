@@ -104,6 +104,7 @@ func (a *island) start() {
 		options.DisableShadow = true
 	}
 	a.win = mygo.NewWindow(options)
+	makeIslandWindowBorderless(a.win)
 	a.wasTopNotch = frame.notch > 0.001
 	setIslandWindowShape(a.win, int(frame.width), int(frame.height), frame.notch)
 	configureFloatingWindow(a.win)

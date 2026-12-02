@@ -61,6 +61,20 @@ var (
 	cocoaSetFrameDisplay = objc.RegisterName("setFrame:display:")
 )
 
+func makeIslandWindowBorderless(win *mygo.Window) {
+	window := objc.ID(win.NativeHandle())
+	// MyGo hides the title bar for Frameless, but AppKit still clips the
+	// titled window's frame outside the content layer and its notch mask.
+	// Remove the title bar styles before showing the panel so AppKit uses
+	// a square frame. The layer and material still round the floating pill.
+	const titled = 1 << 0               // NSWindowStyleMaskTitled
+	const fullSizeContentView = 1 << 15 // NSWindowStyleMaskFullSizeContentView
+	style := objc.Send[uint](window, objc.RegisterName("styleMask"))
+	if borderless := style &^ (titled | fullSizeContentView); borderless != style {
+		objc.Send[objc.ID](window, objc.RegisterName("setStyleMask:"), borderless)
+	}
+}
+
 func setIslandWindowBounds(win *mygo.Window, bounds mygo.Rectangle, animated bool) {
 	window := objc.ID(win.NativeHandle())
 	content := objc.Send[objc.ID](window, cocoaContentView)
