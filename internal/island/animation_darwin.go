@@ -237,17 +237,29 @@ func setIslandWindowShape(win *mygo.Window, width, height int, notch float32) {
 	}
 	content := objc.Send[objc.ID](objc.ID(win.NativeHandle()), cocoaContentView)
 	layer := objc.Send[objc.ID](content, cocoaLayer)
-	_, material := islandWindowMaterial(content)
+	effect, material := islandWindowMaterial(content)
 	transaction := objc.ID(objc.GetClass("CATransaction"))
 	objc.Send[objc.ID](transaction, cocoaBegin)
 	objc.Send[objc.ID](transaction, cocoaDisableActions, true)
 	defer objc.Send[objc.ID](transaction, cocoaCommit)
 	if notch <= 0.001 {
 		radius := float64(islandCornerRadius(float32(height)))
+		if effect != 0 {
+			objc.Send[objc.ID](effect, cocoaSetFrame, objc.Send[cocoaWindowRect](content, cocoaBounds))
+		}
 		objc.Send[objc.ID](layer, cocoaSetLayerMask, objc.ID(0))
 		objc.Send[objc.ID](layer, cocoaSetCorner, radius)
 		objc.Send[objc.ID](material, cocoaSetCorner, radius)
 		return
+	}
+	// Expand the native glass view beyond the window bounds so its built-in
+	// edge bevel and corner refraction never clip the concave notch ear tips.
+	const glassBleed = 24.0
+	if effect != 0 {
+		objc.Send[objc.ID](effect, cocoaSetFrame, cocoaWindowRect{
+			x: -glassBleed, y: -glassBleed,
+			width: float64(width) + 2*glassBleed, height: float64(height) + 2*glassBleed,
+		})
 	}
 	objc.Send[objc.ID](layer, cocoaSetCorner, float64(0))
 	objc.Send[objc.ID](material, cocoaSetCorner, float64(0))
@@ -302,9 +314,13 @@ func startTransitionCanvas(win *mygo.Window, topNotch bool) transitionCanvas {
 			objc.Send[objc.ID](transaction, cocoaBegin)
 			objc.Send[objc.ID](transaction, cocoaDisableActions, true)
 			if topNotch {
+				const glassBleed = 24.0
 				objc.Send[objc.ID](layer, cocoaSetCorner, float64(0))
 				objc.Send[objc.ID](material, cocoaSetCorner, float64(0))
-				objc.Send[objc.ID](effect, cocoaSetFrame, rect)
+				objc.Send[objc.ID](effect, cocoaSetFrame, cocoaWindowRect{
+					x: rect.x - glassBleed, y: rect.y - glassBleed,
+					width: rect.width + 2*glassBleed, height: rect.height + 2*glassBleed,
+				})
 				if cgPath := notchCGPath(r, height, flipped, 1); cgPath != 0 {
 					objc.Send[objc.ID](clip, cocoaSetPath, cgPath)
 					cgPathRelease(cgPath)
