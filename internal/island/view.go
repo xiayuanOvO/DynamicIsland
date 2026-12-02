@@ -1,6 +1,7 @@
 package island
 
 import (
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -164,15 +165,33 @@ func (a *island) header(c *ui.Context, open float32) {
 		if baseAlpha > 0.01 && playing {
 			const coverSize, timeWidth, waveHeight = 26, 42, 20
 			mediaHeight := float32(idleCapsuleHeight)
+			showLyric := !docked && a.settings.CompactMediaStyle == compactMediaLyric
 			mediaWidth, waveInset, bandsPerBar := float32(compactMediaWidth-20), float32(46), 4
+			if showLyric {
+				mediaWidth = float32(compactMediaLyricWidth - 20)
+			}
 			if docked {
 				mediaHeight = compactHeight
 				mediaWidth, waveInset, bandsPerBar = 18, 0, 13
-			} else {
+			} else if !showLyric {
 				c.After(200 * time.Millisecond)
 			}
 			ui.Box(c.Key("compact-media")).Absolute().Left(0).Right(0).Top(0).Height(mediaHeight).
 				Opacity(baseAlpha).Translate(offset, baseShiftY).IgnoreInput(true).Center().Children(func() {
+				if showLyric {
+					line := strings.TrimSpace(a.lyrics.rows[1])
+					if line == "" {
+						line = track.Title
+					}
+					ui.Row(c.Key("compact-lyric-row")).Size(mediaWidth, mediaHeight).Shrink(0).
+						Gap(8).AlignItems(ui.Center).Children(func() {
+						a.media.cover(c.Key("compact-cover"), coverSize)
+						ui.Text(c.Key("compact-lyric"), line).Grow(1).MinWidth(0).
+							SingleLine().Ellipsis("…").FontSize(12.5).FontWeight(600).
+							TextColor(c.Theme().Text)
+					})
+					return
+				}
 				ui.Box(c).Size(mediaWidth, mediaHeight).Shrink(0).Children(func() {
 					ui.Box(c.Key("compact-wave")).Absolute().Left(waveInset).Right(waveInset).
 						Top((mediaHeight - waveHeight) / 2).Height(waveHeight).Label("播放律动").

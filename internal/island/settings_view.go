@@ -231,6 +231,14 @@ func (a *island) settingsView(c *ui.Context) {
 func (a *island) mediaSettings(c *ui.Context) bool {
 	changed := false
 	settingsSection(c.Key("music-card-settings"), "音乐卡片", func() {
+		settingsRow(c.Key("compact-media-style")).Children(func() {
+			ui.Text(c, "收起样式").Grow(1).FontSize(13).TextColor(c.Theme().Text)
+			if ui.Segmented(c.Key("compact-media-mode"), &a.settings.CompactMediaStyle, "律动", "歌词").
+				FillEqually().Width(settingsControlWidth).Height(30).FontSize(12).Label("播放收起样式").Changed() {
+				changed = true
+			}
+		})
+		settingsDivider(c)
 		settingsRow(c.Key("card-style")).Children(func() {
 			ui.Text(c, "风格").Grow(1).FontSize(13).TextColor(c.Theme().Text)
 			if ui.Segmented(c.Key("card-mode"), &a.settings.MediaCardStyle, "默认风格", "大封面").
@@ -286,7 +294,21 @@ func (a *island) mediaSettings(c *ui.Context) bool {
 						a.settings.LyricLineCount = int(count)
 						changed = true
 					}
-					ui.Text(c, fmt.Sprint(a.settings.lyricLines())).Width(20).FontSize(12).TextAlign(ui.End).TextColor(c.Theme().TextMuted).AccessHidden(true)
+					ui.Text(c, fmt.Sprint(a.settings.lyricLines())).Width(28).FontSize(12).TextAlign(ui.End).TextColor(c.Theme().TextMuted).AccessHidden(true)
+				})
+			})
+			settingsDivider(c)
+			settingsRow(c.Key("lyric-gap-settings")).Children(func() {
+				ui.Text(c, "歌词间距").Grow(1).FontSize(13).TextColor(c.Theme().Text).AccessHidden(true)
+				ui.Row(c).Width(settingsControlWidth).Gap(8).AlignItems(ui.Center).Children(func() {
+					gap := float64(a.settings.lyricGap())
+					if ui.Slider(c.Key("lyric-gap"), &gap, lyricMinGap, lyricMaxGap).
+						Step(1).Grow(1).Height(24).Label("歌词间距").Changed() {
+						v := int(gap)
+						a.settings.LyricGap = &v
+						changed = true
+					}
+					ui.Text(c, fmt.Sprint(a.settings.lyricGap())).Width(28).FontSize(12).TextAlign(ui.End).TextColor(c.Theme().TextMuted).AccessHidden(true)
 				})
 			})
 			settingsDivider(c)

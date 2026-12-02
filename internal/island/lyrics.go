@@ -33,6 +33,9 @@ const (
 	lyricMinLines               = 1
 	lyricDefaultLines           = 3
 	lyricMaxLines               = 5
+	lyricMinGap                 = -28
+	lyricDefaultGap             = 10
+	lyricMaxGap                 = 60
 	lyricScrollDelay            = 500 * time.Millisecond
 	lyricScrollHold             = 250 * time.Millisecond
 	lyricScrollMaxRate          = 280 // DIPs per second
@@ -83,6 +86,8 @@ type lyricOverlay struct {
 	prevTranslation string
 	showTranslation bool
 	lineCount       int
+	gap             int
+	hasGap          bool
 	outgoing        string
 	currentSince    time.Time
 	lineEndsAt      time.Time
@@ -141,7 +146,8 @@ func (a *island) updateLyrics(c *ui.Context, frame islandFrame, width, height in
 	var lineEndsAt time.Time
 	var sampledAt time.Time
 	var sampledPos, playRate, lyricOffset float64
-	if !a.settings.HideLyrics && (a.win == nil || a.win.IsVisible()) && track.Playing && track.Title != "" && track.HasPosition() {
+	needLyrics := !a.settings.HideLyrics || a.settings.CompactMediaStyle == compactMediaLyric
+	if needLyrics && (a.win == nil || a.win.IsVisible()) && track.Playing && track.Title != "" && track.HasPosition() {
 		song = lyrics.Song{
 			Title: strings.TrimSpace(track.Title), Artist: strings.TrimSpace(track.Artist),
 			Album: strings.TrimSpace(track.Album), Duration: math.Round(track.Duration),
@@ -243,9 +249,12 @@ func (a *island) updateLyrics(c *ui.Context, frame islandFrame, width, height in
 	showTranslationChanged := overlay.showTranslation != a.settings.ShowLyricTranslation
 	lineCount := a.settings.lyricLines()
 	lineCountChanged := overlay.effectiveLineCount() != lineCount
+	gap := a.settings.lyricGap()
+	gapChanged := !overlay.hasGap || overlay.gap != gap
 	overlay.style = a.settings.LyricStyle
 	overlay.showTranslation = a.settings.ShowLyricTranslation
 	overlay.lineCount = lineCount
+	overlay.gap, overlay.hasGap = gap, true
 	if transitionChanged {
 		overlay.transition, overlay.transitionAt = transition, time.Time{}
 	}
@@ -266,7 +275,7 @@ func (a *island) updateLyrics(c *ui.Context, frame islandFrame, width, height in
 		overlay.currentSince = now
 		overlay.scroll = lyricScroll{}
 		overlay.song, overlay.index, overlay.rows, overlay.extraNext, overlay.words, overlay.translation = song, index, rows, extraNext, words, translation
-	} else if !transitionChanged && !styleChanged && !showTranslationChanged && !lineCountChanged && anchor == overlay.anchor && side == overlay.side && lineEndsAt.Equal(overlay.lineEndsAt) {
+	} else if !transitionChanged && !styleChanged && !showTranslationChanged && !lineCountChanged && !gapChanged && anchor == overlay.anchor && side == overlay.side && lineEndsAt.Equal(overlay.lineEndsAt) {
 		return
 	}
 	overlay.anchor, overlay.side, overlay.lineEndsAt = anchor, side, lineEndsAt
@@ -283,7 +292,7 @@ func (a *island) updateLyrics(c *ui.Context, frame islandFrame, width, height in
 				display = mygo.Screen.DisplayMatching(overlay.anchor)
 			}
 			bilingual := overlay.showTranslation && (overlay.translation != "" || overlay.prevTranslation != "")
-			bounds = lyricBoundsForLines(overlay.anchor, display.WorkArea, overlay.side, overlay.style.fontSize(), bilingual, overlay.effectiveLineCount())
+			bounds = lyricBoundsWithGap(overlay.anchor, display.WorkArea, overlay.side, overlay.style.fontSize(), bilingual, overlay.effectiveLineCount(), overlay.gap)
 		}
 		a.placeOverlay(&overlay.win, bounds, "歌词", overlay.view)
 	})
@@ -305,7 +314,12 @@ func lyricBoundsWithTranslation(island, area mygo.Rectangle, side dockSide, font
 }
 
 func lyricBoundsForLines(island, area mygo.Rectangle, side dockSide, fontSize int, bilingual bool, lineCount int) mygo.Rectangle {
-	const gap = 10
+	return lyricBoundsWithGap(island, area, side, fontSize, bilingual, lineCount, lyricDefaultGap)
+}
+
+func lyricBoundsWithGap(island, area mygo.Rectangle, side dockSide, fontSize int, bilingual bool, lineCount int, gap int) mygo.Rectangle {
+	const sideGap = 10
+	gap = min(lyricMaxGap, max(lyricMinGap, gap))
 	if lineCount < lyricMinLines || lineCount > lyricMaxLines {
 		lineCount = lyricDefaultLines
 	}
@@ -318,16 +332,16 @@ func lyricBoundsForLines(island, area mygo.Rectangle, side dockSide, fontSize in
 	x, y := island.X+(island.Width-width)/2, island.Y+island.Height+gap
 	switch side {
 	case dockLeft:
-		x = max(area.X, island.X+island.Width+gap)
+		x = max(area.X, island.X+island.Width+sideGap)
 		width = min(width, area.X+area.Width-x)
 	case dockRight:
-		right := min(area.X+area.Width, island.X-gap)
+		right := min(area.X+area.Width, island.X-sideGap)
 		width = min(width, right-area.X)
 		x = right - width
 	default:
 		x = min(max(x, area.X), area.X+area.Width-width)
 		if y+height > area.Y+area.Height {
-			y = island.Y - gap - height
+			y = island.Y - max(sideGap, gap) - height
 		}
 	}
 	if side != dockNone {
