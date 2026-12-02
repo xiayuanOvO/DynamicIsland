@@ -3,7 +3,7 @@ package island
 import "github.com/egoist/mygo/ui"
 
 const (
-	notchEar             = 10
+	notchEar             = 8
 	notchCircleKappa     = 0.5522847498
 	notchCompactBottomR  = 14
 	notchExpandedBottomR = 22
@@ -50,14 +50,19 @@ func notchOutlinePath(r ui.Rect, inset, notch float32, closed bool) *ui.Path {
 
 	p := &ui.Path{}
 	if ear > 0.05 {
-		leftX := x0 + ear + inset
-		rightX := x1 - ear - inset
+		// Exact parallel offset of the concave quarter-circle centered at (x0, y0+ear)
+		// and (x1, y0+ear): offsetting inward by inset increases the concave radius to
+		// ear+inset, so the stroke stays uniformly parallel and meets y=0 cleanly.
+		earR := ear + inset
+		leftX := x0 + earR
+		rightX := x1 - earR
 		earY := y0 + ear
-		p.MoveTo(x0, y0+inset*0.5)
+		topY := y0 - inset
+		p.MoveTo(x0, topY)
 		// Top-left concave ear curving smoothly from top edge into left side.
 		p.CubeTo(
-			x0+ear*k, y0+inset*0.5,
-			leftX, earY-ear*k,
+			x0+earR*k, topY,
+			leftX, earY-earR*k,
 			leftX, earY,
 		)
 		p.LineTo(leftX, y1-botR)
@@ -77,9 +82,9 @@ func notchOutlinePath(r ui.Rect, inset, notch float32, closed bool) *ui.Path {
 		p.LineTo(rightX, earY)
 		// Top-right concave ear flaring smoothly back out to the top edge.
 		p.CubeTo(
-			rightX, earY-ear*k,
-			x1-ear*k, y0+inset*0.5,
-			x1, y0+inset*0.5,
+			rightX, earY-earR*k,
+			x1-earR*k, topY,
+			x1, topY,
 		)
 		if closed {
 			p.Close()

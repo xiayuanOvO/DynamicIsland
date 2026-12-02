@@ -118,9 +118,12 @@ func TestTopEdgeNotchShapePixels(t *testing.T) {
 	}, w, h)
 	img := view.Image()
 
-	// Concave top-left ear tip near (3, 1) should be filled.
-	if c := img.RGBAAt(3, 1); c.A < 100 {
-		t.Errorf("top-left concave ear tip (3,1) should be filled, got %v", c)
+	// Concave top-left ear near (5, 1) should be filled, while (2, 2) sits outside the cutout.
+	if c := img.RGBAAt(5, 1); c.A < 100 {
+		t.Errorf("top-left concave ear (5,1) should be filled, got %v", c)
+	}
+	if c := img.RGBAAt(2, 2); c.A != 0 {
+		t.Errorf("exterior below top-left ear (2,2) should be transparent, got %v", c)
 	}
 	// Lower-left exterior outside the concave cutout & bottom corner should be transparent.
 	if c := img.RGBAAt(2, h-4); c.A != 0 {

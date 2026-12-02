@@ -73,13 +73,15 @@ func glassNotchSurface(c *ui.Context, element ui.Element, vibrant bool, notch fl
 			})
 		}
 		borderPath := notchOutlinePath(r, 0.5, notch, false)
-		p.StrokePathGradient(borderPath, 1, ui.LinearGradient{
-			Angle: 155,
-			Stops: []ui.GradientStop{
-				{Color: edge, At: 0},
-				{Color: middle, At: 0.48},
-				{Color: bottom, At: 1},
-			},
+		p.ClipPath(fillPath, func() {
+			p.StrokePathGradient(borderPath, 1, ui.LinearGradient{
+				Angle: 155,
+				Stops: []ui.GradientStop{
+					{Color: edge, At: 0},
+					{Color: middle, At: 0.48},
+					{Color: bottom, At: 1},
+				},
+			})
 		})
 	})
 }
