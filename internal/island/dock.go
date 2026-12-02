@@ -1,6 +1,7 @@
 package island
 
 import (
+	"math"
 	"runtime"
 	"time"
 
@@ -14,12 +15,28 @@ const (
 	dockLeft  dockSide = -1
 	dockNone  dockSide = 0
 	dockRight dockSide = 1
+	dockTop   dockSide = 2
 	dockTuck           = compactHeight / 2
 )
 
+func (s dockSide) isSide() bool {
+	return s == dockLeft || s == dockRight
+}
+
+func (s dockSide) isTop() bool {
+	return s == dockTop
+}
+
+func (a *island) notchEarWidth() float32 {
+	ear, _, _ := notchMorphMetrics(a.shownFrame.width, a.shownFrame.height, a.shownFrame.notch)
+	return ear
+}
+
 type edgeDock struct {
-	side    dockSide
-	display mygo.Display
+	side       dockSide
+	display    mygo.Display
+	topFrom    int
+	hasTopFrom bool
 }
 
 type capsulePress struct {
@@ -79,12 +96,34 @@ func dockSideFor(window, display mygo.Rectangle) dockSide {
 	return dockNone
 }
 
+func dockFor(window mygo.Rectangle, display mygo.Display) dockSide {
+	if side := dockSideFor(window, display.Bounds); side != dockNone {
+		return side
+	}
+	const topDistance = 22
+	if display.WorkArea.Height > 0 && window.Y-display.WorkArea.Y <= topDistance {
+		return dockTop
+	}
+	return dockNone
+}
+
 func (a *island) windowBounds(width, height int) mygo.Rectangle {
 	bounds := mygo.Rectangle{X: a.centerX - width/2, Y: a.top, Width: width, Height: height}
 	if a.dock.side == dockNone {
 		return bounds
 	}
 	display, work := a.dock.display.Bounds, a.dock.display.WorkArea
+	if a.dock.side.isTop() {
+		bounds.Y = work.Y
+		if a.dock.hasTopFrom && a.shownFrame.notch < 1 {
+			t := min(1, max(0, a.shownFrame.notch))
+			bounds.Y = int(math.Round(float64(a.dock.topFrom) + float64(work.Y-a.dock.topFrom)*float64(t)))
+		}
+		if work.Width > 0 {
+			bounds.X = min(max(bounds.X, work.X), max(work.X, work.X+work.Width-width))
+		}
+		return bounds
+	}
 	tuck := max(0, dockTuck-max(0, height-compactHeight)/2)
 	bounds.X = work.X - (work.X-display.X+dockTuck)*tuck/dockTuck
 	if a.dock.side == dockRight {
@@ -104,8 +143,17 @@ func (a *island) windowMoved() {
 	if bounds.X == expected.X && bounds.Y == expected.Y {
 		return
 	}
+	wasTop := a.dock.side.isTop() || a.shownFrame.notch > 0
 	a.dock = edgeDock{}
 	a.centerX, a.top = bounds.X+bounds.Width/2, bounds.Y
+	if wasTop {
+		a.shownFrame.notch = 0
+		a.animation.from.notch = 0
+		a.animation.to.notch = 0
+		if a.win != nil {
+			setIslandWindowShape(a.win, bounds.Width, bounds.Height, 0)
+		}
+	}
 	if a.canvas.restore != nil {
 		a.canvas.bounds = bounds
 	}
@@ -129,10 +177,19 @@ func (a *island) finishMove(c *ui.Context) {
 	a.animation.resume(c.Now())
 	bounds := a.win.Bounds()
 	display := mygo.Screen.DisplayMatching(bounds)
-	if side := dockSideFor(bounds, display.Bounds); side != dockNone {
+	if side := dockFor(bounds, display); side != dockNone {
 		a.dock = edgeDock{side: side, display: display}
-		a.setExpanded(false)
-		a.win.Update(func() { a.applyWindowFrame(a.shownFrame, false) })
+		if side.isSide() {
+			a.setExpanded(false)
+			a.win.Update(func() { a.applyWindowFrame(a.shownFrame, false) })
+		} else if side.isTop() {
+			a.dock.topFrom = bounds.Y
+			a.dock.hasTopFrom = true
+			a.top = display.WorkArea.Y
+			a.animation.retarget(a.targetFrame(), c.Now())
+			a.scheduleWindowFrame(time.Now())
+			a.win.Invalidate()
+		}
 	}
 	a.saveCurrentPosition(display)
 }

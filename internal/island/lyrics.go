@@ -231,7 +231,9 @@ func (a *island) updateLyrics(c *ui.Context, frame islandFrame, width, height in
 					lineEndsAt = track.Sampled.Add(time.Duration((end - (track.Position + offset)) / track.Rate * float64(time.Second)))
 				}
 				anchor = a.windowBounds(width, height)
-				side = a.dock.side
+				if a.dock.side.isSide() {
+					side = a.dock.side
+				}
 			}
 		}
 	}

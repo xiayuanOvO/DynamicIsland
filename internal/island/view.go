@@ -22,7 +22,15 @@ func (a *island) view(c *ui.Context) {
 	c.Root().Background(ui.Transparent)
 	frame := a.shownFrame
 	w, h := int(frame.width), int(frame.height)
-	root := ui.Column(c.Key("island")).MinWidth(0).MinHeight(0).Radius(islandCornerRadius(frame.height)).Clip()
+	notch := frame.notch
+	topNotch := notch > 0.001
+	root := ui.Column(c.Key("island")).MinWidth(0).MinHeight(0)
+	if topNotch {
+		ear, _, _ := notchMorphMetrics(frame.width, frame.height, notch)
+		root.Padding(0, ear)
+	} else {
+		root.Radius(islandCornerRadius(frame.height)).Clip()
+	}
 	hovered := false
 	if a.canvas.restore != nil {
 		width, height := c.Size()
@@ -38,7 +46,11 @@ func (a *island) view(c *ui.Context) {
 		root.Fill()
 		hovered = pointerOverWindow(a.win, root.Hovered())
 	}
-	glassSurface(c, root, a.hasWindowBackdrop || c.Vibrancy(), a.canvas.restore != nil)
+	if topNotch {
+		glassNotchSurface(c, root, a.hasWindowBackdrop || c.Vibrancy(), notch)
+	} else {
+		glassSurface(c, root, a.hasWindowBackdrop || c.Vibrancy(), a.canvas.restore != nil)
+	}
 	a.finishMove(c)
 	if !a.moving {
 		clipboardFocused := a.clipboard.open && c.WindowActive() && (a.clipboard.openedByShortcut || root.FocusWithin())
@@ -85,7 +97,7 @@ func (a *island) hover(c *ui.Context, hovered bool) {
 }
 
 func (a *island) header(c *ui.Context, open float32) {
-	docked := a.dock.side != dockNone
+	docked := a.dock.side.isSide()
 	idle := a.compactIdle()
 	track := a.media.track
 	playing := track.Playing && track.Title != ""
@@ -99,7 +111,10 @@ func (a *island) header(c *ui.Context, open float32) {
 		height = idleCapsuleHeight
 	}
 	height += (panelHeaderHeight - height) * open
-	offset := -float32(a.dock.side) * (dockTuck / 2.0) * (1 - open)
+	var offset float32
+	if docked {
+		offset = -float32(a.dock.side) * (dockTuck / 2.0) * (1 - open)
+	}
 	compactAlpha := 1 - animationPhase(open, 0, 0.6)
 	baseAlpha := compactAlpha * (1 - alertProgress)
 	baseShiftY := -7 * alertProgress

@@ -56,7 +56,7 @@ func (i idleInfo) showsTomorrowRain(now time.Time) bool {
 }
 
 func (a *island) showsIdleCapsule() bool {
-	return !a.expanded && a.dock.side == dockNone && a.compactIdle()
+	return !a.expanded && !a.dock.side.isSide() && a.compactIdle()
 }
 
 func (a *island) idleCapsuleWidth() int {
@@ -162,12 +162,13 @@ func (a *island) idleCapsule(c *ui.Context, opacity, translateY float32) {
 	base, batteries := a.idleCapsuleMetrics(items)
 	targetWidth := max(compactHeight, base+batteries*idleBatteryStep)
 	minimumWidth := max(compactHeight, base)
-	available := min(float32(targetWidth), max(float32(minimumWidth), a.shownFrame.width))
+	innerWidth := max(float32(compactHeight), a.shownFrame.width-2*a.notchEarWidth())
+	available := min(float32(targetWidth), max(float32(minimumWidth), innerWidth))
 	batteries = min(batteries, int((available-float32(base))/idleBatteryStep))
 	contentWidth := float32(base + batteries*idleBatteryStep)
 	width := max(compactHeight, contentWidth)
 	// Keep the trailing item aligned while more battery indicators come into view.
-	left := max(0, (a.shownFrame.width-available)/2) + available - width
+	left := max(0, (innerWidth-available)/2) + available - width
 	x := left + (width-contentWidth)/2 + idleCapsulePadding
 	ui.Row(c.Key("idle-status")).Absolute().Left(left).Top(0).Size(width, idleCapsuleHeight).
 		Opacity(opacity).Translate(0, translateY).IgnoreInput(true).AlignItems(ui.Center).Justify(ui.Center).Gap(idleCapsuleGap).
@@ -181,7 +182,7 @@ func (a *island) idleCapsule(c *ui.Context, opacity, translateY float32) {
 				switch item.ID {
 				case idleItemFace:
 					slot := ui.Box(c.Key(item.ID)).Size(idleFaceWidth, idleCapsuleHeight).Shrink(0)
-					a.drawIdleFace(c, slot, opacity, x+idleFaceWidth/2-a.shownFrame.width/2)
+					a.drawIdleFace(c, slot, opacity, x+idleFaceWidth/2-innerWidth/2)
 				case idleItemWeather:
 					weather := a.idle.weather
 					if weather.condition == "" {

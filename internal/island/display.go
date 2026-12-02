@@ -76,8 +76,11 @@ func resolvePlacement(settings appSettings, displays []mygo.Display, primary myg
 	maxTop := area.Y + max(0, area.Height-idleCapsuleHeight)
 	top = min(max(top, area.Y), maxTop)
 
-	if side := dockSide(settings.Position.DockSide); side == dockLeft || side == dockRight {
+	if side := dockSide(settings.Position.DockSide); side.isSide() || side.isTop() {
 		dock = edgeDock{side: side, display: target}
+		if side.isTop() {
+			top = area.Y
+		}
 	}
 	return centerX, top, dock
 }

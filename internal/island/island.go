@@ -45,6 +45,7 @@ type island struct {
 	centerX               int
 	top                   int
 	dock                  edgeDock
+	wasTopNotch           bool
 	moving                bool
 	press                 *capsulePress
 	resizing              bool
@@ -103,9 +104,9 @@ func (a *island) start() {
 		options.DisableShadow = true
 	}
 	a.win = mygo.NewWindow(options)
-	if radius := islandCornerRadius(frame.height); radius < windowRadius {
-		setIslandWindowCornerRadius(a.win, radius)
-	}
+	makeIslandWindowBorderless(a.win)
+	a.wasTopNotch = frame.notch > 0.001
+	setIslandWindowShape(a.win, int(frame.width), int(frame.height), frame.notch)
 	configureFloatingWindow(a.win)
 	a.wakeWindowDisplayLink = startWindowDisplayLink(a)
 	a.media.adapter = nowplaying.Adapter()
@@ -338,11 +339,13 @@ func (a *island) applyWindowFrame(frame islandFrame, animated bool) {
 	nativeBounds := bounds
 	usingCanvas := false
 	keepExpandedCanvas := a.clipboard.Recording && a.animation.to.open == 1
-	if animated && (frame != a.animation.to || keepExpandedCanvas) && a.dock.side == dockNone {
+	topNotch := frame.notch > 0.001
+	morphingNotch := frame.notch != a.animation.to.notch
+	if animated && (frame != a.animation.to || keepExpandedCanvas) && !a.dock.side.isSide() && !morphingNotch {
 		starting := a.canvas.restore == nil
 		if starting && (keepExpandedCanvas || a.animation.from.open != a.animation.to.open || a.animation.from.todo != a.animation.to.todo ||
 			a.animation.from.clipboard != a.animation.to.clipboard) {
-			a.canvas = startTransitionCanvas(a.win)
+			a.canvas = startTransitionCanvas(a.win, topNotch)
 			if a.canvas.restore != nil {
 				target := a.transitionCanvasBounds(a.canvas.bounds, keepExpandedCanvas)
 				if a.canvas.bounds != target {
@@ -380,7 +383,8 @@ func (a *island) applyWindowFrame(frame islandFrame, animated bool) {
 		restore()
 		a.win.SetInputRegion(nil)
 	}
-	if radius := islandCornerRadius(frame.height); !usingCanvas && (restore != nil || radius != islandCornerRadius(previous.height)) {
-		setIslandWindowCornerRadius(a.win, radius)
+	if !usingCanvas && (topNotch || a.wasTopNotch || restore != nil || islandCornerRadius(frame.height) != islandCornerRadius(previous.height)) {
+		setIslandWindowShape(a.win, int(frame.width), int(frame.height), frame.notch)
+		a.wasTopNotch = topNotch
 	}
 }
