@@ -197,3 +197,66 @@ sleep 30
 		t.Fatal("Watch did not exit after cancel")
 	}
 }
+
+func TestWatchRecoversWhenStreamMissesTrackChange(t *testing.T) {
+	origCheck := isMusicRunning
+	origInterval := staleCheckInterval
+	origSilence := staleSilenceThreshold
+	isMusicRunning = func() bool { return false }
+	staleCheckInterval = 60 * time.Millisecond
+	staleSilenceThreshold = 120 * time.Millisecond
+	t.Cleanup(func() {
+		isMusicRunning = origCheck
+		staleCheckInterval = origInterval
+		staleSilenceThreshold = origSilence
+	})
+
+	dir := t.TempDir()
+	adapter := filepath.Join(dir, "media-control")
+	script := `#!/bin/sh
+if [ "$1" = "get" ]; then
+  printf '%s\n' '{"bundleIdentifier":"com.apple.Music","contentItemIdentifier":"new-2","title":"几分之几","artist":"卢广仲","album":"几分之几 - Single","playing":true,"duration":228,"elapsedTimeNow":12,"playbackRate":1}'
+  exit 0
+fi
+printf '%s\n' '{"type":"data","diff":false,"payload":{"bundleIdentifier":"com.apple.Music","contentItemIdentifier":"old-1","title":"慢冷","artist":"梁静茹","album":"我好吗？-太阳如常升起","playing":true,"duration":250,"elapsedTimeNow":30,"playbackRate":1}}'
+sleep 30
+`
+	if err := os.WriteFile(adapter, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	tracks := make(chan Track, 8)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		Watch(ctx, adapter, func(track Track) {
+			tracks <- track
+		})
+	}()
+
+	gotOld, gotNew := false, false
+	deadline := time.After(3 * time.Second)
+	for !(gotOld && gotNew) {
+		select {
+		case track := <-tracks:
+			if track.Title == "慢冷" {
+				gotOld = true
+			}
+			if track.Title == "几分之几" && track.Artist == "卢广仲" {
+				gotNew = true
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for stale-stream recovery (gotOld=%v gotNew=%v)", gotOld, gotNew)
+		}
+	}
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Watch did not exit after cancel")
+	}
+}

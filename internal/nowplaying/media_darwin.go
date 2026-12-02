@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -38,6 +39,10 @@ var (
 
 	// isMusicRunning is a variable so tests can stub NSWorkspace checks.
 	isMusicRunning = isAppleMusicRunning
+
+	// Watchdog intervals for detecting silent/stale MediaRemote streams (overridable in tests).
+	staleCheckInterval    = 5 * time.Second
+	staleSilenceThreshold = 15 * time.Second
 )
 
 func init() {
@@ -200,10 +205,21 @@ func runDarwinStream(ctx context.Context, adapter string, onTrack func(Track)) (
 	}
 
 	var woke atomic.Bool
+	var stateMu sync.Mutex
+	var lastTrack Track
+	var lastEventAt time.Time
+	interval := staleCheckInterval
+	silenceThreshold := staleSilenceThreshold
 	done := make(chan struct{})
-	defer close(done)
+	var bg sync.WaitGroup
+	defer func() {
+		close(done)
+		bg.Wait()
+	}()
 
+	bg.Add(1)
 	go func() {
+		defer bg.Done()
 		select {
 		case <-streamCtx.Done():
 			killProcessGroup(cmd)
@@ -212,9 +228,10 @@ func runDarwinStream(ctx context.Context, adapter string, onTrack func(Track)) (
 		}
 	}()
 
+	bg.Add(1)
 	go func() {
-		const checkInterval = 30 * time.Second
-		ticker := time.NewTicker(checkInterval)
+		defer bg.Done()
+		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		lastTick := time.Now()
 		for {
@@ -222,12 +239,52 @@ func runDarwinStream(ctx context.Context, adapter string, onTrack func(Track)) (
 			case <-done:
 				return
 			case now := <-ticker.C:
-				if sleepWakeDetected(lastTick, now, checkInterval) {
+				if sleepWakeDetected(lastTick, now, interval) {
 					woke.Store(true)
 					cancelStream()
 					return
 				}
 				lastTick = now
+
+				stateMu.Lock()
+				cur := lastTrack
+				sinceEvent := now.Sub(lastEventAt)
+				hasEvent := !lastEventAt.IsZero()
+				stateMu.Unlock()
+
+				if !hasEvent || !cur.Playing || sinceEvent < min(2*time.Second, interval) {
+					continue
+				}
+				ended := cur.Duration > 0 && cur.Elapsed(now) >= cur.Duration+1.5
+				silent := sinceEvent >= silenceThreshold
+				if !ended && !silent {
+					continue
+				}
+
+				probeCtx, cancelProbe := context.WithTimeout(streamCtx, 3*time.Second)
+				probed, probeErr := Read(probeCtx, adapter, false)
+				cancelProbe()
+				if probeErr != nil || streamCtx.Err() != nil {
+					continue
+				}
+				if trackChangedForWatchdog(cur, probed) {
+					fullCtx, cancelFull := context.WithTimeout(streamCtx, 3*time.Second)
+					if full, err := Read(fullCtx, adapter, true); err == nil {
+						probed = full
+					}
+					cancelFull()
+					if streamCtx.Err() == nil {
+						onTrack(probed)
+					}
+					woke.Store(true)
+					cancelStream()
+					return
+				}
+				stateMu.Lock()
+				if lastEventAt.Before(now) {
+					lastEventAt = now
+				}
+				stateMu.Unlock()
 			}
 		}
 	}()
@@ -245,6 +302,10 @@ func runDarwinStream(ctx context.Context, adapter string, onTrack func(Track)) (
 				if track, hasTimeline, decodeErr := decodeSystemMediaPayload(event.Payload); decodeErr == nil {
 					gotEvent = true
 					resolved := resolveDarwinTrack(streamCtx, track, hasTimeline)
+					stateMu.Lock()
+					lastTrack = resolved
+					lastEventAt = time.Now()
+					stateMu.Unlock()
 					if streamCtx.Err() == nil {
 						onTrack(resolved)
 					}
@@ -409,8 +470,21 @@ func Control(ctx context.Context, adapter string, command Command) error {
 	return exec.CommandContext(ctx, adapter, args...).Run()
 }
 
+func trackChangedForWatchdog(prev, next Track) bool {
+	if prev.Title != next.Title || prev.Artist != next.Artist || prev.Album != next.Album || prev.Playing != next.Playing {
+		return true
+	}
+	// Detect single-track repeat or large seek missed by a stale stream.
+	if next.Playing && prev.Duration > 0 && prev.Elapsed(next.Sampled) >= prev.Duration+1.5 && next.Position < prev.Duration-5 {
+		return true
+	}
+	return false
+}
+
 func runMusicScript(ctx context.Context, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "/usr/bin/osascript", append([]string{"-l", "JavaScript", "-"}, args...)...)
+	scriptCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(scriptCtx, "/usr/bin/osascript", append([]string{"-l", "JavaScript", "-"}, args...)...)
 	cmd.Stdin = strings.NewReader(musicScript)
 	return cmd.Output()
 }
