@@ -13,7 +13,7 @@ const (
 )
 
 type islandFrame struct {
-	width, height, open, content, todo, editor, schedule, clipboard float32
+	width, height, open, content, todo, editor, schedule, clipboard, notch float32
 }
 
 func (f islandFrame) aligned() islandFrame {
@@ -21,6 +21,11 @@ func (f islandFrame) aligned() islandFrame {
 	// centered capsule the same distance from its anchor as it resizes.
 	f.width = 2 * float32(math.Round(float64(f.width)/2))
 	f.height = float32(math.Round(float64(f.height)))
+	if f.notch < 0.002 {
+		f.notch = 0
+	} else if f.notch > 0.998 {
+		f.notch = 1
+	}
 	return f
 }
 
@@ -55,7 +60,7 @@ func (a *island) transitionCanvasBounds(current mygo.Rectangle, keepExpanded boo
 	return a.windowBounds(width, height)
 }
 
-type islandVelocity struct{ width, height, open, todo, editor, schedule, clipboard float32 }
+type islandVelocity struct{ width, height, open, todo, editor, schedule, clipboard, notch float32 }
 
 type islandAnimation struct {
 	from, to          islandFrame
@@ -107,8 +112,13 @@ func (a *island) advanceWindowFrame(now time.Time) bool {
 }
 
 func (a *island) targetFrame() islandFrame {
+	var extraW, notch float32
+	if a.dock.side.isTop() {
+		extraW = 2 * notchEar
+		notch = 1
+	}
 	if a.expanded {
-		frame := islandFrame{width: panelWidth, height: float32(a.panelHeight()), open: 1, content: 1}
+		frame := islandFrame{width: panelWidth + extraW, height: float32(a.panelHeight()), open: 1, content: 1, notch: notch}
 		if a.todos.open {
 			frame.todo = 1
 		}
@@ -128,16 +138,16 @@ func (a *island) targetFrame() islandFrame {
 		return frame
 	}
 	width := float32(compactWidth)
-	if a.dock.side != dockNone {
+	if a.dock.side.isSide() {
 		width = compactHeight
 	} else if a.capsuleAlertWantsWidth(time.Now()) {
-		return islandFrame{width: a.capsuleAlertTargetWidth(), height: idleCapsuleHeight}
+		return islandFrame{width: a.capsuleAlertTargetWidth() + extraW, height: idleCapsuleHeight, notch: notch}
 	} else if a.compactIdle() {
-		return islandFrame{width: float32(a.idleCapsuleWidth()), height: idleCapsuleHeight}
+		return islandFrame{width: float32(a.idleCapsuleWidth()) + extraW, height: idleCapsuleHeight, notch: notch}
 	} else if a.media.track.Playing && a.media.track.Title != "" {
-		return islandFrame{width: compactMediaWidth, height: idleCapsuleHeight}
+		return islandFrame{width: compactMediaWidth + extraW, height: idleCapsuleHeight, notch: notch}
 	}
-	return islandFrame{width: width, height: compactHeight}
+	return islandFrame{width: width + extraW, height: compactHeight, notch: notch}
 }
 
 func (m *islandAnimation) retarget(target islandFrame, now time.Time) {
@@ -191,6 +201,7 @@ func (m *islandAnimation) sample(now time.Time) (islandFrame, islandVelocity) {
 	schedule, vs := springSample(m.from.schedule, m.velocity.schedule, m.to.schedule, seconds, frequency)
 	clipboard, vc := springSample(m.from.clipboard, m.velocity.clipboard, m.to.clipboard, seconds, frequency)
 	open, vo := springSample(m.from.open, m.velocity.open, m.to.open, seconds, frequency)
+	notch, vn := springSample(m.from.notch, m.velocity.notch, m.to.notch, seconds, frequency)
 	content := animationPhase(open, 0.20, 0.85)
 	return islandFrame{
 		width:     max(compactHeight, width),
@@ -201,7 +212,8 @@ func (m *islandAnimation) sample(now time.Time) (islandFrame, islandVelocity) {
 		editor:    editor,
 		schedule:  schedule,
 		clipboard: min(1, max(0, clipboard)),
-	}, islandVelocity{width: vx, height: vy, open: vo, todo: vt, editor: ve, schedule: vs, clipboard: vc}
+		notch:     min(1, max(0, notch)),
+	}, islandVelocity{width: vx, height: vy, open: vo, todo: vt, editor: ve, schedule: vs, clipboard: vc, notch: vn}
 }
 
 // A critically damped spring eases into the target and preserves velocity
