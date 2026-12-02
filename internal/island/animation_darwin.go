@@ -245,6 +245,8 @@ func setIslandWindowShape(win *mygo.Window, width, height int, notch float32) {
 	if notch <= 0.001 {
 		radius := float64(islandCornerRadius(float32(height)))
 		if effect != 0 {
+			const nsViewWidthHeightSizable = uint(18) // NSViewWidthSizable | NSViewHeightSizable
+			objc.Send[objc.ID](effect, cocoaSetMask, nsViewWidthHeightSizable)
 			objc.Send[objc.ID](effect, cocoaSetFrame, objc.Send[cocoaWindowRect](content, cocoaBounds))
 		}
 		objc.Send[objc.ID](layer, cocoaSetLayerMask, objc.ID(0))
@@ -252,10 +254,12 @@ func setIslandWindowShape(win *mygo.Window, width, height int, notch float32) {
 		objc.Send[objc.ID](material, cocoaSetCorner, radius)
 		return
 	}
-	// Expand the native glass view beyond the window bounds so its built-in
-	// edge bevel and corner refraction never clip the concave notch ear tips.
+	// Expand the native glass view beyond the window bounds (and disable its
+	// autoresizing mask so AppKit doesn't snap it back on layout) so its
+	// built-in corner refraction never clips the concave notch ear tips.
 	const glassBleed = 24.0
 	if effect != 0 {
+		objc.Send[objc.ID](effect, cocoaSetMask, uint(0))
 		objc.Send[objc.ID](effect, cocoaSetFrame, cocoaWindowRect{
 			x: -glassBleed, y: -glassBleed,
 			width: float64(width) + 2*glassBleed, height: float64(height) + 2*glassBleed,
