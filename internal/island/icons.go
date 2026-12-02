@@ -27,22 +27,116 @@ var (
 
 var clipboardIcon = svg(`<rect x="8" y="3" width="8" height="4" rx="1.4"/><path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M8 12h8m-8 4h6"/>`)
 
-const weatherCloudShape = `<path d="M6 15a3.5 3.5 0 0 1 0-7h.8a5 5 0 0 1 9.5 1h1.2a3 3 0 0 1 0 6Z"/>`
+const weatherSVGDefs = `<style>` +
+	`.sun{fill:#ffb400}` +
+	`.ray{fill:none;stroke:#ffb400;stroke-linecap:round}` +
+	`.c{fill:#ffffff}` +
+	`.cb{fill:#dbe3ec}` +
+	`.cs{fill:#dce3ec}` +
+	`.rain{fill:#3b9eff}` +
+	`.snow{fill:#38bdf8}` +
+	`.bolt{fill:#ffb400}` +
+	`.fog-l{fill:none;stroke:#e2e8f0;stroke-linecap:round}` +
+	`@media (prefers-color-scheme:dark){` +
+	`.c{fill:#ffffff}` +
+	`.cb{fill:#c4cfdd}` +
+	`.cs{fill:#d5dee8}` +
+	`.snow{fill:#60d0ff}` +
+	`.fog-l{stroke:#d5dee8}` +
+	`}` +
+	`</style>`
+
+func weatherSVG(body string) *ui.SVG {
+	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">` + weatherSVGDefs + body + `</svg>`))
+}
+
+const weatherUpperCloud = `<path class="c" d="M6.2 14.8h11.6a3.4 3.4 0 0 0 .35-6.78 4.9 4.9 0 0 0-9.35-1.38A3.6 3.6 0 0 0 6.2 14.8Z"/>`
 
 var (
-	weatherSunIcon          = svg(`<circle cx="12" cy="12" r="4.5"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/>`)
-	weatherPartlyCloudyIcon = svg(`<path d="M4.7 11.6A4.5 4.5 0 1 1 13 8M8 2v1.5M2.6 4.5l1 1M1.5 9H3m10-5 1-1"/>` +
-		`<path d="M8 20a3.2 3.2 0 0 1 0-6.4h.6a4.7 4.7 0 0 1 8.9-1.2h.5A3.8 3.8 0 0 1 18 20Z"/>`)
-	weatherCloudIcon   = svg(`<g transform="translate(0 2)">` + weatherCloudShape + `</g>`)
-	weatherRainIcon    = svg(weatherCloudShape + `<path d="m8 18-1.5 3m6-3L11 21m6-3-1.5 3"/>`)
-	weatherSnowIcon    = svg(`<path d="M12 2v20M3.3 7l17.4 10M3.3 17 20.7 7m-12-3 3.3 2 3.3-2m-6.6 16 3.3-2 3.3 2M3.6 11l3.5-2-.2-4M17.1 19l-.2-4 3.5-2M3.6 13l3.5 2-.2 4M17.1 5l-.2 4 3.5 2"/>`)
-	weatherThunderIcon = svg(weatherCloudShape + `<path d="m13 15-4 4h4l-2 3"/>`)
-	weatherFogIcon     = svg(weatherCloudShape + `<path d="M4 18h16M6 21h12"/>`)
-	weatherUnknownIcon = svg(`<path d="M10 14V5a2 2 0 0 1 4 0v9a4 4 0 1 1-4 0Zm2-3v6"/><circle cx="12" cy="17.5" r="1"/>`)
-	locationArrowIcon  = svg(`<path d="m3 11 18-8-8 18-2-8-8-2Z" fill="currentColor" stroke-width="1.2"/>`)
-	sunriseIcon        = svg(`<path d="M12 3v6m-3-3 3-3 3 3M5 17h14M7 17a5 5 0 0 1 10 0M3 20h18"/>`)
-	sunsetIcon         = svg(`<path d="M12 9V3m-3 3 3 3 3-3M5 17h14M7 17a5 5 0 0 1 10 0M3 20h18"/>`)
+	weatherSunIcon = weatherSVG(
+		`<g class="ray" stroke-width="1.85">` +
+			`<path d="M12 2.1v1.8M12 20.1v1.8M2.1 12h1.8M20.1 12h1.8M5 5l1.27 1.27M17.73 17.73L19 19M5 19l1.27-1.27M17.73 6.27L19 5"/>` +
+			`</g>` +
+			`<circle class="sun" cx="12" cy="12" r="5.3"/>`,
+	)
+	weatherPartlyCloudyIcon = weatherSVG(
+		`<g class="ray" stroke-width="1.45">` +
+			`<path d="M14.8 1.4v1.3M20.9 8.8h1.3M9.57 3.57l.92.92M20.03 3.57l-.92.92M20.03 14.03l-.92-.92"/>` +
+			`</g>` +
+			`<circle class="sun" cx="14.8" cy="8.8" r="4.2"/>` +
+			`<path class="c" d="M5.2 20.4h10.2a3.3 3.3 0 0 0 .35-6.58 4.7 4.7 0 0 0-8.9-1.35A3.65 3.65 0 0 0 5.2 20.4Z"/>`,
+	)
+	weatherCloudIcon = weatherSVG(
+		`<path class="cb" d="M10.2 14.6h8.2a2.6 2.6 0 0 0 .25-5.18 3.7 3.7 0 0 0-7.05-1.05A2.75 2.75 0 0 0 10.2 14.6Z"/>` +
+			`<path class="c" d="M5.6 19.2h11.4a3.4 3.4 0 0 0 .35-6.78 4.9 4.9 0 0 0-9.35-1.38A3.6 3.6 0 0 0 5.6 19.2Z"/>`,
+	)
+	weatherRainIcon = weatherSVG(
+		weatherUpperCloud +
+			`<g class="rain">` +
+			`<path d="M8.5 16.5c.4-.6 1.3-.3 1.1.4l-1.1 3.7c-.2.7-1.1 1-1.6.6-.4-.3-.5-.9-.2-1.4z"/>` +
+			`<path d="M12.9 16.5c.4-.6 1.3-.3 1.1.4l-1.1 3.7c-.2.7-1.1 1-1.6.6-.4-.3-.5-.9-.2-1.4z"/>` +
+			`<path d="M17.3 16.5c.4-.6 1.3-.3 1.1.4l-1.1 3.7c-.2.7-1.1 1-1.6.6-.4-.3-.5-.9-.2-1.4z"/>` +
+			`</g>`,
+	)
+	weatherSnowIcon = weatherSVG(
+		weatherUpperCloud +
+			`<g class="snow">` +
+			`<circle cx="7.8" cy="18.2" r="1.45"/>` +
+			`<circle cx="12.2" cy="20.4" r="1.55"/>` +
+			`<circle cx="16.6" cy="18.2" r="1.45"/>` +
+			`</g>`,
+	)
+	weatherThunderIcon = weatherSVG(
+		`<path class="cs" d="M6.2 14.5h11.6a3.4 3.4 0 0 0 .35-6.78 4.9 4.9 0 0 0-9.35-1.38A3.6 3.6 0 0 0 6.2 14.5Z"/>` +
+			`<path class="bolt" d="M13.3 12 8.5 17.5h3.5l-1.3 4.8 5.6-6.2h-3.5L14.5 12Z"/>`,
+	)
+	weatherFogIcon = weatherSVG(
+		`<path class="c" d="M6.2 14.2h11.6a3.4 3.4 0 0 0 .35-6.78 4.9 4.9 0 0 0-9.35-1.38A3.6 3.6 0 0 0 6.2 14.2Z"/>` +
+			`<g class="fog-l" stroke-width="2.0">` +
+			`<path d="M4.2 17.4h15.6M6.4 20.8h11.2"/>` +
+			`</g>`,
+	)
+	weatherUnknownIcon = weatherSVG(
+		`<path class="c" d="M9.6 13.8V5.2a2.4 2.4 0 0 1 4.8 0v8.6a4.4 4.4 0 1 1-4.8 0Z"/>` +
+			`<path d="M12 9.2v7.2" stroke="#ef4444" stroke-width="2" stroke-linecap="round"/>` +
+			`<circle cx="12" cy="17.2" r="2.3" fill="#ef4444"/>`,
+	)
+	locationArrowIcon = svg(`<path d="m3 11 18-8-8 18-2-8-8-2Z" fill="currentColor" stroke-width="1.2"/>`)
+	sunriseIcon       = weatherSVG(
+		`<path class="ray" stroke-width="1.8" stroke-linejoin="round" d="M12 9.2V3.2M9.2 5.8 12 3l2.8 2.8"/>` +
+			`<path class="sun" d="M6.4 17.6a5.6 5.6 0 0 1 11.2 0Z"/>` +
+			`<path d="M3.2 17.8h17.6" stroke="#ffbe1a" stroke-width="1.8" stroke-linecap="round"/>` +
+			`<path d="M6 20.8h12" stroke="#f59e0b" stroke-width="1.6" stroke-linecap="round"/>`,
+	)
+	sunsetIcon = weatherSVG(
+		`<path class="ray" stroke-width="1.8" stroke-linejoin="round" d="M12 3.2v6M9.2 6.6 12 9.4l2.8-2.8"/>` +
+			`<path fill="#f59e0b" d="M6.4 17.6a5.6 5.6 0 0 1 11.2 0Z"/>` +
+			`<path d="M3.2 17.8h17.6" stroke="#f59e0b" stroke-width="1.8" stroke-linecap="round"/>` +
+			`<path d="M6 20.8h12" stroke="#ea580c" stroke-width="1.6" stroke-linecap="round"/>`,
+	)
 )
+
+var weatherDarkIcons = map[*ui.SVG]*ui.SVG{
+	weatherSunIcon:          weatherSunIcon.WithDark(true),
+	weatherPartlyCloudyIcon: weatherPartlyCloudyIcon.WithDark(true),
+	weatherCloudIcon:        weatherCloudIcon.WithDark(true),
+	weatherRainIcon:         weatherRainIcon.WithDark(true),
+	weatherSnowIcon:         weatherSnowIcon.WithDark(true),
+	weatherThunderIcon:      weatherThunderIcon.WithDark(true),
+	weatherFogIcon:          weatherFogIcon.WithDark(true),
+	weatherUnknownIcon:      weatherUnknownIcon.WithDark(true),
+	sunriseIcon:             sunriseIcon.WithDark(true),
+	sunsetIcon:              sunsetIcon.WithDark(true),
+}
+
+// weatherCardIcon returns the dark-surface variant of a colorful weather SVG
+// for colored weather widget cards, avoiding per-frame allocations.
+func weatherCardIcon(icon *ui.SVG) *ui.SVG {
+	if dark, ok := weatherDarkIcons[icon]; ok {
+		return dark
+	}
+	return icon
+}
 
 func trayIcon() []byte {
 	icon := image.NewNRGBA(image.Rect(0, 0, 32, 32))

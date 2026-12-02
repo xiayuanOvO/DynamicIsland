@@ -38,7 +38,7 @@ func TestIdleCapsuleStatus(t *testing.T) {
 	if !hasWeather || !hasTemp || !hasDevice || !hasEar || !hasClock || !view.HasText("鼠标 · 电量未知") {
 		t.Fatalf("missing capsule status: %v", view.Texts())
 	}
-	if weather.W != 14 || weather.H != 14 || weather.X+weather.W > temp.X {
+	if weather.W != 16 || weather.H != 16 || weather.X+weather.W > temp.X {
 		t.Fatalf("weather icon should fit to the left of the temperature: icon %+v, temperature %+v", weather, temp)
 	}
 	if temp.X+temp.W > device.X-idleCapsuleGap || leftEar.X+leftEar.W > clock.X || clock.X+clock.W != float32(width-idleCapsulePadding) {

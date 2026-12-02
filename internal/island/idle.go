@@ -26,7 +26,7 @@ const (
 	idleCapsuleGap        = 2
 	idleCapsuleHeight     = 40
 	idleFaceWidth         = 30
-	idleWeatherWidth      = 66
+	idleWeatherWidth      = 68
 	idleRainReminderWidth = 60
 	idleClockWidth        = 42
 	idleBatteryItemWidth  = 26
@@ -188,7 +188,7 @@ func (a *island) idleCapsule(c *ui.Context, opacity, translateY float32) {
 						continue
 					}
 					ui.Row(c.Key(item.ID)).Width(float32(itemWidth)).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).Gap(3).Children(func() {
-						ui.Icon(c.Key("condition"), weather.icon).Size(14, 14).Shrink(0).TextColor(c.Theme().Text).
+						ui.Image(c.Key("condition"), weather.icon).Size(16, 16).Shrink(0).Fit(ui.Contain).
 							Role(ui.RoleImage).Label(weather.condition)
 						ui.Text(c.Key("temperature"), fmt.Sprintf("%d°C", weather.temperature)).Shrink(0).SingleLine()
 					})
