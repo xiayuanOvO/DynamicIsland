@@ -10,9 +10,10 @@ import (
 )
 
 const (
-	compactWidth      = 244
-	compactMediaWidth = 200
-	compactHeight     = 52
+	compactWidth           = 244
+	compactMediaWidth      = 200
+	compactMediaLyricWidth = 276
+	compactHeight          = 52
 	panelHeaderHeight = 22
 	panelWidth        = 428
 	windowRadius      = 26

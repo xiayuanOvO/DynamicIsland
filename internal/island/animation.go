@@ -145,7 +145,11 @@ func (a *island) targetFrame() islandFrame {
 	} else if a.compactIdle() {
 		return islandFrame{width: float32(a.idleCapsuleWidth()) + extraW, height: idleCapsuleHeight, notch: notch}
 	} else if a.media.track.Playing && a.media.track.Title != "" {
-		return islandFrame{width: compactMediaWidth + extraW, height: idleCapsuleHeight, notch: notch}
+		w := float32(compactMediaWidth)
+		if a.settings.CompactMediaStyle == compactMediaLyric {
+			w = compactMediaLyricWidth
+		}
+		return islandFrame{width: w + extraW, height: idleCapsuleHeight, notch: notch}
 	}
 	return islandFrame{width: width + extraW, height: compactHeight, notch: notch}
 }

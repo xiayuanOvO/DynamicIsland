@@ -24,6 +24,11 @@ const (
 )
 
 const (
+	compactMediaWave = iota
+	compactMediaLyric
+)
+
+const (
 	settingsWidth  = 584
 	settingsHeight = 520
 )
@@ -36,12 +41,14 @@ type appSettings struct {
 	ShowLyricTranslation bool                `json:"showLyricTranslation,omitempty"`
 	LyricTransition      int                 `json:"lyricTransition,omitempty"`
 	LyricLineCount       int                 `json:"lyricLineCount,omitempty"`
-	LyricStyle       lyricStyle       `json:"lyricStyle,omitzero"`
-	WeatherCity      weatherCity      `json:"weatherCity,omitzero"`
-	WeatherSource    int              `json:"weatherSource,omitempty"`
-	IdleItems        idleItemSettings    `json:"idleItems,omitzero"`
-	PanelWidgets     panelWidgetSettings `json:"panelWidgets,omitzero"`
-	MediaCardStyle   int                 `json:"mediaCardStyle,omitempty"`
+	LyricGap             *int                `json:"lyricGap,omitempty"`
+	LyricStyle           lyricStyle          `json:"lyricStyle,omitzero"`
+	WeatherCity          weatherCity         `json:"weatherCity,omitzero"`
+	WeatherSource        int                 `json:"weatherSource,omitempty"`
+	IdleItems            idleItemSettings    `json:"idleItems,omitzero"`
+	PanelWidgets         panelWidgetSettings `json:"panelWidgets,omitzero"`
+	MediaCardStyle       int                 `json:"mediaCardStyle,omitempty"`
+	CompactMediaStyle    int                 `json:"compactMediaStyle,omitempty"`
 	HideInFullscreen bool             `json:"hideInFullscreen"`
 	LowBatteryAlert  bool             `json:"lowBatteryAlert"`
 	ToggleShortcut   string           `json:"toggleShortcut,omitempty"`
@@ -54,6 +61,13 @@ func (s appSettings) lyricLines() int {
 		return lyricDefaultLines
 	}
 	return s.LyricLineCount
+}
+
+func (s appSettings) lyricGap() int {
+	if s.LyricGap == nil {
+		return lyricDefaultGap
+	}
+	return min(lyricMaxGap, max(lyricMinGap, *s.LyricGap))
 }
 
 func (s appSettings) toggleHotkey() string {
@@ -116,11 +130,18 @@ func loadSettings(path string) (appSettings, error) {
 	if settings.MediaCardStyle != mediaCardLargeCover {
 		settings.MediaCardStyle = mediaCardDefault
 	}
+	if settings.CompactMediaStyle != compactMediaLyric {
+		settings.CompactMediaStyle = compactMediaWave
+	}
 	if settings.LyricTransition < lyricTransitionSlide || settings.LyricTransition > lyricTransitionNone {
 		settings.LyricTransition = lyricTransitionSlide
 	}
 	if settings.LyricLineCount != 0 && (settings.LyricLineCount < lyricMinLines || settings.LyricLineCount > lyricMaxLines) {
 		settings.LyricLineCount = lyricDefaultLines
+	}
+	if settings.LyricGap != nil {
+		clamped := min(lyricMaxGap, max(lyricMinGap, *settings.LyricGap))
+		settings.LyricGap = &clamped
 	}
 	if settings.LyricStyle.FontSize < lyricMinFontSize || settings.LyricStyle.FontSize > lyricMaxFontSize {
 		settings.LyricStyle.FontSize = 0

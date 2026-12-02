@@ -139,7 +139,7 @@ func TestDarkSettingsSelectedSegmentStandsOut(t *testing.T) {
 		settingsPage: settingsPageMedia,
 		settings:     appSettings{Theme: themeDark},
 	}
-	const height = 590
+	const height = 700
 	view := ui.NewTester(a.settingsView, settingsWidth, height)
 	for _, pair := range [][2]string{{"上移", "淡入"}, {"淡入", "上移"}} {
 		selected, unselected := pair[0], pair[1]
@@ -436,6 +436,10 @@ func TestLyricStyleSettingsCanBeChangedAndSaved(t *testing.T) {
 	view.Key(0, ui.KeyHome)
 	if got := a.settings.lyricLines(); got != lyricMinLines {
 		t.Fatalf("Home should set lyric lines to %d, got %d", lyricMinLines, got)
+	}
+	view.Key(0, ui.KeyTab)
+	if !view.Focused("歌词间距") {
+		t.Fatal("the lyric gap slider was not reachable by Tab")
 	}
 	view.Key(0, ui.KeyTab)
 	if !view.Focused("歌词高亮颜色") {
@@ -795,7 +799,7 @@ func TestLyricOffsetAdjustsPersistsAndResets(t *testing.T) {
 		settingsPage: settingsPageMedia,
 		media:        islandMedia{track: track},
 	}
-	view := ui.NewTester(a.settingsView, settingsWidth, settingsHeight+160)
+	view := ui.NewTester(a.settingsView, settingsWidth, settingsHeight+240)
 	if !view.HasText("歌词偏移") || !view.HasText("0.0s") {
 		t.Fatalf("media settings should show lyric offset controls: %v", view.Texts())
 	}
