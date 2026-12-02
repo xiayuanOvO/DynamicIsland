@@ -102,14 +102,13 @@ func (a *island) capsuleAlertView(c *ui.Context, opacity, progress float32, exit
 		case capsuleAlertTomorrowRain:
 			ui.Row(c.Key("alert-rain")).Size(contentWidth, idleCapsuleHeight).Shrink(0).
 				Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				cloudColor := c.Theme().Text
 				dropColor := ui.Hex("#2d7dd2")
 				if c.Theme().Dark {
 					dropColor = ui.Hex("#64b5f6")
 				}
 				ui.Box(c.Key("rain-anim-icon")).Size(22, 22).Shrink(0).Label("下雨动画").
 					Draw(func(p *ui.Painter, r ui.Rect) {
-						paintAnimatedRainIcon(p, r, now, cloudColor, dropColor)
+						paintAnimatedRainIcon(p, r, now, dropColor)
 					})
 				ui.Text(c.Key("rain-alert-text"), "明日有雨").Shrink(0).SingleLine().
 					FontSize(13).FontWeight(600).TextColor(c.Theme().Text)
@@ -134,9 +133,9 @@ func (a *island) capsuleAlertView(c *ui.Context, opacity, progress float32, exit
 	})
 }
 
-func paintAnimatedRainIcon(p *ui.Painter, r ui.Rect, now time.Time, cloudColor, dropColor ui.Color) {
+func paintAnimatedRainIcon(p *ui.Painter, r ui.Rect, now time.Time, dropColor ui.Color) {
 	cloudRect := ui.Rect{X: r.X + 1, Y: r.Y - 1, W: r.W - 2, H: r.H * 0.72}
-	p.Icon(weatherCloudIcon, cloudRect, cloudColor)
+	p.Image(weatherCloudIcon, cloudRect, ui.Contain)
 
 	const cycleMs = 900.0
 	basePhase := float64(now.UnixMilli()%int64(cycleMs)) / cycleMs

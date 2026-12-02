@@ -191,7 +191,7 @@ func (a *island) weatherSmallCard(c *ui.Context, width, height float32) {
 			}
 			ui.Box(c).Grow(1)
 			if w.icon != nil {
-				ui.Icon(c, w.icon).Size(17, 17).Shrink(0).TextColor(white)
+				ui.Image(c, weatherCardIcon(w.icon)).Size(19, 19).Shrink(0).Fit(ui.Contain)
 			}
 		})
 		ui.Text(c, fmt.Sprintf("%d°", w.temperature)).FontSize(34).FontWeight(350).FontFeatures("tnum").
@@ -227,7 +227,7 @@ func (a *island) weatherHeader(c *ui.Context) {
 		ui.Column(c.Key("weather-right")).AlignItems(ui.End).Gap(2).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
 				if w.icon != nil {
-					ui.Icon(c, w.icon).Size(16, 16).Shrink(0).TextColor(white)
+					ui.Image(c, weatherCardIcon(w.icon)).Size(18, 18).Shrink(0).Fit(ui.Contain)
 				}
 				ui.Text(c, w.condition).SingleLine().FontSize(12).FontWeight(550).TextColor(white.Alpha(0.95))
 			})
@@ -247,12 +247,8 @@ func (a *island) weatherHourlyRow(c *ui.Context, slots []weatherSlotItem) {
 		for i, slot := range slots {
 			ui.Column(c.Key(i)).Width(52).Shrink(0).Gap(3).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 				ui.Text(c, slot.label).SingleLine().FontSize(10.5).FontWeight(550).FontFeatures("tnum").TextColor(white.Alpha(0.8))
-				iconColor := white
-				if slot.sunEvent {
-					iconColor = ui.RGB(255, 210, 64)
-				}
 				if slot.icon != nil {
-					ui.Icon(c, slot.icon).Size(15, 15).Shrink(0).TextColor(iconColor)
+					ui.Image(c, weatherCardIcon(slot.icon)).Size(17, 17).Shrink(0).Fit(ui.Contain)
 				}
 				ui.Text(c, slot.temp).SingleLine().FontSize(11.5).FontWeight(600).FontFeatures("tnum").TextColor(white)
 			})
@@ -337,7 +333,7 @@ func (a *island) weatherLargeCard(c *ui.Context, width, height float32) {
 						ui.Text(c, weatherWeekdayLabel(day.Date, now)).Width(36).Shrink(0).SingleLine().
 							FontSize(12).FontWeight(600).TextColor(white)
 						if icon != nil {
-							ui.Icon(c, icon).Size(15, 15).Shrink(0).TextColor(white)
+							ui.Image(c, weatherCardIcon(icon)).Size(17, 17).Shrink(0).Fit(ui.Contain)
 						}
 						ui.Text(c, fmt.Sprintf("%d°", lo)).Width(28).Shrink(0).TextAlign(ui.End).SingleLine().
 							FontSize(11.5).FontWeight(550).FontFeatures("tnum").TextColor(white.Alpha(0.76))
