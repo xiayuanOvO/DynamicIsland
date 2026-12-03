@@ -386,29 +386,16 @@ func (a *island) recordPrepareView(c *ui.Context) {
 				p.Stroke(frame, ui.RGBA(255, 255, 255, 190), 0, 3)
 				return
 			}
-			scrim := ui.RGBA(0, 0, 0, 118)
+			// Keep a near-zero alpha hit layer so pointer drags are captured without darkening the screen.
+			p.Fill(bounds, ui.RGBA(0, 0, 0, 1), 0)
 			sel := r.currentSelection(int(bounds.W), int(bounds.H))
 			if !sel.Valid() {
-				p.Fill(bounds, scrim, 0)
 				return
 			}
-			sx, sy, sw, sh := float32(sel.X), float32(sel.Y), float32(sel.Width), float32(sel.Height)
-			// Draw 4 scrim rects around the selected region so the region stays completely clear.
-			if sy > 0 {
-				p.Fill(ui.Rect{X: 0, Y: 0, W: bounds.W, H: sy}, scrim, 0)
-			}
-			bottomY := sy + sh
-			if bottomY < bounds.H {
-				p.Fill(ui.Rect{X: 0, Y: bottomY, W: bounds.W, H: bounds.H - bottomY}, scrim, 0)
-			}
-			if sx > 0 {
-				p.Fill(ui.Rect{X: 0, Y: sy, W: sx, H: sh}, scrim, 0)
-			}
-			rightX := sx + sw
-			if rightX < bounds.W {
-				p.Fill(ui.Rect{X: rightX, Y: sy, W: bounds.W - rightX, H: sh}, scrim, 0)
-			}
-			p.Stroke(ui.Rect{X: sx, Y: sy, W: sw, H: sh}, ui.RGB(255, 255, 255), 0, 2)
+			rect := ui.Rect{X: float32(sel.X), Y: float32(sel.Y), W: float32(sel.Width), H: float32(sel.Height)}
+			outer := ui.Rect{X: rect.X - 1, Y: rect.Y - 1, W: rect.W + 2, H: rect.H + 2}
+			p.Stroke(outer, ui.RGBA(0, 0, 0, 140), 0, 1)
+			p.Stroke(rect, ui.RGB(255, 255, 255), 0, 2)
 		})
 
 		if r.scope == recordScopeArea {
