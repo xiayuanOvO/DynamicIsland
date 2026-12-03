@@ -545,7 +545,7 @@ func (a *island) weatherDetailView(c *ui.Context) {
 		if len(slots) > 0 {
 			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(white.Alpha(0.18))
 			ui.ScrollHorizontal(c.Key("weather-detail-hourly")).FillWidth().Height(54).Shrink(0).
-				AlignItems(ui.Center).Gap(4).Children(func() {
+				Scrollbars(false).AlignItems(ui.Center).Gap(4).Children(func() {
 				for i, slot := range slots {
 					ui.Column(c.Key(i)).Width(48).Shrink(0).Gap(3).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 						ui.Text(c, slot.label).SingleLine().FontSize(10.5).FontWeight(550).FontFeatures("tnum").TextColor(white.Alpha(0.82))
@@ -560,7 +560,8 @@ func (a *island) weatherDetailView(c *ui.Context) {
 
 		if len(days) > 0 {
 			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(white.Alpha(0.18))
-			ui.Scroll(c.Key("weather-detail-daily")).FillWidth().Grow(1).MinHeight(0).Gap(2).Children(func() {
+			ui.Scroll(c.Key("weather-detail-daily")).FillWidth().Grow(1).MinHeight(0).
+				Scrollbars(false).Gap(2).Children(func() {
 				for _, day := range days {
 					a.weatherDailyRow(c, day, now, minAll, tempSpan, true)
 				}
