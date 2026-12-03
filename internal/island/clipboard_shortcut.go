@@ -63,6 +63,11 @@ func (a *island) registerToggleShortcut(keys string) error {
 				a.settingsWindow.Invalidate()
 				return
 			}
+			if a.recording.editingShortcut {
+				a.recording.shortcutProblem = "快捷键已被灵动岛使用"
+				a.settingsWindow.Invalidate()
+				return
+			}
 		}
 		a.toggle()
 	})
@@ -128,6 +133,11 @@ func (a *island) registerClipboardShortcut(keys string) error {
 			}
 			if a.editingHotkey {
 				a.hotkeyProblem = "快捷键已被灵动岛使用"
+				a.settingsWindow.Invalidate()
+				return
+			}
+			if a.recording.editingShortcut {
+				a.recording.shortcutProblem = "快捷键已被灵动岛使用"
 				a.settingsWindow.Invalidate()
 				return
 			}

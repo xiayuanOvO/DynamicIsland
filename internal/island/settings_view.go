@@ -13,6 +13,7 @@ const (
 	settingsPageIdle      = "idle"
 	settingsPageMedia     = "media"
 	settingsPageClipboard = "clipboard"
+	settingsPageRecord    = "record"
 	settingsPageTheme     = "theme"
 	settingsPageApp       = "app"
 	settingsSidebarWidth  = 138
@@ -30,6 +31,7 @@ var settingsPages = [...]struct {
 	{settingsPageIdle, "空闲", svg(`<rect x="3" y="6" width="18" height="12" rx="6"/><path d="M9 11v2m6-2v2"/>`)},
 	{settingsPageMedia, "媒体", svg(`<path d="M9 18V6l11-3v12M9 9l11-3"/><ellipse cx="6" cy="18" rx="3" ry="2.5"/><ellipse cx="17" cy="15" rx="3" ry="2.5"/>`)},
 	{settingsPageClipboard, "剪贴板", clipboardIcon},
+	{settingsPageRecord, "录屏", svg(`<rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="12" cy="12" r="3.2" fill="currentColor"/>`)},
 	{settingsPageTheme, "主题", svg(`<circle cx="12" cy="12" r="8"/><path d="M12 4v16m0 0a8 8 0 0 0 0-16" fill="currentColor"/>`)},
 	{settingsPageApp, "应用", svg(`<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18m-14 5h5m-5 3h9"/>`)},
 }
@@ -79,6 +81,9 @@ func (a *island) settingsView(c *ui.Context) {
 		if a.settingsPage != settingsPageClipboard {
 			a.clipboard.editingShortcut, a.clipboard.shortcutProblem = false, ""
 		}
+		if a.settingsPage != settingsPageRecord {
+			a.recording.editingShortcut, a.recording.shortcutProblem = false, ""
+		}
 		if a.settingsPage != settingsPageApp {
 			a.editingHotkey, a.hotkeyProblem = false, ""
 			a.openAtLoginErr = ""
@@ -126,6 +131,10 @@ func (a *island) settingsView(c *ui.Context) {
 					changed = a.mediaSettings(c)
 				case settingsPageClipboard:
 					settingsCard(c.Key("clipboard-settings"), func() { a.clipboardSettings(c) })
+				case settingsPageRecord:
+					if a.recordSettings(c) {
+						changed = true
+					}
 				case settingsPageTheme:
 					settingsCard(c.Key("theme-settings"), func() {
 						settingsRow(c).Children(func() {

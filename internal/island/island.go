@@ -18,6 +18,7 @@ const (
 	panelWidth        = 428
 	windowRadius      = 26
 	hotkey            = "CmdOrCtrl+Alt+Space"
+	recordHotkey      = "Alt+Shift+R"
 )
 
 type island struct {
@@ -59,6 +60,7 @@ type island struct {
 
 	todos              todoComponent
 	clipboard          clipboardComponent
+	recording          screenRecordComponent
 	widgetDrag         widgetDragState
 	editingWidgets     bool
 	settings           appSettings
@@ -148,6 +150,7 @@ func (a *island) start() {
 			a.media.stopWatch = nil
 		}
 		a.media.stopWave()
+		a.shutdownScreenRecord()
 		close(a.previewJobs)
 		mygo.GlobalShortcut.UnregisterAll()
 		if a.tray != nil {
@@ -164,6 +167,14 @@ func (a *island) start() {
 		}
 	} else {
 		a.registeredHotkey = keys
+	}
+	if keys := a.settings.recordHotkey(); a.registerRecordShortcut(keys) != nil {
+		a.recording.hotkeyFailed = true
+		if a.settingsWindow != nil {
+			a.settingsWindow.Invalidate()
+		}
+	} else {
+		a.recording.registeredShortcut = keys
 	}
 	a.createTray()
 	a.syncClipboardRecording()

@@ -44,6 +44,8 @@ func Run(appIcon []byte) {
 	mygo.App.OnNotificationClick(func(id string) {
 		if strings.HasPrefix(id, "todo-") {
 			mygo.App.WhenReady(a.openTodos)
+		} else if strings.HasPrefix(id, "screenrec-") {
+			mygo.App.WhenReady(a.revealLastRecording)
 		}
 	})
 	mygo.App.OnSecondInstance(func([]string, string) {

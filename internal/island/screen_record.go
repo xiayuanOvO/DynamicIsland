@@ -1,0 +1,766 @@
+package island
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"dynamicisland/internal/screenrec"
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+)
+
+const (
+	recordScopeFull = iota
+	recordScopeArea
+)
+
+type screenRecordPhase int
+
+const (
+	recordPhaseIdle screenRecordPhase = iota
+	recordPhasePrepare
+	recordPhaseStarting
+	recordPhaseRecording
+)
+
+type screenRecordComponent struct {
+	phase screenRecordPhase
+
+	registeredShortcut string
+	hotkeyFailed       bool
+	editingShortcut    bool
+	shortcutProblem    string
+
+	overlayWin *mygo.Window
+	barWin     *mygo.Window
+
+	display mygo.Display
+	scope   int // recordScopeFull or recordScopeArea
+
+	dragging   bool
+	dragStartX float32
+	dragStartY float32
+	dragEndX   float32
+	dragEndY   float32
+	selection  screenrec.Rect
+
+	audioSources []screenrec.AudioSource
+	audioLoading bool
+	audioLoaded  bool
+
+	session   *screenrec.Session
+	startedAt time.Time
+	lastSaved string
+	errMsg    string
+
+	// Test hooks.
+	listAudioFn func(context.Context) []screenrec.AudioSource
+	startFn     func(context.Context, screenrec.Options) (*screenrec.Session, error)
+	notifyFn    func(title, body string)
+	chooseDirFn func(current string) string
+}
+
+func (a *island) recordOutputDir() string {
+	if dir := strings.TrimSpace(a.settings.RecordOutputDir); dir != "" {
+		return dir
+	}
+	return screenrec.DefaultOutputDir()
+}
+
+func (a *island) ensureRecordAudioSources() []screenrec.AudioSource {
+	if len(a.recording.audioSources) == 0 {
+		a.recording.audioSources = screenrec.DefaultAudioSources()
+	}
+	return a.recording.audioSources
+}
+
+func (a *island) refreshRecordAudioSources() {
+	if a.recording.audioLoading {
+		return
+	}
+	a.recording.audioLoading = true
+	listFn := a.recording.listAudioFn
+	if listFn == nil {
+		listFn = screenrec.ListAudioSources
+	}
+	go func() {
+		sources := listFn(context.Background())
+		apply := func() {
+			a.recording.audioLoading = false
+			a.recording.audioLoaded = true
+			if len(sources) > 0 {
+				a.recording.audioSources = sources
+			}
+			if a.recording.overlayWin != nil {
+				a.recording.overlayWin.Invalidate()
+			}
+			if a.settingsWindow != nil {
+				a.settingsWindow.Invalidate()
+			}
+		}
+		if a.win != nil {
+			a.win.Update(apply)
+		} else {
+			apply()
+		}
+	}()
+}
+
+func (a *island) registerRecordShortcut(keys string) error {
+	err := mygo.GlobalShortcut.RegisterWith(keys, mygo.GlobalShortcutOptions{Description: "开始 / 停止录屏"}, func() {
+		if a.settingsWindow != nil && a.settingsWindow.IsFocused() {
+			if a.recording.editingShortcut {
+				a.recording.editingShortcut, a.recording.shortcutProblem = false, ""
+				a.settingsWindow.Invalidate()
+				return
+			}
+			if a.editingHotkey {
+				a.hotkeyProblem = "快捷键已被灵动岛使用"
+				a.settingsWindow.Invalidate()
+				return
+			}
+			if a.clipboard.editingShortcut {
+				a.clipboard.shortcutProblem = "快捷键已被灵动岛使用"
+				a.settingsWindow.Invalidate()
+				return
+			}
+		}
+		a.triggerScreenRecord()
+	})
+	if err != nil {
+		log.Printf("register record shortcut: %v", err)
+	}
+	return err
+}
+
+func (a *island) changeRecordShortcut(keys string) bool {
+	previous := a.settings.recordHotkey()
+	bind := a.win != nil
+	if keys == previous && (!bind || keys == a.recording.registeredShortcut) {
+		a.recording.hotkeyFailed = false
+		return true
+	}
+	if bind {
+		if err := a.registerRecordShortcut(keys); err != nil {
+			a.recording.shortcutProblem = "无法注册此快捷键"
+			return false
+		}
+	}
+	if keys != previous {
+		next := a.settings
+		next.RecordShortcut = keys
+		if err := next.save(a.settingsPath()); err != nil {
+			if bind {
+				mygo.GlobalShortcut.Unregister(keys)
+			}
+			log.Printf("save record shortcut: %v", err)
+			a.recording.shortcutProblem = "快捷键保存失败"
+			return false
+		}
+		a.settings = next
+		a.settingsSaveFailed = false
+	}
+	if bind {
+		if a.recording.registeredShortcut != "" {
+			mygo.GlobalShortcut.Unregister(a.recording.registeredShortcut)
+		}
+		a.recording.registeredShortcut = keys
+	}
+	a.recording.hotkeyFailed = false
+	return true
+}
+
+func (a *island) recordSettings(c *ui.Context) bool {
+	if !a.recording.audioLoaded && !a.recording.audioLoading {
+		a.refreshRecordAudioSources()
+	}
+	changed := false
+	settingsCard(c.Key("record-settings"), func() {
+		fallback := ""
+		if a.recording.hotkeyFailed {
+			fallback = "快捷键被占用"
+		}
+		shortcutSettingsRow(c, "record-shortcut", "快捷键", "edit-record-shortcut", "修改录屏快捷键",
+			a.settings.recordHotkey(), fallback, &a.recording.editingShortcut, &a.recording.shortcutProblem, a.changeRecordShortcut)
+		settingsDivider(c)
+		settingsRow(c.Key("record-audio-settings")).Children(func() {
+			const label = "默认音频"
+			ui.Text(c, label).Grow(1).FontSize(13).TextColor(c.Theme().Text).AccessHidden(true)
+			sources := a.ensureRecordAudioSources()
+			selected := screenrec.ResolveAudioSource(sources, a.settings.RecordAudioID).Name
+			names := audioOptionNames(sources)
+			if ui.Select(c.Key("record-audio-select"), &selected, names).
+				Width(settingsControlWidth).Height(34).FontSize(12).Label(label).Changed() {
+				if src, ok := findAudioSourceByName(sources, selected); ok {
+					a.settings.RecordAudioID = src.ID
+					changed = true
+				}
+			}
+		})
+		settingsDivider(c)
+		settingsRow(c.Key("record-dir-settings")).Children(func() {
+			dir := a.recordOutputDir()
+			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+				ui.Text(c, "保存位置").FontSize(13).TextColor(c.Theme().Text)
+				ui.Text(c, compactPath(dir)).FontSize(11).TextColor(c.Theme().TextMuted).SingleLine().Ellipsis("…")
+			})
+			if ui.Button(c.Key("choose-record-dir"), "选择目录").Height(34).FontSize(12).Clicked() {
+				choose := a.recording.chooseDirFn
+				if choose == nil {
+					choose = func(current string) string {
+						paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+							Title:       "选择录屏保存目录",
+							DefaultPath: current,
+							Directory:   true,
+						})
+						if err != nil || len(paths) == 0 {
+							return ""
+						}
+						return paths[0]
+					}
+				}
+				go func(current string) {
+					picked := choose(current)
+					if picked == "" {
+						return
+					}
+					apply := func() {
+						a.settings.RecordOutputDir = picked
+						a.settingsSaveAt = time.Now()
+						a.saveSettings()
+						if a.settingsWindow != nil {
+							a.settingsWindow.Invalidate()
+						}
+					}
+					if a.win != nil {
+						a.win.Update(apply)
+					} else {
+						apply()
+					}
+				}(dir)
+			}
+		})
+	})
+	return changed
+}
+
+func (a *island) triggerScreenRecord() {
+	switch a.recording.phase {
+	case recordPhaseRecording:
+		a.stopScreenRecording()
+	case recordPhasePrepare:
+		a.cancelScreenRecordPrepare()
+	case recordPhaseStarting:
+		return
+	default:
+		a.openScreenRecordPrepare()
+	}
+}
+
+func (a *island) targetRecordDisplay() mygo.Display {
+	if a.listDisplays != nil {
+		_, primary := a.listDisplays()
+		return primary
+	}
+	cursor := mygo.Screen.CursorScreenPoint()
+	d := mygo.Screen.DisplayNearestPoint(cursor)
+	if d.Bounds.Width <= 0 || d.Bounds.Height <= 0 {
+		d = mygo.Screen.PrimaryDisplay()
+	}
+	return d
+}
+
+func (a *island) openScreenRecordPrepare() {
+	r := &a.recording
+	r.phase = recordPhasePrepare
+	r.scope = recordScopeFull
+	r.dragging = false
+	r.selection = screenrec.Rect{}
+	r.errMsg = ""
+	r.display = a.targetRecordDisplay()
+	a.refreshRecordAudioSources()
+
+	if a.win == nil {
+		return
+	}
+	a.closeRecordOverlay()
+	b := r.display.Bounds
+	pos := mygo.Point{X: b.X, Y: b.Y}
+	r.overlayWin = mygo.NewWindow(mygo.WindowOptions{
+		Title: "录屏准备", Content: ui.View(a.recordPrepareView),
+		Position: &pos, Width: max(320, b.Width), Height: max(200, b.Height),
+		Frameless: true, Transparent: true, Panel: true, AlwaysOnTop: true,
+		SkipTaskbar: true, DisableResize: true, DisableMove: true,
+		DisableMaximize: true, DisableMinimize: true, DisableFullScreen: true,
+		DisableShadow: true, BackgroundColor: "#00000000",
+	})
+	r.overlayWin.OnClosed(func() {
+		r.overlayWin = nil
+		if r.phase == recordPhasePrepare {
+			r.phase = recordPhaseIdle
+			r.dragging = false
+			r.selection = screenrec.Rect{}
+		}
+	})
+	r.overlayWin.Focus()
+}
+
+func (a *island) cancelScreenRecordPrepare() {
+	r := &a.recording
+	r.phase = recordPhaseIdle
+	r.dragging = false
+	r.selection = screenrec.Rect{}
+	r.errMsg = ""
+	a.closeRecordOverlay()
+}
+
+func (a *island) closeRecordOverlay() {
+	if a.recording.overlayWin != nil {
+		w := a.recording.overlayWin
+		a.recording.overlayWin = nil
+		w.Close()
+	}
+}
+
+func (a *island) closeRecordBar() {
+	if a.recording.barWin != nil {
+		w := a.recording.barWin
+		a.recording.barWin = nil
+		w.Close()
+	}
+}
+
+func (a *island) recordToolbarOffset() (left, top float32) {
+	left = 16
+	top = 16
+	r := &a.recording
+	if inset := r.display.WorkArea.Y - r.display.Bounds.Y; inset > 0 {
+		top = float32(inset + 12)
+	}
+	return left, top
+}
+
+func (a *island) canStartRecording() bool {
+	r := &a.recording
+	if r.phase != recordPhasePrepare {
+		return false
+	}
+	if r.scope == recordScopeArea {
+		return r.selection.Valid()
+	}
+	return true
+}
+
+func (a *island) recordPrepareView(c *ui.Context) {
+	dark := a.resolvedTheme() == themeDark
+	c.SetTheme(settingsThemes[a.resolvedTheme()])
+	r := &a.recording
+
+	if c.Shortcut(0, ui.KeyEscape) {
+		a.cancelScreenRecordPrepare()
+		return
+	}
+	if c.Shortcut(0, ui.KeyEnter) && a.canStartRecording() {
+		a.startScreenRecording()
+		return
+	}
+
+	ui.Box(c.Key("record-prepare-root")).Fill().Children(func() {
+		// Fullscreen canvas for area selection when in area mode, or subtle frame in full mode.
+		canvas := ui.Box(c.Key("record-canvas")).Fill()
+		if r.scope == recordScopeArea {
+			canvas.Cursor(ui.CursorCrosshair)
+		}
+		canvas.Draw(func(p *ui.Painter, bounds ui.Rect) {
+			if r.scope == recordScopeFull {
+				// Subtle border around the display to indicate fullscreen target.
+				frame := ui.Rect{X: bounds.X + 2, Y: bounds.Y + 2, W: max(0, bounds.W-4), H: max(0, bounds.H-4)}
+				p.Stroke(frame, ui.RGBA(255, 255, 255, 190), 0, 3)
+				return
+			}
+			scrim := ui.RGBA(0, 0, 0, 118)
+			sel := r.currentSelection(int(bounds.W), int(bounds.H))
+			if !sel.Valid() {
+				p.Fill(bounds, scrim, 0)
+				return
+			}
+			sx, sy, sw, sh := float32(sel.X), float32(sel.Y), float32(sel.Width), float32(sel.Height)
+			// Draw 4 scrim rects around the selected region so the region stays completely clear.
+			if sy > 0 {
+				p.Fill(ui.Rect{X: 0, Y: 0, W: bounds.W, H: sy}, scrim, 0)
+			}
+			bottomY := sy + sh
+			if bottomY < bounds.H {
+				p.Fill(ui.Rect{X: 0, Y: bottomY, W: bounds.W, H: bounds.H - bottomY}, scrim, 0)
+			}
+			if sx > 0 {
+				p.Fill(ui.Rect{X: 0, Y: sy, W: sx, H: sh}, scrim, 0)
+			}
+			rightX := sx + sw
+			if rightX < bounds.W {
+				p.Fill(ui.Rect{X: rightX, Y: sy, W: bounds.W - rightX, H: sh}, scrim, 0)
+			}
+			p.Stroke(ui.Rect{X: sx, Y: sy, W: sw, H: sh}, ui.RGB(255, 255, 255), 0, 2)
+		})
+
+		if r.scope == recordScopeArea {
+			canvas.HandleInput(func(ev ui.InputEvent) bool {
+				maxW := max(0, r.display.Bounds.Width)
+				maxH := max(0, r.display.Bounds.Height)
+				switch ev.Kind {
+				case ui.InputPointerDown:
+					if ev.Button != 0 {
+						return false
+					}
+					r.dragging = true
+					r.dragStartX, r.dragStartY = ev.X, ev.Y
+					r.dragEndX, r.dragEndY = ev.X, ev.Y
+					r.selection = screenrec.Rect{}
+					r.errMsg = ""
+					return true
+				case ui.InputPointerMove:
+					if !r.dragging {
+						return false
+					}
+					r.dragEndX, r.dragEndY = ev.X, ev.Y
+					return true
+				case ui.InputPointerUp:
+					if !r.dragging {
+						return false
+					}
+					r.dragging = false
+					if ev.Canceled {
+						return true
+					}
+					r.dragEndX, r.dragEndY = ev.X, ev.Y
+					rect := screenrec.NormalizeFromPoints(
+						int(r.dragStartX), int(r.dragStartY),
+						int(r.dragEndX), int(r.dragEndY),
+						maxW, maxH,
+					)
+					if rect.Valid() {
+						r.selection = rect
+					}
+					return true
+				}
+				return false
+			})
+		}
+
+		// Show dimensions badge for active area selection.
+		if r.scope == recordScopeArea {
+			sel := r.currentSelection(r.display.Bounds.Width, r.display.Bounds.Height)
+			if sel.Valid() {
+				badgeY := float32(sel.Y - 28)
+				if badgeY < 8 {
+					badgeY = float32(sel.Y + 8)
+				}
+				badgeX := float32(sel.X)
+				ui.Box(c.Key("record-size-badge")).Absolute().Left(badgeX).Top(badgeY).
+					Padding(3, 8).Radius(6).Background(ui.RGBA(18, 20, 24, 210)).Children(func() {
+					ui.Text(c, fmt.Sprintf("%d × %d", sel.Width, sel.Height)).
+						FontSize(11).TextColor(ui.RGB(245, 247, 250)).SingleLine()
+				})
+			}
+		}
+
+		// Top-left floating control toolbar.
+		left, top := a.recordToolbarOffset()
+		barBg := ui.RGBA(248, 250, 252, 242)
+		barBorder := ui.RGBA(15, 23, 42, 28)
+		if dark {
+			barBg = ui.RGBA(28, 31, 38, 242)
+			barBorder = ui.RGBA(255, 255, 255, 28)
+		}
+		ui.Column(c.Key("record-toolbar-wrap")).Absolute().Left(left).Top(top).Gap(6).Children(func() {
+			ui.Row(c.Key("record-toolbar")).Padding(6, 10).Gap(8).AlignItems(ui.Center).
+				Radius(12).Background(barBg).Border(1, barBorder).Children(func() {
+				if ui.Segmented(c.Key("record-scope"), &r.scope, "全屏", "范围").
+					FillEqually().Width(112).Height(30).FontSize(12).Label("录屏范围").Changed() {
+					r.dragging = false
+					r.errMsg = ""
+					if r.scope == recordScopeFull {
+						r.selection = screenrec.Rect{}
+					}
+				}
+				sources := a.ensureRecordAudioSources()
+				selectedAudio := screenrec.ResolveAudioSource(sources, a.settings.RecordAudioID).Name
+				if ui.Select(c.Key("record-audio"), &selectedAudio, audioOptionNames(sources)).
+					Width(156).Height(30).FontSize(12).Label("录制音频").Changed() {
+					if src, ok := findAudioSourceByName(sources, selectedAudio); ok {
+						a.settings.RecordAudioID = src.ID
+						a.settingsSaveAt = time.Now()
+						a.saveSettings()
+					}
+				}
+				startLabel := "开始录制"
+				if r.phase == recordPhaseStarting {
+					startLabel = "启动中…"
+				}
+				if ui.Button(c.Key("record-start"), startLabel).Height(30).FontSize(12).
+					Disabled(!a.canStartRecording()).Clicked() {
+					a.startScreenRecording()
+				}
+				if ui.Button(c.Key("record-cancel"), "取消").Height(30).FontSize(12).Clicked() {
+					a.cancelScreenRecordPrepare()
+				}
+			})
+			if r.errMsg != "" {
+				ui.Box(c.Key("record-error")).Padding(6, 10).Radius(8).
+					Background(ui.RGBA(185, 28, 28, 230)).Children(func() {
+					ui.Text(c, r.errMsg).FontSize(12).TextColor(ui.RGB(255, 255, 255))
+				})
+			}
+		})
+	})
+}
+
+func (r *screenRecordComponent) currentSelection(maxW, maxH int) screenrec.Rect {
+	if r.dragging {
+		return screenrec.NormalizeFromPoints(
+			int(r.dragStartX), int(r.dragStartY),
+			int(r.dragEndX), int(r.dragEndY),
+			maxW, maxH,
+		)
+	}
+	return r.selection
+}
+
+func (a *island) startScreenRecording() {
+	r := &a.recording
+	if !a.canStartRecording() {
+		return
+	}
+	var area *screenrec.Rect
+	if r.scope == recordScopeArea {
+		rect := r.selection
+		area = &rect
+	}
+	audio := screenrec.ResolveAudioSource(a.ensureRecordAudioSources(), a.settings.RecordAudioID)
+	opts := screenrec.Options{
+		DisplayID:     r.display.ID,
+		DisplayX:      r.display.Bounds.X,
+		DisplayY:      r.display.Bounds.Y,
+		DisplayWidth:  r.display.Bounds.Width,
+		DisplayHeight: r.display.Bounds.Height,
+		Area:          area,
+		Audio:         audio,
+		OutputDir:     a.recordOutputDir(),
+		ExcludePID:    os.Getpid(),
+	}
+
+	r.phase = recordPhaseStarting
+	r.errMsg = ""
+	a.closeRecordOverlay()
+
+	startFn := r.startFn
+	if startFn == nil {
+		startFn = screenrec.Start
+	}
+
+	go func() {
+		sess, err := startFn(context.Background(), opts)
+		onDone := func() {
+			if err != nil {
+				log.Printf("start screen record: %v", err)
+				r.phase = recordPhaseIdle
+				r.session = nil
+				a.notifyScreenRecord("录屏启动失败", err.Error())
+				return
+			}
+			r.phase = recordPhaseRecording
+			r.session = sess
+			r.startedAt = time.Now()
+			a.openRecordBar()
+			a.watchRecordSession(sess)
+		}
+		if a.win != nil {
+			a.win.Update(onDone)
+		} else {
+			onDone()
+		}
+	}()
+}
+
+func (a *island) openRecordBar() {
+	if a.win == nil {
+		return
+	}
+	a.closeRecordBar()
+	r := &a.recording
+	left, top := a.recordToolbarOffset()
+	pos := mygo.Point{
+		X: r.display.Bounds.X + int(left),
+		Y: r.display.Bounds.Y + int(top),
+	}
+	r.barWin = mygo.NewWindow(mygo.WindowOptions{
+		Title: "正在录屏", Content: ui.View(a.recordBarView),
+		Position: &pos, Width: 176, Height: 38,
+		Frameless: true, Transparent: true, Panel: true, AlwaysOnTop: true,
+		SkipTaskbar: true, DisableResize: true,
+		DisableMaximize: true, DisableMinimize: true, DisableFullScreen: true,
+		CornerRadius: 19, BackgroundColor: "#00000000",
+	})
+	r.barWin.OnClosed(func() {
+		r.barWin = nil
+	})
+	r.barWin.ShowInactive()
+}
+
+func (a *island) recordBarView(c *ui.Context) {
+	c.SetTheme(settingsThemes[themeDark])
+	r := &a.recording
+	elapsed := time.Since(r.startedAt)
+	if elapsed < 0 {
+		elapsed = 0
+	}
+	c.After(time.Second)
+
+	mins := int(elapsed.Minutes())
+	secs := int(elapsed.Seconds()) % 60
+	clock := fmt.Sprintf("%02d:%02d", mins, secs)
+
+	ui.Row(c.Key("record-bar")).Fill().Padding(0, 10, 0, 12).Gap(8).AlignItems(ui.Center).
+		Radius(19).Background(ui.RGBA(24, 26, 32, 236)).Border(1, ui.RGBA(255, 255, 255, 30)).Children(func() {
+		ui.Box(c.Key("record-dot")).Size(8, 8).Radius(4).Background(ui.RGB(239, 68, 68))
+		ui.Text(c, clock).Grow(1).FontSize(13).FontWeight(600).TextColor(ui.RGB(248, 250, 252)).SingleLine()
+		if ui.Button(c.Key("record-stop"), "停止").Height(26).FontSize(12).Clicked() {
+			a.stopScreenRecording()
+		}
+	})
+}
+
+func (a *island) watchRecordSession(sess *screenrec.Session) {
+	done := sess.Done()
+	if done == nil {
+		return
+	}
+	go func() {
+		res, ok := <-done
+		if !ok {
+			return
+		}
+		finish := func() {
+			if a.recording.session != sess {
+				return
+			}
+			a.recording.session = nil
+			a.recording.phase = recordPhaseIdle
+			a.closeRecordBar()
+			if res.Err != nil {
+				log.Printf("screen record ended with error: %v", res.Err)
+				a.notifyScreenRecord("录屏失败", res.Err.Error())
+				return
+			}
+			if res.Path != "" {
+				a.recording.lastSaved = res.Path
+				a.notifyScreenRecord("录屏已保存", filepath.Base(res.Path))
+			}
+		}
+		if a.win != nil {
+			a.win.Update(finish)
+		} else {
+			finish()
+		}
+	}()
+}
+
+func (a *island) stopScreenRecording() {
+	r := &a.recording
+	sess := r.session
+	if sess == nil {
+		r.phase = recordPhaseIdle
+		a.closeRecordBar()
+		return
+	}
+	r.session = nil
+	r.phase = recordPhaseIdle
+	a.closeRecordBar()
+
+	go func() {
+		path, err := sess.Stop()
+		finish := func() {
+			if err != nil {
+				log.Printf("stop screen record: %v", err)
+				a.notifyScreenRecord("录屏保存失败", err.Error())
+				return
+			}
+			if path != "" {
+				r.lastSaved = path
+				a.notifyScreenRecord("录屏已保存", filepath.Base(path))
+			}
+		}
+		if a.win != nil {
+			a.win.Update(finish)
+		} else {
+			finish()
+		}
+	}()
+}
+
+func (a *island) shutdownScreenRecord() {
+	a.closeRecordOverlay()
+	a.closeRecordBar()
+	if a.recording.session != nil {
+		sess := a.recording.session
+		a.recording.session = nil
+		a.recording.phase = recordPhaseIdle
+		_, _ = sess.Stop()
+	}
+}
+
+func (a *island) notifyScreenRecord(title, body string) {
+	if a.recording.notifyFn != nil {
+		a.recording.notifyFn(title, body)
+		return
+	}
+	notice := mygo.NewNotification(mygo.NotificationOptions{
+		ID:    fmt.Sprintf("screenrec-%d", time.Now().UnixNano()),
+		Group: "screenrec",
+		Title: title,
+		Body:  body,
+	})
+	go func() { _ = notice.Show() }()
+}
+
+func (a *island) revealLastRecording() {
+	if a.recording.lastSaved != "" {
+		mygo.Shell.ShowItemInFolder(a.recording.lastSaved)
+	}
+}
+
+func audioOptionNames(sources []screenrec.AudioSource) []string {
+	names := make([]string, 0, len(sources))
+	for _, s := range sources {
+		names = append(names, s.Name)
+	}
+	return names
+}
+
+func findAudioSourceByName(sources []screenrec.AudioSource, name string) (screenrec.AudioSource, bool) {
+	for _, s := range sources {
+		if s.Name == name {
+			return s, true
+		}
+	}
+	return screenrec.AudioSource{}, false
+}
+
+func compactPath(path string) string {
+	home, err := os.UserHomeDir()
+	if err == nil && home != "" && strings.HasPrefix(path, home) {
+		rest := strings.TrimPrefix(path, home)
+		if rest == "" {
+			return "~"
+		}
+		if strings.HasPrefix(rest, string(filepath.Separator)) {
+			return "~" + rest
+		}
+	}
+	return path
+}

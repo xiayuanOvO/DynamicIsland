@@ -52,6 +52,9 @@ type appSettings struct {
 	HideInFullscreen bool             `json:"hideInFullscreen"`
 	LowBatteryAlert  bool             `json:"lowBatteryAlert"`
 	ToggleShortcut   string           `json:"toggleShortcut,omitempty"`
+	RecordShortcut   string           `json:"recordShortcut,omitempty"`
+	RecordOutputDir  string           `json:"recordOutputDir,omitempty"`
+	RecordAudioID    string           `json:"recordAudioId,omitempty"`
 	DisplayID        int64            `json:"displayId,omitempty"`
 	Position         islandPosition   `json:"position,omitzero"`
 }
@@ -75,6 +78,13 @@ func (s appSettings) toggleHotkey() string {
 		return s.ToggleShortcut
 	}
 	return hotkey
+}
+
+func (s appSettings) recordHotkey() string {
+	if s.RecordShortcut != "" {
+		return s.RecordShortcut
+	}
+	return recordHotkey
 }
 
 func (s appSettings) waveColor(artwork ui.Color, dark bool) ui.Color {
@@ -206,6 +216,7 @@ func (a *island) openSettings() {
 			a.citySearch = weatherCitySearch{}
 			a.idleSettingsList = ui.ListState{}
 			a.clipboard.editingShortcut, a.clipboard.shortcutProblem = false, ""
+			a.recording.editingShortcut, a.recording.shortcutProblem = false, ""
 			a.editingHotkey, a.hotkeyProblem = false, ""
 			a.openAtLoginErr = ""
 			a.showLogs, a.logClearErr = false, ""

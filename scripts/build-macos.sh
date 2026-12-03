@@ -50,6 +50,22 @@ if [[ ! -x "$battery" || native/macos/bluetooth-battery.m -nt "$battery" || nati
         native/macos/bluetooth-battery.m -o "$battery"
 fi
 
+recorder=resources/darwin/screen-recorder
+if [[ ! -x "$recorder" || native/macos/screen-recorder.swift -nt "$recorder" || native/macos/screen-recorder.plist -nt "$recorder" ]]; then
+    mkdir -p resources/darwin
+    rec_work="$(mktemp -d)"
+    xcrun swiftc -O -target arm64-apple-macos12.3 \
+        -framework AppKit -framework AVFoundation -framework CoreMedia -framework ScreenCaptureKit \
+        -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker native/macos/screen-recorder.plist \
+        native/macos/screen-recorder.swift -o "$rec_work/arm64"
+    xcrun swiftc -O -target x86_64-apple-macos12.3 \
+        -framework AppKit -framework AVFoundation -framework CoreMedia -framework ScreenCaptureKit \
+        -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker native/macos/screen-recorder.plist \
+        native/macos/screen-recorder.swift -o "$rec_work/x86_64"
+    lipo -create "$rec_work/arm64" "$rec_work/x86_64" -output "$recorder"
+    rm -rf -- "$rec_work"
+fi
+
 if [[ "${1:-}" == --prepare-media ]]; then
     exit 0
 fi

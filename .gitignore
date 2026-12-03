@@ -2,6 +2,7 @@
 /resources/darwin/media-control/
 /resources/darwin/audio-level
 /resources/darwin/bluetooth-battery
+/resources/darwin/screen-recorder
 *.exe
 *.test
 mygo-update.key
