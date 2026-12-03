@@ -5,42 +5,26 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
-	"encoding/base64"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
 	"log"
 	"math"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
-	"unicode/utf16"
 
+	"dynamicisland/internal/windowsps"
 	"golang.org/x/sys/windows"
 )
 
 //go:embed session_windows.ps1
 var sessionScript string
 
-var encodedScript = encodePowerShell(sessionScript)
+var encodedScript = windowsps.Encode(sessionScript)
 
-func encodePowerShell(script string) string {
-	chars := utf16.Encode([]rune(script))
-	buf := make([]byte, len(chars)*2)
-	for i, char := range chars {
-		binary.LittleEndian.PutUint16(buf[i*2:], char)
-	}
-	return base64.StdEncoding.EncodeToString(buf)
-}
-
-func Adapter() string {
-	return filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-}
+func Adapter() string { return windowsps.Path() }
 
 type windowsWorkerRequest struct {
 	Op       string `json:"op"`
@@ -68,8 +52,7 @@ func (w *windowsMediaWorker) startLocked(adapter string) error {
 		return nil
 	}
 	w.closeLocked()
-	cmd := exec.Command(adapter, "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encodedScript)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
+	cmd := windowsps.Command(context.Background(), adapter, encodedScript)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return err
