@@ -155,7 +155,8 @@ func (a *island) updateLyrics(c *ui.Context, frame islandFrame, width, height in
 	var lineEndsAt time.Time
 	var sampledAt time.Time
 	var sampledPos, playRate, lyricOffset float64
-	if a.mode() == islandModePlayback && a.usesPlaybackLyrics() && track.HasPosition() && (a.win == nil || a.win.IsVisible()) {
+	previewing := a.lyricMgr.hasPreview && track.Title != "" && songForTrack(track) == a.lyricMgr.song
+	if (a.mode() == islandModePlayback || previewing) && a.usesPlaybackLyrics() && track.HasPosition() && (a.win == nil || a.win.IsVisible()) {
 		song = songForTrack(track)
 		entry, cached := overlay.cache[song]
 		if cached && len(entry.lines) == 0 && !entry.retryAfter.IsZero() {
@@ -181,8 +182,8 @@ func (a *island) updateLyrics(c *ui.Context, frame islandFrame, width, height in
 				apply := func() {
 					overlay.loading = false
 					if version != overlay.cacheVersion {
-						// An in-flight lookup can finish for playback without filling a cleared cache.
-						if overlay.song != song {
+						// An in-flight lookup can finish for playback without overwriting manual previews or cleared cache.
+						if overlay.song != song || (overlay.cache != nil && len(overlay.cache[song].lines) > 0) {
 							return
 						}
 					} else if downloaded {
@@ -210,7 +211,7 @@ func (a *island) updateLyrics(c *ui.Context, frame islandFrame, width, height in
 				}
 			}()
 		}
-		if !a.expanded && frame.open == 0 && track.Rate > 0 {
+		if !a.expanded && frame.open == 0 && (track.Rate > 0 || previewing) {
 			offset := a.lyricOffset(song)
 			position := track.Elapsed(now) + offset
 			var next float64
@@ -228,7 +229,7 @@ func (a *island) updateLyrics(c *ui.Context, frame islandFrame, width, height in
 			if a.settings.ShowLyricTranslation {
 				translation = lines.TranslationAt(index)
 			}
-			if next > position && (track.Duration <= 0 || next <= track.Duration+max(0, offset)) {
+			if track.Rate > 0 && next > position && (track.Duration <= 0 || next <= track.Duration+max(0, offset)) {
 				delay := (next - position) / track.Rate
 				c.After(max(time.Millisecond, time.Duration(delay*float64(time.Second))))
 			}
@@ -237,7 +238,7 @@ func (a *island) updateLyrics(c *ui.Context, frame islandFrame, width, height in
 				if next > position && (end <= 0 || next < end) {
 					end = next
 				}
-				if end > 0 {
+				if track.Rate > 0 && end > 0 {
 					// Anchor to the player sample so repainting alone does not change the deadline.
 					lineEndsAt = track.Sampled.Add(time.Duration((end - (track.Position + offset)) / track.Rate * float64(time.Second)))
 				}
