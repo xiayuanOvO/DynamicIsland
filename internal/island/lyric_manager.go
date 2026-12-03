@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	lyricManagerWidth  = 540
-	lyricManagerHeight = 500
+	lyricManagerWidth  = 560
+	lyricManagerHeight = 520
 )
 
 var lyricManagerProviders = [...]string{
@@ -24,6 +24,28 @@ var lyricManagerProviders = [...]string{
 	lyrics.ProviderNetEase,
 	lyrics.ProviderLRCLIB,
 	lyrics.ProviderKugou,
+}
+
+var lyricManagerProviderLabels = [...]string{
+	lyrics.ProviderLabel(lyrics.ProviderAll),
+	lyrics.ProviderLabel(lyrics.ProviderQQ),
+	lyrics.ProviderLabel(lyrics.ProviderNetEase),
+	lyrics.ProviderLabel(lyrics.ProviderLRCLIB),
+	lyrics.ProviderLabel(lyrics.ProviderKugou),
+}
+
+var (
+	lyricCheckIcon = svg(`<path d="m5 12.5 4.5 4.5L19 7.5" stroke-width="2"/>`)
+	lyricEmptyIcon = svg(`<path d="M9 18V6l11-3v12M9 9l11-3"/><ellipse cx="6" cy="18" rx="3" ry="2.5"/><ellipse cx="17" cy="15" rx="3" ry="2.5"/>`)
+)
+
+func lyricManagerProviderIndex(provider string) int {
+	for i, p := range lyricManagerProviders {
+		if p == provider {
+			return i
+		}
+	}
+	return 0
 }
 
 type lyricManager struct {
@@ -138,7 +160,7 @@ func (a *island) runLyricManagerSearch() {
 		win.Invalidate()
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		results := searchFn(ctx, provider, title, artist)
 		apply := func() {
@@ -291,125 +313,128 @@ func (a *island) lyricManagerView(c *ui.Context) {
 
 	m := &a.lyricMgr
 	colors := colorsFor(c.Theme().Dark)
-	ui.Column(c.Key("lyric-manager")).Fill().Padding(16).Gap(12).Children(func() {
-		// Search bar: keyword, artist, search button.
-		ui.Row(c.Key("search-row")).FillWidth().Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
-			titleField := ui.TextInput(c.Key("title-input"), &m.title).Grow(1).MinWidth(0).Height(32).
-				Label("关键词").Placeholder("关键词")
-			artistField := ui.TextInput(c.Key("artist-input"), &m.artist).Width(148).Height(32).
-				Label("作者").Placeholder("作者")
-			submitted := titleField.Submitted() || artistField.Submitted()
-			canSearch := (strings.TrimSpace(m.title) != "" || strings.TrimSpace(m.artist) != "") && !m.loading
-			searchBtn := ui.Button(c.Key("search-btn"), "搜索").Height(32).Disabled(!canSearch)
-			if (searchBtn.Clicked() || submitted) && canSearch {
-				a.runLyricManagerSearch()
-			}
-		})
+	rowHover := ink.Alpha(0.045)
+	rowSelected := c.Theme().Accent.Alpha(0.11)
+	rowSelectedBorder := c.Theme().Accent.Alpha(0.42)
+	tagBg := ink.Alpha(0.06)
+	if c.Theme().Dark {
+		rowHover = white.Alpha(0.06)
+		rowSelected = c.Theme().Accent.Alpha(0.15)
+		rowSelectedBorder = c.Theme().Accent.Alpha(0.45)
+		tagBg = white.Alpha(0.08)
+	}
 
-		// Provider filter row.
-		ui.Row(c.Key("provider-row")).FillWidth().Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
-			for _, provider := range lyricManagerProviders {
-				active := m.provider == provider
-				btn := ui.ButtonBase(c.Key("provider-"+provider)).Height(28).Padding(0, 10).Radius(8).
-					AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
-					Label(lyrics.ProviderLabel(provider))
-				if active {
-					btn.Background(c.Theme().Accent).Border(1, c.Theme().Accent)
-				} else if btn.Hovered() {
-					btn.Background(colors.glass.Alpha(0.75)).Border(1, c.Theme().Border)
-				} else {
-					btn.Background(colors.settingsCard).Border(1, c.Theme().Border)
-				}
-				btn.Children(func() {
-					textColor := c.Theme().Text
-					if active {
-						textColor = white
+	ui.Column(c.Key("lyric-manager")).Fill().Children(func() {
+		ui.Column(c.Key("lyric-manager-body")).FillWidth().Grow(1).MinHeight(0).Padding(18, 20, 14).Gap(12).Children(func() {
+			// Search & provider filter card.
+			ui.Column(c.Key("search-card")).FillWidth().Shrink(0).Padding(12).Gap(10).Radius(12).
+				Background(colors.settingsCard).Border(1, c.Theme().Border).Children(func() {
+				ui.Row(c.Key("search-row")).FillWidth().Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
+					titleField := ui.SearchField(c.Key("title-input"), &m.title).Grow(1).MinWidth(0).Height(34).
+						Label("关键词").Placeholder("关键词")
+					artistField := ui.TextInput(c.Key("artist-input"), &m.artist).Width(152).Height(34).
+						Label("作者").Placeholder("作者")
+					submitted := titleField.Submitted() || artistField.Submitted()
+					canSearch := (strings.TrimSpace(m.title) != "" || strings.TrimSpace(m.artist) != "") && !m.loading
+					searchBtn := ui.Button(c.Key("search-btn"), "搜索").Width(68).Height(34).FontSize(12).Disabled(!canSearch)
+					if (searchBtn.Clicked() || submitted) && canSearch {
+						a.runLyricManagerSearch()
 					}
-					ui.Text(c, lyrics.ProviderLabel(provider)).FontSize(12).FontWeight(550).TextColor(textColor)
 				})
-				if btn.Clicked() && !active {
-					m.provider = provider
+
+				providerIdx := lyricManagerProviderIndex(m.provider)
+				if ui.Segmented(c.Key("provider-filter"), &providerIdx, lyricManagerProviderLabels[:]...).
+					FillEqually().FillWidth().Height(32).FontSize(12).Label("歌词平台").Changed() {
+					m.provider = lyricManagerProviders[providerIdx]
 					a.runLyricManagerSearch()
 				}
-			}
-		})
+			})
 
-		// Results card.
-		ui.Column(c.Key("results-card")).FillWidth().Grow(1).MinHeight(0).Radius(12).
-			Background(colors.settingsCard).Border(1, c.Theme().Border).Clip().Children(func() {
-			switch {
-			case m.loading:
-				ui.Box(c).Fill().AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-					ui.Text(c, "搜索中…").FontSize(13).TextColor(c.Theme().TextMuted)
-				})
-			case m.searched && len(m.results) == 0:
-				ui.Box(c).Fill().AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-					ui.Text(c, "未找到匹配歌词").FontSize(13).TextColor(c.Theme().TextMuted)
-				})
-			default:
-				ui.Scroll(c.Key("results-scroll")).Fill().Padding(6).Gap(2).Children(func() {
-					for i, item := range m.results {
-						key := item.Key()
-						selected := m.selectedKey == key
-						fetching := m.fetchingKey == key
-						row := ui.ButtonBase(c.Key(fmt.Sprintf("res-%d-%s", i, key))).Column().
-							FillWidth().Shrink(0).Padding(8, 10).Gap(2).Radius(8).Cursor(ui.CursorPointer).
-							Label(item.Title + " " + item.Artist)
-						if selected {
-							row.Background(c.Theme().Accent.Alpha(0.16)).Border(1, c.Theme().Accent.Alpha(0.55))
-						} else if row.Hovered() {
-							row.Background(colors.glass.Alpha(0.65))
-						}
-						row.Children(func() {
-							ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, item.Title).Grow(1).MinWidth(0).FontSize(13).FontWeight(600).
-									SingleLine().Ellipsis("…").TextColor(c.Theme().Text)
-								if dur := formatLyricDuration(item.Duration); dur != "" {
-									ui.Text(c, dur).Shrink(0).FontSize(11).TextColor(c.Theme().TextMuted)
-								}
-								hasWords := item.Lines.HasWords() || (selected && m.hasPreview && m.previewErr == "" && m.previewLines.HasWords())
-								if hasWords {
-									ui.Text(c, "逐字").Shrink(0).Padding(2, 6).Radius(5).
-										Background(c.Theme().Accent.Alpha(0.14)).FontSize(10).TextColor(c.Theme().Accent)
-								}
-								ui.Text(c, lyrics.ProviderLabel(item.Provider)).Shrink(0).Padding(2, 6).Radius(5).
-									Background(colors.glass.Alpha(0.7)).FontSize(10).TextColor(c.Theme().TextMuted)
-							})
-							meta := item.Artist
-							if item.Album != "" {
-								if meta != "" {
-									meta += " · " + item.Album
-								} else {
-									meta = item.Album
-								}
+			// Results card.
+			ui.Column(c.Key("results-card")).FillWidth().Grow(1).MinHeight(0).Radius(12).
+				Background(colors.settingsCard).Border(1, c.Theme().Border).Clip().Children(func() {
+				switch {
+				case m.loading:
+					ui.Row(c).Fill().Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+						ui.Spinner(c).FontSize(15).TextColor(c.Theme().TextMuted).Label("搜索中")
+						ui.Text(c, "搜索中…").FontSize(13).TextColor(c.Theme().TextMuted)
+					})
+				case m.searched && len(m.results) == 0:
+					ui.Column(c).Fill().Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+						ui.Icon(c, lyricEmptyIcon).Size(26, 26).TextColor(c.Theme().TextMuted.Alpha(0.55)).AccessHidden(true)
+						ui.Text(c, "未找到匹配歌词").FontSize(13).TextColor(c.Theme().TextMuted)
+					})
+				default:
+					ui.Scroll(c.Key("results-scroll")).Fill().Padding(6).Gap(3).Children(func() {
+						for i, item := range m.results {
+							key := item.Key()
+							selected := m.selectedKey == key
+							fetching := m.fetchingKey == key
+							row := ui.ButtonBase(c.Key(fmt.Sprintf("res-%d-%s", i, key))).Column().
+								FillWidth().Shrink(0).Padding(9, 12).Gap(3).Radius(8).Cursor(ui.CursorPointer).
+								Label(item.Title + " " + item.Artist)
+							if selected {
+								row.Background(rowSelected).Border(1, rowSelectedBorder)
+							} else if row.Hovered() {
+								row.Background(rowHover).Border(1, ui.Transparent)
+							} else {
+								row.Border(1, ui.Transparent)
 							}
-							ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, meta).Grow(1).MinWidth(0).FontSize(11).SingleLine().Ellipsis("…").
-									TextColor(c.Theme().TextMuted)
-								if fetching {
-									ui.Text(c, "加载中…").Shrink(0).FontSize(11).TextColor(c.Theme().Accent)
+							row.Children(func() {
+								ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+									ui.Text(c, item.Title).Grow(1).MinWidth(0).FontSize(13).FontWeight(600).
+										SingleLine().Ellipsis("…").TextColor(c.Theme().Text)
+									hasWords := item.Lines.HasWords() || (selected && m.hasPreview && m.previewErr == "" && m.previewLines.HasWords())
+									if hasWords {
+										ui.Text(c, "逐字").Shrink(0).Padding(2, 6).Radius(5).
+											Background(c.Theme().Accent.Alpha(0.14)).Border(1, c.Theme().Accent.Alpha(0.28)).
+											FontSize(10).FontWeight(550).TextColor(c.Theme().Accent)
+									}
+									ui.Text(c, lyrics.ProviderLabel(item.Provider)).Shrink(0).Padding(2, 6).Radius(5).
+										Background(tagBg).FontSize(10).TextColor(c.Theme().TextMuted)
+									if dur := formatLyricDuration(item.Duration); dur != "" {
+										ui.Text(c, dur).Shrink(0).MinWidth(34).TextAlign(ui.End).
+											FontSize(11).FontFeatures("tnum").TextColor(c.Theme().TextMuted)
+									}
+								})
+								meta := item.Artist
+								if item.Album != "" {
+									if meta != "" {
+										meta += " · " + item.Album
+									} else {
+										meta = item.Album
+									}
 								}
+								ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+									ui.Text(c, meta).Grow(1).MinWidth(0).FontSize(11.5).SingleLine().Ellipsis("…").
+										TextColor(c.Theme().TextMuted)
+									if fetching {
+										ui.Row(c).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
+											ui.Spinner(c).FontSize(11).TextColor(c.Theme().Accent).Label("加载中")
+											ui.Text(c, "加载中…").FontSize(11).TextColor(c.Theme().Accent)
+										})
+									} else if selected && m.hasPreview && m.previewErr == "" {
+										ui.Icon(c, lyricCheckIcon).Size(14, 14).Shrink(0).TextColor(c.Theme().Accent).AccessHidden(true)
+									}
+								})
 							})
-						})
-						if row.Clicked() {
-							a.previewLyricCandidate(item)
+							if row.Clicked() {
+								a.previewLyricCandidate(item)
+							}
 						}
-					}
-				})
-			}
+					})
+				}
+			})
 		})
 
-		// Footer: brief status + Cancel / Confirm buttons.
-		ui.Row(c.Key("footer-row")).FillWidth().Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
-			status := m.previewErr
-			if status == "" && m.fetchingKey != "" {
-				status = "加载歌词中…"
-			}
-			ui.Text(c, status).Grow(1).MinWidth(0).FontSize(12).SingleLine().Ellipsis("…").TextColor(c.Theme().TextMuted)
-			if ui.Button(c.Key("cancel-btn"), "取消").Width(76).Height(32).Clicked() {
+		// Footer action bar.
+		ui.Box(c).FillWidth().Height(1).Shrink(0).Background(c.Theme().Border)
+		ui.Row(c.Key("footer-row")).FillWidth().Shrink(0).Padding(12, 20, 14).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, m.previewErr).Grow(1).MinWidth(0).FontSize(12).SingleLine().Ellipsis("…").TextColor(colors.problem)
+			if ui.Button(c.Key("cancel-btn"), "取消").Width(76).Height(34).FontSize(12).Clicked() {
 				a.cancelLyricManager()
 			}
-			confirm := ui.Button(c.Key("confirm-btn"), "确定").Width(76).Height(32).
+			confirm := ui.PrimaryButton(c.Key("confirm-btn"), "确定").Width(76).Height(34).FontSize(12).
 				Disabled(!m.hasPreview || len(m.previewLines) == 0 || m.fetchingKey != "")
 			if confirm.Clicked() {
 				a.commitLyricPreview()

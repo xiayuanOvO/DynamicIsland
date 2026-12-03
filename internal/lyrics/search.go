@@ -87,18 +87,21 @@ func searchCandidatesWithClient(ctx context.Context, client *http.Client, provid
 		wg.Add(1)
 		go func(idx int, name string) {
 			defer wg.Done()
-			attempt, cancel := context.WithTimeout(ctx, 6*time.Second)
+			attempt, cancel := context.WithTimeout(ctx, 8*time.Second)
 			defer cancel()
+			var raw []SearchResult
 			switch name {
 			case ProviderQQ:
-				buckets[idx] = listQQCandidates(attempt, client, title, artist)
+				raw = listQQCandidates(attempt, client, title, artist)
 			case ProviderNetEase:
-				buckets[idx] = listNetEaseCandidates(attempt, client, title, artist)
+				raw = listNetEaseCandidates(attempt, client, title, artist)
 			case ProviderLRCLIB:
 				buckets[idx] = listLRCLIBCandidates(attempt, client, title, artist)
+				return
 			case ProviderKugou:
-				buckets[idx] = listKugouCandidates(attempt, client, title, artist)
+				raw = listKugouCandidates(attempt, client, title, artist)
 			}
+			buckets[idx] = filterCandidatesWithLyrics(attempt, client, raw)
 		}(i, p)
 	}
 	wg.Wait()
@@ -126,6 +129,55 @@ func searchCandidatesWithClient(ctx context.Context, client *http.Client, provid
 // FetchCandidate loads synced lyrics for a specific search result.
 func FetchCandidate(ctx context.Context, result SearchResult) Lines {
 	return fetchCandidateWithClient(ctx, http.DefaultClient, result)
+}
+
+func filterCandidatesWithLyrics(ctx context.Context, client *http.Client, candidates []SearchResult) []SearchResult {
+	if len(candidates) == 0 {
+		return nil
+	}
+	const maxWorkers = 5
+	workers := min(maxWorkers, len(candidates))
+	resolved := make([]Lines, len(candidates))
+	jobs := make(chan int, len(candidates))
+	for i := range candidates {
+		jobs <- i
+	}
+	close(jobs)
+
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				cand := candidates[idx]
+				if len(cand.Lines) > 0 {
+					resolved[idx] = cand.Lines
+					continue
+				}
+				attempt, cancel := context.WithTimeout(ctx, 3500*time.Millisecond)
+				lines := fetchCandidateWithClient(attempt, client, cand)
+				cancel()
+				if len(lines) > 0 {
+					resolved[idx] = lines
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	filtered := make([]SearchResult, 0, len(candidates))
+	for i, cand := range candidates {
+		if len(resolved[i]) == 0 {
+			continue
+		}
+		cand.Lines = resolved[i]
+		filtered = append(filtered, cand)
+	}
+	return filtered
 }
 
 func fetchCandidateWithClient(ctx context.Context, client *http.Client, result SearchResult) Lines {
@@ -360,14 +412,29 @@ func listKugouCandidates(ctx context.Context, client *http.Client, title, artist
 }
 
 func fetchNetEaseLyrics(ctx context.Context, client *http.Client, id int64) Lines {
-	params := url.Values{"id": {strconv.FormatInt(id, 10)}, "lv": {"1"}, "kv": {"1"}, "tv": {"1"}}
+	params := url.Values{
+		"id": {strconv.FormatInt(id, 10)}, "cp": {"false"},
+		"tv": {"0"}, "lv": {"0"}, "rv": {"0"}, "kv": {"0"},
+		"yv": {"0"}, "ytv": {"0"}, "yrv": {"0"},
+	}
 	var resp struct {
 		Code   int
-		LRC    struct{ Lyric string }
+		LRC    struct{ Lyric string } `json:"lrc"`
 		TLyric struct{ Lyric string } `json:"tlyric"`
+		YRC    struct{ Lyric string } `json:"yrc"`
+		YTLRC  struct{ Lyric string } `json:"ytlrc"`
 	}
-	if !fetchJSON(ctx, client, netEaseHost+"/api/song/lyric?"+params.Encode(), netEaseHost+"/", nil, &resp) || resp.Code != 200 {
+	if !fetchJSON(ctx, client, netEaseHost+"/api/song/lyric/v1?"+params.Encode(), netEaseHost+"/", nil, &resp) || resp.Code != 200 {
 		return nil
+	}
+	if resp.YRC.Lyric != "" {
+		if yrcLines := parseYRC(resp.YRC.Lyric); len(yrcLines) > 0 {
+			trans := resp.YTLRC.Lyric
+			if trans == "" {
+				trans = resp.TLyric.Lyric
+			}
+			return MergeTranslation(yrcLines, Parse(trans))
+		}
 	}
 	return MergeTranslation(Parse(resp.LRC.Lyric), Parse(resp.TLyric.Lyric))
 }
@@ -418,24 +485,42 @@ func fetchKugouLyricsByHash(ctx context.Context, client *http.Client, hash strin
 		if c.ID == "" || c.AccessKey == "" {
 			continue
 		}
-		dl := url.Values{
-			"id": {c.ID}, "accesskey": {c.AccessKey}, "fmt": {"lrc"},
-			"charset": {"utf8"}, "client": {"pc"}, "ver": {"1"},
-		}
-		var resp struct {
-			Status  int
-			Content string
-		}
-		if !fetchJSON(ctx, client, "https://lyrics.kugou.com/download?"+dl.Encode(), "", nil, &resp) || resp.Status != 200 {
-			continue
-		}
-		data, err := base64.StdEncoding.DecodeString(resp.Content)
-		if err != nil {
-			continue
-		}
-		if lines := Parse(string(data)); len(lines) > 0 {
+		if lines := downloadKugouLyrics(ctx, client, c.ID, c.AccessKey); len(lines) > 0 {
 			return lines
 		}
 	}
 	return nil
+}
+
+func downloadKugouLyrics(ctx context.Context, client *http.Client, id, accessKey string) Lines {
+	if lines := downloadKugouFormat(ctx, client, id, accessKey, "krc"); len(lines) > 0 {
+		return lines
+	}
+	return downloadKugouFormat(ctx, client, id, accessKey, "lrc")
+}
+
+func downloadKugouFormat(ctx context.Context, client *http.Client, id, accessKey, format string) Lines {
+	dl := url.Values{
+		"id": {id}, "accesskey": {accessKey}, "fmt": {format},
+		"charset": {"utf8"}, "client": {"pc"}, "ver": {"1"},
+	}
+	var resp struct {
+		Status  int
+		Content string
+	}
+	if !fetchJSON(ctx, client, "https://lyrics.kugou.com/download?"+dl.Encode(), "", nil, &resp) || resp.Status != 200 {
+		return nil
+	}
+	data, err := base64.StdEncoding.DecodeString(resp.Content)
+	if err != nil {
+		return nil
+	}
+	if format == "krc" && len(data) > 4 && string(data[:4]) == "krc1" {
+		text, err := decryptKRC(data)
+		if err != nil {
+			return nil
+		}
+		return parseKRC(text)
+	}
+	return Parse(string(data))
 }

@@ -104,17 +104,7 @@ func searchNetEaseScored(ctx context.Context, client *http.Client, song Song) sc
 		if ctx.Err() != nil {
 			break
 		}
-		params := url.Values{"id": {strconv.FormatInt(matched[i].id, 10)}, "lv": {"1"}, "kv": {"1"}, "tv": {"1"}}
-		var lyrics struct {
-			Code   int
-			LRC    struct{ Lyric string }
-			TLyric struct{ Lyric string } `json:"tlyric"`
-		}
-		if !fetchJSON(ctx, client, netEaseHost+"/api/song/lyric?"+params.Encode(), netEaseHost+"/", nil, &lyrics) || lyrics.Code != 200 {
-			continue
-		}
-		lines := MergeTranslation(Parse(lyrics.LRC.Lyric), Parse(lyrics.TLyric.Lyric))
-		if len(lines) > 0 {
+		if lines := fetchNetEaseLyrics(ctx, client, matched[i].id); len(lines) > 0 {
 			return scoredLyrics{lines: lines, score: matched[i].score, priority: providerPriorityNetEase}
 		}
 	}
@@ -368,23 +358,7 @@ func searchKugouScored(ctx context.Context, client *http.Client, song Song) scor
 	if id == "" {
 		return scoredLyrics{score: math.Inf(1)}
 	}
-
-	params = url.Values{
-		"id": {id}, "accesskey": {accessKey}, "fmt": {"lrc"},
-		"charset": {"utf8"}, "client": {"pc"}, "ver": {"1"},
-	}
-	var lyrics struct {
-		Status  int
-		Content string
-	}
-	if !fetchJSON(ctx, client, "https://lyrics.kugou.com/download?"+params.Encode(), "", nil, &lyrics) || lyrics.Status != 200 {
-		return scoredLyrics{score: math.Inf(1)}
-	}
-	data, err := base64.StdEncoding.DecodeString(lyrics.Content)
-	if err != nil {
-		return scoredLyrics{score: math.Inf(1)}
-	}
-	lines := Parse(string(data))
+	lines := downloadKugouLyrics(ctx, client, id, accessKey)
 	if len(lines) == 0 {
 		return scoredLyrics{score: math.Inf(1)}
 	}
