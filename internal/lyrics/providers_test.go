@@ -78,7 +78,7 @@ func TestLoadOnlineFallsBackToKugou(t *testing.T) {
 						{"id":"40","accesskey":"test-key","song":"月光列车","singer":"林海风","duration":226000},
 						{"id":"41","accesskey":"test-key","song":"月光列车 (女声版)","singer":"林海风","duration":245000}` + test.candidates + `]}`
 				case "lyrics.kugou.com":
-					if r.URL.Path != "/download" || params.Get("id") != "42" || params.Get("accesskey") != "test-key" || params.Get("fmt") != "lrc" {
+					if r.URL.Path != "/download" || params.Get("id") != "42" || params.Get("accesskey") != "test-key" || params.Get("fmt") != "krc" {
 						t.Fatalf("unexpected download request: %s", r.URL)
 					}
 					body = `{"status":200,"content":"` + base64.StdEncoding.EncodeToString([]byte("[00:12.50]夜里开来一辆列车")) + `"}`

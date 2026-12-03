@@ -49,7 +49,7 @@ func TestNetEaseLoadsLyricsForTitleVariant(t *testing.T) {
 				{"id":2,"name":"你看见那盏灯吗","duration":254000,"album":{"name":"远方现场"},"artists":[{"name":"林海风"}]},
 				{"id":3,"name":"你看见那盏灯吗","duration":254248,"album":{"name":"远方"},"artists":[{"name":"林海风"}]}
 			]}}`
-		case "/api/song/lyric":
+		case "/api/song/lyric/v1":
 			if id := r.URL.Query().Get("id"); id != "3" {
 				t.Fatalf("downloaded lyrics for track %s, want 3", id)
 			}
@@ -84,7 +84,7 @@ func TestMatchScoreAndLoadOnlineTraditionalChineseToSimplified(t *testing.T) {
 				}
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"code":200,"result":{"songs":[]}}`))}, nil
 			}
-			if r.URL.Path == "/api/song/lyric" {
+			if r.URL.Path == "/api/song/lyric/v1" {
 				body := `{"code":200,"lrc":{"lyric":"[00:10.00]再见太难"}}`
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 			}
@@ -125,9 +125,9 @@ func TestNetEaseMergesBilingualTranslationAndCacheDelete(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/search/get/web":
 			body = `{"code":200,"result":{"songs":[{"id":99,"name":"Lemon","duration":255000,"album":{"name":"Lemon"},"artists":[{"name":"米津玄师"}]}]}}`
-		case "/api/song/lyric":
-			if tv := r.URL.Query().Get("tv"); tv != "1" {
-				t.Fatalf("expected tv=1 to request translation lyrics, got %q", tv)
+		case "/api/song/lyric/v1":
+			if r.URL.Query().Get("tv") == "" || r.URL.Query().Get("ytv") == "" {
+				t.Fatalf("expected tv and ytv params to request translation lyrics, got %s", r.URL.RawQuery)
 			}
 			body = `{"code":200,"lrc":{"lyric":"[00:05.00]夢ならばどれほどよかったでしょう"},"tlyric":{"lyric":"[00:05.05]如果這是一場夢該有多好"}}`
 		default:
@@ -214,7 +214,7 @@ func TestNetEaseFallsBackToSecondMatchingCandidateWhenFirstHasEmptyLyrics(t *tes
 				{"id":1332153723,"name":"爱殇 (电视剧《东宫》插曲)","duration":304175,"album":{"name":"爱殇"},"artists":[{"name":"小时姑娘"}]},
 				{"id":28315295,"name":"爱殇","duration":303000,"album":{"name":"爱殇"},"artists":[{"name":"小时姑娘"}]}
 			]}}`
-		case "/api/song/lyric":
+		case "/api/song/lyric/v1":
 			if r.URL.Query().Get("id") == "1332153723" {
 				body = `{"code":200,"lrc":{"lyric":""}}`
 			} else {
