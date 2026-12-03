@@ -160,7 +160,7 @@ func (a *island) runLyricManagerSearch() {
 		win.Invalidate()
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		results := searchFn(ctx, provider, title, artist)
 		apply := func() {

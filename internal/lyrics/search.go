@@ -87,18 +87,21 @@ func searchCandidatesWithClient(ctx context.Context, client *http.Client, provid
 		wg.Add(1)
 		go func(idx int, name string) {
 			defer wg.Done()
-			attempt, cancel := context.WithTimeout(ctx, 6*time.Second)
+			attempt, cancel := context.WithTimeout(ctx, 8*time.Second)
 			defer cancel()
+			var raw []SearchResult
 			switch name {
 			case ProviderQQ:
-				buckets[idx] = listQQCandidates(attempt, client, title, artist)
+				raw = listQQCandidates(attempt, client, title, artist)
 			case ProviderNetEase:
-				buckets[idx] = listNetEaseCandidates(attempt, client, title, artist)
+				raw = listNetEaseCandidates(attempt, client, title, artist)
 			case ProviderLRCLIB:
 				buckets[idx] = listLRCLIBCandidates(attempt, client, title, artist)
+				return
 			case ProviderKugou:
-				buckets[idx] = listKugouCandidates(attempt, client, title, artist)
+				raw = listKugouCandidates(attempt, client, title, artist)
 			}
+			buckets[idx] = filterCandidatesWithLyrics(attempt, client, raw)
 		}(i, p)
 	}
 	wg.Wait()
@@ -126,6 +129,55 @@ func searchCandidatesWithClient(ctx context.Context, client *http.Client, provid
 // FetchCandidate loads synced lyrics for a specific search result.
 func FetchCandidate(ctx context.Context, result SearchResult) Lines {
 	return fetchCandidateWithClient(ctx, http.DefaultClient, result)
+}
+
+func filterCandidatesWithLyrics(ctx context.Context, client *http.Client, candidates []SearchResult) []SearchResult {
+	if len(candidates) == 0 {
+		return nil
+	}
+	const maxWorkers = 5
+	workers := min(maxWorkers, len(candidates))
+	resolved := make([]Lines, len(candidates))
+	jobs := make(chan int, len(candidates))
+	for i := range candidates {
+		jobs <- i
+	}
+	close(jobs)
+
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				cand := candidates[idx]
+				if len(cand.Lines) > 0 {
+					resolved[idx] = cand.Lines
+					continue
+				}
+				attempt, cancel := context.WithTimeout(ctx, 3500*time.Millisecond)
+				lines := fetchCandidateWithClient(attempt, client, cand)
+				cancel()
+				if len(lines) > 0 {
+					resolved[idx] = lines
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	filtered := make([]SearchResult, 0, len(candidates))
+	for i, cand := range candidates {
+		if len(resolved[i]) == 0 {
+			continue
+		}
+		cand.Lines = resolved[i]
+		filtered = append(filtered, cand)
+	}
+	return filtered
 }
 
 func fetchCandidateWithClient(ctx context.Context, client *http.Client, result SearchResult) Lines {
