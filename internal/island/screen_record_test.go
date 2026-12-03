@@ -247,4 +247,42 @@ func TestScreenRecordResizeSelectionByEdgesAndCorners(t *testing.T) {
 	if a.recording.selection != (screenrec.Rect{X: 800, Y: 500, Width: 150, Height: 120}) {
 		t.Fatalf("expected fresh selection outside previous rect, got %+v", a.recording.selection)
 	}
+
+	// First right-click clears the selection and stays in prepare phase so user can drag again.
+	view.PressButton(1, 850, 550)
+	view.Release(850, 550)
+	if a.recording.phase != recordPhasePrepare || a.recording.selection.Valid() {
+		t.Fatalf("first right-click should clear selection and keep prepare open, got phase=%v sel=%+v", a.recording.phase, a.recording.selection)
+	}
+
+	// Left-drag can re-select immediately after clearing.
+	view.Press(100, 100)
+	view.Move(260, 220)
+	view.Release(260, 220)
+	if a.recording.selection != (screenrec.Rect{X: 100, Y: 100, Width: 160, Height: 120}) {
+		t.Fatalf("expected re-selection after right-click clear, got %+v", a.recording.selection)
+	}
+
+	// Two consecutive right-clicks: first clears selection, second exits recording prepare.
+	view.PressButton(1, 300, 300)
+	view.Release(300, 300)
+	if a.recording.phase != recordPhasePrepare || a.recording.selection.Valid() {
+		t.Fatalf("expected selection cleared on first right-click, got phase=%v sel=%+v", a.recording.phase, a.recording.selection)
+	}
+	view.PressButton(1, 300, 300)
+	view.Release(300, 300)
+	if a.recording.phase != recordPhaseIdle {
+		t.Fatalf("expected second right-click to exit prepare, got phase=%v", a.recording.phase)
+	}
+
+	// Right-click in fullscreen mode exits prepare immediately.
+	a.triggerScreenRecord()
+	if a.recording.phase != recordPhasePrepare || a.recording.scope != recordScopeFull {
+		t.Fatalf("expected fullscreen prepare, got phase=%v scope=%v", a.recording.phase, a.recording.scope)
+	}
+	view.PressButton(1, 400, 400)
+	view.Release(400, 400)
+	if a.recording.phase != recordPhaseIdle {
+		t.Fatalf("expected right-click in fullscreen prepare to exit, got phase=%v", a.recording.phase)
+	}
 }

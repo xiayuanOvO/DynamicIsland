@@ -337,9 +337,27 @@ func (a *island) cancelScreenRecordPrepare() {
 	r := &a.recording
 	r.phase = recordPhaseIdle
 	r.dragging = false
+	r.dragMode = recordDragNone
+	r.hoverMode = recordDragNone
 	r.selection = screenrec.Rect{}
 	r.errMsg = ""
 	a.closeRecordOverlay()
+}
+
+func (a *island) handleRecordPrepareRightClick() {
+	r := &a.recording
+	if r.phase != recordPhasePrepare {
+		return
+	}
+	if r.scope == recordScopeArea && (r.selection.Valid() || r.dragging) {
+		r.dragging = false
+		r.dragMode = recordDragNone
+		r.hoverMode = recordDragNone
+		r.selection = screenrec.Rect{}
+		r.errMsg = ""
+		return
+	}
+	a.cancelScreenRecordPrepare()
 }
 
 func (a *island) closeRecordOverlay() {
@@ -395,6 +413,85 @@ func (a *island) recordPrepareView(c *ui.Context) {
 	}
 
 	ui.Box(c.Key("record-prepare-root")).Fill().Children(func() {
+		handlePointer := func(ev ui.InputEvent, offX, offY float32) bool {
+			if ev.Kind == ui.InputPointerDown && ev.Button == 1 {
+				a.handleRecordPrepareRightClick()
+				return true
+			}
+			if r.scope != recordScopeArea {
+				return false
+			}
+			x, y := ev.X+offX, ev.Y+offY
+			maxW := max(0, r.display.Bounds.Width)
+			maxH := max(0, r.display.Bounds.Height)
+			switch ev.Kind {
+			case ui.InputPointerDown:
+				if ev.Button != 0 {
+					return false
+				}
+				mode := hitTestSelectionEdge(r.selection, x, y)
+				r.dragging = true
+				r.dragMode = mode
+				r.hoverMode = mode
+				r.dragOrigin = r.selection
+				r.dragStartX, r.dragStartY = x, y
+				r.dragEndX, r.dragEndY = x, y
+				if mode == recordDragNew {
+					r.selection = screenrec.Rect{}
+				}
+				r.errMsg = ""
+				return true
+			case ui.InputPointerMove:
+				if !r.dragging {
+					mode := hitTestSelectionEdge(r.selection, x, y)
+					if mode != r.hoverMode {
+						r.hoverMode = mode
+						if r.overlayWin != nil {
+							r.overlayWin.Invalidate()
+						}
+						return true
+					}
+					return false
+				}
+				r.dragEndX, r.dragEndY = x, y
+				return true
+			case ui.InputPointerUp:
+				if !r.dragging {
+					return false
+				}
+				mode := r.dragMode
+				r.dragging = false
+				r.dragMode = recordDragNone
+				if ev.Canceled {
+					if mode != recordDragNew {
+						r.selection = r.dragOrigin
+					}
+					return true
+				}
+				r.dragEndX, r.dragEndY = x, y
+				var rect screenrec.Rect
+				if mode == recordDragNew {
+					rect = screenrec.NormalizeFromPoints(
+						int(r.dragStartX), int(r.dragStartY),
+						int(r.dragEndX), int(r.dragEndY),
+						maxW, maxH,
+					)
+				} else {
+					rect = applySelectionDrag(
+						r.dragOrigin, mode,
+						int(r.dragEndX-r.dragStartX), int(r.dragEndY-r.dragStartY),
+						maxW, maxH,
+					)
+				}
+				if rect.Valid() {
+					r.selection = rect
+				}
+				r.hoverMode = hitTestSelectionEdge(r.selection, x, y)
+				return true
+			}
+			return false
+		}
+
 		// Fullscreen canvas for area selection when in area mode, or subtle frame in full mode.
 		canvas := ui.Box(c.Key("record-canvas")).Fill()
 		if r.scope == recordScopeArea {
@@ -406,6 +503,8 @@ func (a *island) recordPrepareView(c *ui.Context) {
 		}
 		canvas.Draw(func(p *ui.Painter, bounds ui.Rect) {
 			if r.scope == recordScopeFull {
+				// Keep a near-zero alpha hit layer so right-click to cancel works anywhere on screen.
+				p.Fill(bounds, ui.RGBA(0, 0, 0, 0.005), 0)
 				// Subtle border around the display to indicate fullscreen target.
 				frame := ui.Rect{X: bounds.X + 2, Y: bounds.Y + 2, W: max(0, bounds.W-4), H: max(0, bounds.H-4)}
 				p.Stroke(frame, ui.RGBA(255, 255, 255, 0.75), 0, 3)
@@ -425,71 +524,45 @@ func (a *island) recordPrepareView(c *ui.Context) {
 				drawSelectionHandles(p, rect)
 			}
 		})
+		canvas.HandleInput(func(ev ui.InputEvent) bool {
+			return handlePointer(ev, 0, 0)
+		})
 
-		if r.scope == recordScopeArea {
-			canvas.HandleInput(func(ev ui.InputEvent) bool {
-				maxW := max(0, r.display.Bounds.Width)
-				maxH := max(0, r.display.Bounds.Height)
-				switch ev.Kind {
-				case ui.InputPointerDown:
-					if ev.Button != 0 {
-						return false
-					}
-					mode := hitTestSelectionEdge(r.selection, ev.X, ev.Y)
-					r.dragging = true
-					r.dragMode = mode
-					r.hoverMode = mode
-					r.dragOrigin = r.selection
-					r.dragStartX, r.dragStartY = ev.X, ev.Y
-					r.dragEndX, r.dragEndY = ev.X, ev.Y
-					if mode == recordDragNew {
-						r.selection = screenrec.Rect{}
-					}
-					r.errMsg = ""
-					return true
-				case ui.InputPointerMove:
-					if !r.dragging {
-						r.hoverMode = hitTestSelectionEdge(r.selection, ev.X, ev.Y)
-						return false
-					}
-					r.dragEndX, r.dragEndY = ev.X, ev.Y
-					return true
-				case ui.InputPointerUp:
-					if !r.dragging {
-						return false
-					}
-					mode := r.dragMode
-					r.dragging = false
-					r.dragMode = recordDragNone
-					if ev.Canceled {
-						if mode != recordDragNew {
-							r.selection = r.dragOrigin
-						}
-						return true
-					}
-					r.dragEndX, r.dragEndY = ev.X, ev.Y
-					var rect screenrec.Rect
-					if mode == recordDragNew {
-						rect = screenrec.NormalizeFromPoints(
-							int(r.dragStartX), int(r.dragStartY),
-							int(r.dragEndX), int(r.dragEndY),
-							maxW, maxH,
-						)
-					} else {
-						rect = applySelectionDrag(
-							r.dragOrigin, mode,
-							int(r.dragEndX-r.dragStartX), int(r.dragEndY-r.dragStartY),
-							maxW, maxH,
-						)
-					}
-					if rect.Valid() {
-						r.selection = rect
-					}
-					r.hoverMode = hitTestSelectionEdge(r.selection, ev.X, ev.Y)
-					return true
+		// Dedicated transparent hit zones for selection interior, edges, and corners so the native cursor updates immediately on hover.
+		// Keep the zones anchored to dragOrigin while resizing/moving so the active element stays mounted until pointer release.
+		hitSel := r.selection
+		if r.dragging && r.dragMode != recordDragNew {
+			hitSel = r.dragOrigin
+		}
+		if r.scope == recordScopeArea && !(r.dragging && r.dragMode == recordDragNew) && hitSel.Valid() {
+			sel := hitSel
+			const edge = float32(8)
+			const corner = float32(16)
+			sx, sy := float32(sel.X), float32(sel.Y)
+			sw, sh := float32(sel.Width), float32(sel.Height)
+
+			addHitZone := func(key string, x, y, w, h float32, cursor ui.Cursor) {
+				if w <= 0 || h <= 0 {
+					return
 				}
-				return false
-			})
+				zone := ui.Box(c.Key(key)).Absolute().Left(x).Top(y).Size(w, h).Cursor(cursor)
+				zone.HandleInput(func(ev ui.InputEvent) bool {
+					return handlePointer(ev, x, y)
+				})
+			}
+
+			// Interior move zone.
+			addHitZone("record-hit-move", sx+edge, sy+edge, sw-2*edge, sh-2*edge, ui.CursorMove)
+			// Edges.
+			addHitZone("record-hit-n", sx+edge, sy-edge, sw-2*edge, 2*edge, ui.CursorResizeNS)
+			addHitZone("record-hit-s", sx+edge, sy+sh-edge, sw-2*edge, 2*edge, ui.CursorResizeNS)
+			addHitZone("record-hit-w", sx-edge, sy+edge, 2*edge, sh-2*edge, ui.CursorResizeEW)
+			addHitZone("record-hit-e", sx+sw-edge, sy+edge, 2*edge, sh-2*edge, ui.CursorResizeEW)
+			// Corners (on top of edges for priority).
+			addHitZone("record-hit-nw", sx-edge, sy-edge, corner, corner, ui.CursorResizeNWSE)
+			addHitZone("record-hit-ne", sx+sw-edge, sy-edge, corner, corner, ui.CursorResizeNESW)
+			addHitZone("record-hit-sw", sx-edge, sy+sh-edge, corner, corner, ui.CursorResizeNESW)
+			addHitZone("record-hit-se", sx+sw-edge, sy+sh-edge, corner, corner, ui.CursorResizeNWSE)
 		}
 
 		// Show dimensions badge for active area selection.
