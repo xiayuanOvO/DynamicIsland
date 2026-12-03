@@ -1040,12 +1040,13 @@ func (o *lyricOverlay) view(c *ui.Context) {
 			}
 			text := style(ui.Text(c.Key(i), line))
 			if wrapped {
-				text.MaxLines(2).FixedLineHeight(lineHeight)
-				renderTranslation(top + 2*lineHeight)
+				// Keep the wrapped text and translation aligned to the same
+				// reserved row even when font metrics vary by platform.
+				text.Height(origRowHeight).MaxLines(2).FixedLineHeight(lineHeight)
 			} else {
 				text.SingleLine()
-				renderTranslation(top + origRowHeight)
 			}
+			renderTranslation(top + origRowHeight)
 		}
 	})
 }
