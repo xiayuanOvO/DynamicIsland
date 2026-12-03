@@ -380,9 +380,9 @@ func (a *island) recordToolbarBottomInset() float32 {
 	r := &a.recording
 	boundsBottom := r.display.Bounds.Y + r.display.Bounds.Height
 	workBottom := r.display.WorkArea.Y + r.display.WorkArea.Height
-	inset := float32(96)
+	inset := float32(120)
 	if workBottom > 0 && boundsBottom > workBottom {
-		inset = max(inset, float32(boundsBottom-workBottom)+24)
+		inset = max(inset, float32(boundsBottom-workBottom)+28)
 	}
 	return inset
 }
@@ -582,16 +582,18 @@ func (a *island) recordPrepareView(c *ui.Context) {
 
 		// Bottom-center floating control toolbar.
 		bottom := a.recordToolbarBottomInset()
-		viewW, _ := c.Size()
+		viewW, viewH := c.Size()
 		const toolbarWidth = float32(448)
+		const toolbarHeight = float32(44)
 		left := max(float32(12), (viewW-toolbarWidth)/2)
+		top := max(float32(16), viewH-toolbarHeight-bottom)
 		barBg := ui.RGBA(248, 250, 252, 0.95)
 		barBorder := ui.RGBA(15, 23, 42, 0.12)
 		if dark {
 			barBg = ui.RGBA(28, 31, 38, 0.95)
 			barBorder = ui.RGBA(255, 255, 255, 0.12)
 		}
-		ui.Column(c.Key("record-toolbar-wrap")).Absolute().Left(left).Bottom(bottom).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Column(c.Key("record-toolbar-wrap")).Absolute().Left(left).Top(top).Gap(6).AlignItems(ui.Center).Children(func() {
 			if r.errMsg != "" {
 				ui.Box(c.Key("record-error")).Padding(6, 10).Radius(8).
 					Background(ui.RGBA(185, 28, 28, 0.90)).Children(func() {
