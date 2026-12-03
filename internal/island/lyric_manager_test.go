@@ -101,3 +101,48 @@ func TestLyricManagerViewRendersSearchResultsAndActions(t *testing.T) {
 		t.Fatalf("clicking result row should preview without redundant label (hasPreview=%v)", a.lyricMgr.hasPreview)
 	}
 }
+
+func TestLyricManagerViewProviderSwitchAndStates(t *testing.T) {
+	song := lyrics.Song{Title: "晴天", Artist: "周杰伦", Duration: 269}
+	searched := make(chan string, 1)
+	a := &island{
+		lyrics: lyricOverlay{
+			cache:     make(map[lyrics.Song]lyricCacheEntry),
+			diskCache: lyrics.NewCache(t.TempDir()),
+		},
+	}
+	a.initLyricManagerSession(song)
+	a.lyricMgr.searchFunc = func(_ context.Context, provider, _, _ string) []lyrics.SearchResult {
+		select {
+		case searched <- provider:
+		default:
+		}
+		return nil
+	}
+	a.lyricMgr.searched = true
+
+	// Empty state renders without results.
+	view := ui.NewTester(a.lyricManagerView, lyricManagerWidth, lyricManagerHeight)
+	if !view.HasText("未找到匹配歌词") {
+		t.Fatal("expected empty state message when no results")
+	}
+
+	// Switching provider via Segmented triggers search for that provider.
+	view.Click("QQ 音乐")
+	view.Frame()
+	if a.lyricMgr.provider != lyrics.ProviderQQ {
+		t.Fatalf("expected provider %q after clicking segment, got %q", lyrics.ProviderQQ, a.lyricMgr.provider)
+	}
+	if got := <-searched; got != lyrics.ProviderQQ {
+		t.Fatalf("expected search triggered with provider %q, got %q", lyrics.ProviderQQ, got)
+	}
+
+	// Loading and error states render cleanly in dark theme as well.
+	a.settings.Theme = themeDark
+	a.lyricMgr.loading = true
+	a.lyricMgr.previewErr = "该条暂无可用歌词"
+	view.Frame()
+	if !view.HasText("搜索中…") || !view.HasText("该条暂无可用歌词") {
+		t.Fatal("expected loading and error text in dark theme")
+	}
+}
