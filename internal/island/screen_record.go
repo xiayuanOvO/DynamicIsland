@@ -299,6 +299,8 @@ func (a *island) openScreenRecordPrepare() {
 		DisableMaximize: true, DisableMinimize: true, DisableFullScreen: true,
 		DisableShadow: true, BackgroundColor: "#00000000",
 	})
+	makeIslandWindowBorderless(r.overlayWin)
+	configureFloatingWindow(r.overlayWin)
 	r.overlayWin.OnClosed(func() {
 		r.overlayWin = nil
 		if r.phase == recordPhasePrepare {
@@ -359,6 +361,7 @@ func (a *island) canStartRecording() bool {
 func (a *island) recordPrepareView(c *ui.Context) {
 	dark := a.resolvedTheme() == themeDark
 	c.SetTheme(settingsThemes[a.resolvedTheme()])
+	c.Root().Background(ui.Transparent)
 	r := &a.recording
 
 	if c.Shortcut(0, ui.KeyEscape) {
@@ -606,6 +609,8 @@ func (a *island) openRecordBar() {
 		DisableMaximize: true, DisableMinimize: true, DisableFullScreen: true,
 		CornerRadius: 19, BackgroundColor: "#00000000",
 	})
+	makeIslandWindowBorderless(r.barWin)
+	configureFloatingWindow(r.barWin)
 	r.barWin.OnClosed(func() {
 		r.barWin = nil
 	})
@@ -614,6 +619,7 @@ func (a *island) openRecordBar() {
 
 func (a *island) recordBarView(c *ui.Context) {
 	c.SetTheme(settingsThemes[themeDark])
+	c.Root().Background(ui.Transparent)
 	r := &a.recording
 	elapsed := time.Since(r.startedAt)
 	if elapsed < 0 {
