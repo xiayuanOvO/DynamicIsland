@@ -428,6 +428,19 @@ func (a *island) appDebugSettings(c *ui.Context) {
 			}
 		})
 		settingsDivider(c)
+		settingsRow(c.Key("debug-todo-reminder")).Children(func() {
+			ui.Text(c, "待办到期提醒").Grow(1).FontSize(13).TextColor(c.Theme().Text)
+			if ui.Button(c.Key("trigger-debug-todo"), "模拟提醒").Height(34).FontSize(12).Clicked() {
+				now := c.Now()
+				a.showTodoCapsuleAlert(todoItem{
+					ID:          "debug-todo",
+					Title:       "提交周报",
+					Due:         now.Add(15 * time.Minute),
+					LeadMinutes: 15,
+				}, now)
+			}
+		})
+		settingsDivider(c)
 		settingsRow(c.Key("debug-reset")).Children(func() {
 			ui.Text(c, "调试状态").Grow(1).FontSize(13).TextColor(c.Theme().Text)
 			if ui.Button(c.Key("reset-debug-state"), "重置").Height(34).FontSize(12).Clicked() {

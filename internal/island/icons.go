@@ -18,6 +18,7 @@ var (
 	plusIcon     = svg(`<path d="M12 5v14M5 12h14"/>`)
 	minusIcon    = svg(`<path d="M6 12h12" stroke-width="2.2"/>`)
 	todoIcon     = svg(`<rect x="3" y="3" width="18" height="18" rx="5"/><path d="m7 12 3 3 7-7"/>`)
+	bellIcon     = svg(`<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>`)
 	imageIcon    = svg(`<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1.5"/><path d="m3 17 5-5 4 4 4-6 5 7"/>`)
 	mediaIcon    = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M18.6 3.2 9.4 5.4A1.5 1.5 0 0 0 8.25 6.86v8.88a3.6 3.6 0 0 0-1.65-.39c-1.82 0-3.3 1.25-3.3 2.8s1.48 2.8 3.3 2.8 3.3-1.25 3.3-2.8V10.1l8.45-2.02v5.46a3.6 3.6 0 0 0-1.65-.39c-1.82 0-3.3 1.25-3.3 2.8s1.48 2.8 3.3 2.8 3.3-1.25 3.3-2.8V4.66a1.5 1.5 0 0 0-1.4-1.46Z"/></svg>`))
 	copyIcon     = svg(`<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V3H3v13h5"/>`)

@@ -738,6 +738,12 @@ func TestVersionFiveClicksUnlocksDebugPanel(t *testing.T) {
 	if a.alert.kind != capsuleAlertTomorrowRain {
 		t.Fatalf("debug tomorrow rain button should trigger standalone rain alert: %+v", a.alert)
 	}
+	if err := view.Click("模拟提醒"); err != nil {
+		t.Fatal(err)
+	}
+	if a.alert.kind != capsuleAlertTodo || a.alert.todo.Title != "提交周报" {
+		t.Fatalf("debug todo reminder button should trigger standalone todo alert: %+v", a.alert)
+	}
 	if err := view.Click("重置"); err != nil {
 		t.Fatal(err)
 	}

@@ -135,7 +135,12 @@ func (a *island) header(c *ui.Context, open float32) {
 			a.press = nil
 		}
 		if header.Clicked() && (press == nil || (press.released && !press.moved)) {
-			a.setExpanded(true)
+			if alertActive && a.alert.kind == capsuleAlertTodo {
+				a.clearCapsuleAlert()
+				a.openTodos()
+			} else {
+				a.setExpanded(true)
+			}
 		}
 	}
 	header.Children(func() {
@@ -212,7 +217,7 @@ func (a *island) header(c *ui.Context, open float32) {
 				width = compactHeight
 			}
 			ui.Box(c.Key("compact-summary")).Absolute().Top(0).Left(0).Right(0).Height(compactHeight).
-				Opacity(compactAlpha).Translate(offset, 0).IgnoreInput(true).Center().Children(func() {
+				Opacity(baseAlpha).Translate(offset, baseShiftY).IgnoreInput(true).Center().Children(func() {
 				row := ui.Row(c).Size(width, compactHeight).Shrink(0).Gap(8).AlignItems(ui.Center)
 				if docked {
 					row.Justify(ui.Center)
