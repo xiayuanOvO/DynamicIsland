@@ -28,6 +28,22 @@ const (
 	recordPhaseRecording
 )
 
+type recordDragMode int
+
+const (
+	recordDragNone recordDragMode = iota
+	recordDragNew
+	recordDragMove
+	recordDragN
+	recordDragS
+	recordDragW
+	recordDragE
+	recordDragNW
+	recordDragNE
+	recordDragSW
+	recordDragSE
+)
+
 type screenRecordComponent struct {
 	phase screenRecordPhase
 
@@ -43,6 +59,9 @@ type screenRecordComponent struct {
 	scope   int // recordScopeFull or recordScopeArea
 
 	dragging   bool
+	dragMode   recordDragMode
+	hoverMode  recordDragMode
+	dragOrigin screenrec.Rect
 	dragStartX float32
 	dragStartY float32
 	dragEndX   float32
@@ -280,6 +299,8 @@ func (a *island) openScreenRecordPrepare() {
 	r.phase = recordPhasePrepare
 	r.scope = recordScopeFull
 	r.dragging = false
+	r.dragMode = recordDragNone
+	r.hoverMode = recordDragNone
 	r.selection = screenrec.Rect{}
 	r.errMsg = ""
 	r.display = a.targetRecordDisplay()
@@ -377,7 +398,11 @@ func (a *island) recordPrepareView(c *ui.Context) {
 		// Fullscreen canvas for area selection when in area mode, or subtle frame in full mode.
 		canvas := ui.Box(c.Key("record-canvas")).Fill()
 		if r.scope == recordScopeArea {
-			canvas.Cursor(ui.CursorCrosshair)
+			mode := r.hoverMode
+			if r.dragging {
+				mode = r.dragMode
+			}
+			canvas.Cursor(cursorForRecordDrag(mode))
 		}
 		canvas.Draw(func(p *ui.Painter, bounds ui.Rect) {
 			if r.scope == recordScopeFull {
@@ -396,6 +421,9 @@ func (a *island) recordPrepareView(c *ui.Context) {
 			outer := ui.Rect{X: rect.X - 1, Y: rect.Y - 1, W: rect.W + 2, H: rect.H + 2}
 			p.Stroke(outer, ui.RGBA(0, 0, 0, 0.55), 0, 1)
 			p.Stroke(rect, ui.RGB(255, 255, 255), 0, 2)
+			if !(r.dragging && r.dragMode == recordDragNew) {
+				drawSelectionHandles(p, rect)
+			}
 		})
 
 		if r.scope == recordScopeArea {
@@ -407,14 +435,21 @@ func (a *island) recordPrepareView(c *ui.Context) {
 					if ev.Button != 0 {
 						return false
 					}
+					mode := hitTestSelectionEdge(r.selection, ev.X, ev.Y)
 					r.dragging = true
+					r.dragMode = mode
+					r.hoverMode = mode
+					r.dragOrigin = r.selection
 					r.dragStartX, r.dragStartY = ev.X, ev.Y
 					r.dragEndX, r.dragEndY = ev.X, ev.Y
-					r.selection = screenrec.Rect{}
+					if mode == recordDragNew {
+						r.selection = screenrec.Rect{}
+					}
 					r.errMsg = ""
 					return true
 				case ui.InputPointerMove:
 					if !r.dragging {
+						r.hoverMode = hitTestSelectionEdge(r.selection, ev.X, ev.Y)
 						return false
 					}
 					r.dragEndX, r.dragEndY = ev.X, ev.Y
@@ -423,19 +458,34 @@ func (a *island) recordPrepareView(c *ui.Context) {
 					if !r.dragging {
 						return false
 					}
+					mode := r.dragMode
 					r.dragging = false
+					r.dragMode = recordDragNone
 					if ev.Canceled {
+						if mode != recordDragNew {
+							r.selection = r.dragOrigin
+						}
 						return true
 					}
 					r.dragEndX, r.dragEndY = ev.X, ev.Y
-					rect := screenrec.NormalizeFromPoints(
-						int(r.dragStartX), int(r.dragStartY),
-						int(r.dragEndX), int(r.dragEndY),
-						maxW, maxH,
-					)
+					var rect screenrec.Rect
+					if mode == recordDragNew {
+						rect = screenrec.NormalizeFromPoints(
+							int(r.dragStartX), int(r.dragStartY),
+							int(r.dragEndX), int(r.dragEndY),
+							maxW, maxH,
+						)
+					} else {
+						rect = applySelectionDrag(
+							r.dragOrigin, mode,
+							int(r.dragEndX-r.dragStartX), int(r.dragEndY-r.dragStartY),
+							maxW, maxH,
+						)
+					}
 					if rect.Valid() {
 						r.selection = rect
 					}
+					r.hoverMode = hitTestSelectionEdge(r.selection, ev.X, ev.Y)
 					return true
 				}
 				return false
@@ -473,6 +523,8 @@ func (a *island) recordPrepareView(c *ui.Context) {
 				if ui.Segmented(c.Key("record-scope"), &r.scope, "全屏", "范围").
 					FillEqually().Width(112).Height(30).FontSize(12).Label("录屏范围").Changed() {
 					r.dragging = false
+					r.dragMode = recordDragNone
+					r.hoverMode = recordDragNone
 					r.errMsg = ""
 					if r.scope == recordScopeFull {
 						r.selection = screenrec.Rect{}
@@ -512,13 +564,151 @@ func (a *island) recordPrepareView(c *ui.Context) {
 
 func (r *screenRecordComponent) currentSelection(maxW, maxH int) screenrec.Rect {
 	if r.dragging {
-		return screenrec.NormalizeFromPoints(
-			int(r.dragStartX), int(r.dragStartY),
-			int(r.dragEndX), int(r.dragEndY),
+		if r.dragMode == recordDragNew {
+			return screenrec.NormalizeFromPoints(
+				int(r.dragStartX), int(r.dragStartY),
+				int(r.dragEndX), int(r.dragEndY),
+				maxW, maxH,
+			)
+		}
+		return applySelectionDrag(
+			r.dragOrigin, r.dragMode,
+			int(r.dragEndX-r.dragStartX), int(r.dragEndY-r.dragStartY),
 			maxW, maxH,
 		)
 	}
 	return r.selection
+}
+
+func hitTestSelectionEdge(sel screenrec.Rect, x, y float32) recordDragMode {
+	if !sel.Valid() {
+		return recordDragNew
+	}
+	const hit = float32(8)
+	left := float32(sel.X)
+	right := float32(sel.X + sel.Width)
+	top := float32(sel.Y)
+	bottom := float32(sel.Y + sel.Height)
+
+	nearL := x >= left-hit && x <= left+hit
+	nearR := x >= right-hit && x <= right+hit
+	nearT := y >= top-hit && y <= top+hit
+	nearB := y >= bottom-hit && y <= bottom+hit
+	inX := x >= left-hit && x <= right+hit
+	inY := y >= top-hit && y <= bottom+hit
+
+	switch {
+	case nearL && nearT:
+		return recordDragNW
+	case nearR && nearT:
+		return recordDragNE
+	case nearL && nearB:
+		return recordDragSW
+	case nearR && nearB:
+		return recordDragSE
+	case nearT && inX:
+		return recordDragN
+	case nearB && inX:
+		return recordDragS
+	case nearL && inY:
+		return recordDragW
+	case nearR && inY:
+		return recordDragE
+	case x > left && x < right && y > top && y < bottom:
+		return recordDragMove
+	default:
+		return recordDragNew
+	}
+}
+
+func cursorForRecordDrag(mode recordDragMode) ui.Cursor {
+	switch mode {
+	case recordDragW, recordDragE:
+		return ui.CursorResizeEW
+	case recordDragN, recordDragS:
+		return ui.CursorResizeNS
+	case recordDragNW, recordDragSE:
+		return ui.CursorResizeNWSE
+	case recordDragNE, recordDragSW:
+		return ui.CursorResizeNESW
+	case recordDragMove:
+		return ui.CursorMove
+	default:
+		return ui.CursorCrosshair
+	}
+}
+
+func applySelectionDrag(orig screenrec.Rect, mode recordDragMode, dx, dy, maxW, maxH int) screenrec.Rect {
+	const minSize = 16
+	x1, y1 := orig.X, orig.Y
+	x2, y2 := orig.X+orig.Width, orig.Y+orig.Height
+
+	clampX := func(v int) int {
+		if maxW > 0 {
+			return max(0, min(maxW, v))
+		}
+		return max(0, v)
+	}
+	clampY := func(v int) int {
+		if maxH > 0 {
+			return max(0, min(maxH, v))
+		}
+		return max(0, v)
+	}
+
+	switch mode {
+	case recordDragMove:
+		nx := orig.X + dx
+		ny := orig.Y + dy
+		if maxW > 0 {
+			nx = max(0, min(maxW-orig.Width, nx))
+		} else {
+			nx = max(0, nx)
+		}
+		if maxH > 0 {
+			ny = max(0, min(maxH-orig.Height, ny))
+		} else {
+			ny = max(0, ny)
+		}
+		return screenrec.Rect{X: nx, Y: ny, Width: orig.Width, Height: orig.Height}
+	case recordDragW, recordDragNW, recordDragSW:
+		x1 = min(x2-minSize, clampX(orig.X+dx))
+	}
+	switch mode {
+	case recordDragE, recordDragNE, recordDragSE:
+		x2 = max(x1+minSize, clampX(orig.X+orig.Width+dx))
+	}
+	switch mode {
+	case recordDragN, recordDragNW, recordDragNE:
+		y1 = min(y2-minSize, clampY(orig.Y+dy))
+	}
+	switch mode {
+	case recordDragS, recordDragSW, recordDragSE:
+		y2 = max(y1+minSize, clampY(orig.Y+orig.Height+dy))
+	}
+	return screenrec.Rect{X: x1, Y: y1, Width: x2 - x1, Height: y2 - y1}
+}
+
+func drawSelectionHandles(p *ui.Painter, rect ui.Rect) {
+	const size = float32(7)
+	half := size / 2
+	midX := rect.X + rect.W/2
+	midY := rect.Y + rect.H/2
+	points := [8][2]float32{
+		{rect.X, rect.Y},
+		{midX, rect.Y},
+		{rect.X + rect.W, rect.Y},
+		{rect.X + rect.W, midY},
+		{rect.X + rect.W, rect.Y + rect.H},
+		{midX, rect.Y + rect.H},
+		{rect.X, rect.Y + rect.H},
+		{rect.X, midY},
+	}
+	for _, pt := range points {
+		dot := ui.Rect{X: pt[0] - half, Y: pt[1] - half, W: size, H: size}
+		p.Fill(dot, ui.RGB(255, 255, 255), half)
+		p.Stroke(dot, ui.RGBA(0, 0, 0, 0.55), half, 1)
+	}
 }
 
 func (a *island) startScreenRecording() {

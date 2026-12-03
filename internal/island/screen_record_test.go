@@ -175,3 +175,76 @@ func TestScreenRecordPrepareFullAndAreaSelection(t *testing.T) {
 		t.Fatalf("unexpected save notification: %q / %q", notifiedTitle, notifiedBody)
 	}
 }
+
+func TestScreenRecordResizeSelectionByEdgesAndCorners(t *testing.T) {
+	a := island{
+		statePath: filepath.Join(t.TempDir(), "settings.json"),
+		listDisplays: func() ([]mygo.Display, mygo.Display) {
+			d := mygo.Display{
+				ID:       1,
+				Bounds:   mygo.Rectangle{X: 0, Y: 0, Width: 1280, Height: 800},
+				WorkArea: mygo.Rectangle{X: 0, Y: 28, Width: 1280, Height: 772},
+			}
+			return []mygo.Display{d}, d
+		},
+		recording: screenRecordComponent{
+			audioLoaded:  true,
+			audioSources: screenrec.DefaultAudioSources(),
+			listAudioFn:  func(context.Context) []screenrec.AudioSource { return screenrec.DefaultAudioSources() },
+		},
+	}
+
+	a.triggerScreenRecord()
+	view := ui.NewTester(a.recordPrepareView, 1280, 800)
+	if err := view.Click("范围"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Initial selection: (200, 180) -> (500, 380) => 300x200.
+	view.Press(200, 180)
+	view.Move(500, 380)
+	view.Release(500, 380)
+	if a.recording.selection != (screenrec.Rect{X: 200, Y: 180, Width: 300, Height: 200}) {
+		t.Fatalf("unexpected initial selection: %+v", a.recording.selection)
+	}
+
+	// Drag right edge (x=500, y=280) to x=620 => width becomes 420.
+	view.Press(500, 280)
+	view.Move(620, 280)
+	view.Release(620, 280)
+	if a.recording.selection != (screenrec.Rect{X: 200, Y: 180, Width: 420, Height: 200}) {
+		t.Fatalf("expected width 420 after dragging right edge, got %+v", a.recording.selection)
+	}
+
+	// Drag bottom edge (x=400, y=380) to y=460 => height becomes 280.
+	view.Press(400, 380)
+	view.Move(400, 460)
+	view.Release(400, 460)
+	if a.recording.selection != (screenrec.Rect{X: 200, Y: 180, Width: 420, Height: 280}) {
+		t.Fatalf("expected height 280 after dragging bottom edge, got %+v", a.recording.selection)
+	}
+
+	// Drag top-left corner (200, 180) to (160, 150) => x=160, y=150, 460x310.
+	view.Press(200, 180)
+	view.Move(160, 150)
+	view.Release(160, 150)
+	if a.recording.selection != (screenrec.Rect{X: 160, Y: 150, Width: 460, Height: 310}) {
+		t.Fatalf("expected resized rect after dragging NW corner, got %+v", a.recording.selection)
+	}
+
+	// Drag inside selection to move it without changing size.
+	view.Press(300, 300)
+	view.Move(350, 340)
+	view.Release(350, 340)
+	if a.recording.selection != (screenrec.Rect{X: 210, Y: 190, Width: 460, Height: 310}) {
+		t.Fatalf("expected moved rect keeping size, got %+v", a.recording.selection)
+	}
+
+	// Drag outside selection to start a fresh selection.
+	view.Press(800, 500)
+	view.Move(950, 620)
+	view.Release(950, 620)
+	if a.recording.selection != (screenrec.Rect{X: 800, Y: 500, Width: 150, Height: 120}) {
+		t.Fatalf("expected fresh selection outside previous rect, got %+v", a.recording.selection)
+	}
+}
