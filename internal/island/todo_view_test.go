@@ -1,6 +1,7 @@
 package island
 
 import (
+	"context"
 	"math"
 	"path/filepath"
 	"strings"
@@ -433,5 +434,111 @@ func TestTodoRepeatDebounceClearCompletedOverdueAndQuickAdd(t *testing.T) {
 		if item.Done {
 			t.Fatalf("cleared completed items should not return after reload: %+v", item)
 		}
+	}
+}
+
+func TestTodoReminderTriggersCapsuleAlert(t *testing.T) {
+	a := &island{
+		statePath: filepath.Join(t.TempDir(), "state.json"),
+		todos: todoComponent{
+			delivering: make(map[string]context.CancelFunc),
+		},
+	}
+	view := ui.NewTester(func(c *ui.Context) { a.header(c, 0) }, int(capsuleAlertTodoWidth), idleCapsuleHeight)
+	now := view.Now()
+	firstDue := now.Add(10 * time.Minute)
+	secondDue := now.Add(15 * time.Minute)
+	a.todos.items = []todoItem{
+		{ID: "first", Title: "提交周报", Due: firstDue, LeadMinutes: 15},
+		{ID: "second", Title: "产品评审", Due: secondDue, LeadMinutes: 15},
+	}
+
+	var delivered []string
+	a.checkTodoReminders(now, func(_ context.Context, item todoItem, finish func(error)) {
+		delivered = append(delivered, item.ID)
+		finish(nil)
+	})
+	if len(delivered) != 2 {
+		t.Fatalf("expected 2 delivered reminders, got %v", delivered)
+	}
+	if a.alert.kind != capsuleAlertTodo || a.alert.todo.ID != "first" {
+		t.Fatalf("expected earliest due todo capsule alert, got %+v", a.alert)
+	}
+	view.Frame()
+
+	// Enter animation completes and shows todo alert with bell animation and due time.
+	view.Advance(capsuleAlertEnter)
+	if _, ok := view.Find("待办提醒动画"); !ok {
+		t.Fatalf("todo reminder animation missing during alert: %v", view.Texts())
+	}
+	if !view.HasText("提交周报") || !view.HasText(firstDue.Local().Format("15:04")) {
+		t.Fatalf("expected todo alert title and due time, got %v", view.Texts())
+	}
+
+	// Clicking the capsule while todo alert is active opens the todo list directly and clears the alert.
+	if err := view.Click("展开灵动岛"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.expanded || !a.todos.open {
+		t.Fatalf("clicking todo capsule alert should open todo list: expanded=%v todos.open=%v", a.expanded, a.todos.open)
+	}
+	if a.alert.kind != capsuleAlertNone {
+		t.Fatalf("clicking todo capsule alert should clear alert, got %+v", a.alert)
+	}
+
+	// Re-trigger and verify it expires cleanly after capsuleAlertDuration.
+	a.setExpanded(false)
+	a.showTodoCapsuleAlert(a.todos.items[0], view.Now())
+	view.Frame()
+	view.Advance(capsuleAlertEnter)
+	if _, ok := view.Find("待办提醒动画"); !ok {
+		t.Fatal("re-triggered todo alert should be visible")
+	}
+	view.Advance(capsuleAlertHold + capsuleAlertExit + 50*time.Millisecond)
+	if _, ok := view.Find("待办提醒动画"); ok {
+		t.Fatal("todo capsule alert should disappear after its duration")
+	}
+}
+
+func TestCompletingOrRemovingTodoClearsCapsuleAlert(t *testing.T) {
+	a := &island{
+		statePath: filepath.Join(t.TempDir(), "state.json"),
+		todos: todoComponent{
+			delivering: make(map[string]context.CancelFunc),
+		},
+	}
+	now := time.Now().Truncate(time.Minute)
+	item := todoItem{ID: "t1", Title: "开会", Due: now.Add(5 * time.Minute), LeadMinutes: 15}
+	other := todoItem{ID: "t2", Title: "回邮件", Due: now.Add(30 * time.Minute), LeadMinutes: 15}
+	a.todos.items = []todoItem{item, other}
+	a.showTodoCapsuleAlert(item, now)
+
+	// Completing an unrelated todo keeps the current alert.
+	otherDone := other
+	otherDone.Done = true
+	if !a.changeTodo(otherDone, false) {
+		t.Fatal("failed to complete unrelated todo")
+	}
+	if a.alert.kind != capsuleAlertTodo || a.alert.todo.ID != "t1" {
+		t.Fatalf("completing unrelated todo should keep alert, got %+v", a.alert)
+	}
+
+	// Completing the alerted todo clears the alert.
+	itemDone := item
+	itemDone.Done = true
+	if !a.changeTodo(itemDone, false) {
+		t.Fatal("failed to complete alerted todo")
+	}
+	if a.alert.kind != capsuleAlertNone {
+		t.Fatalf("completing alerted todo should clear alert, got %+v", a.alert)
+	}
+
+	// Removing an alerted todo also clears the alert.
+	a.showTodoCapsuleAlert(other, now)
+	if !a.changeTodo(other, true) {
+		t.Fatal("failed to remove alerted todo")
+	}
+	if a.alert.kind != capsuleAlertNone {
+		t.Fatalf("removing alerted todo should clear alert, got %+v", a.alert)
 	}
 }

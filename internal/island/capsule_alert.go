@@ -15,19 +15,22 @@ const (
 	capsuleAlertNone capsuleAlertKind = iota
 	capsuleAlertLowBattery
 	capsuleAlertTomorrowRain
+	capsuleAlertTodo
 )
 
 const (
-	capsuleAlertEnter    = 320 * time.Millisecond
-	capsuleAlertHold     = 4400 * time.Millisecond
-	capsuleAlertExit     = 320 * time.Millisecond
-	capsuleAlertDuration = capsuleAlertEnter + capsuleAlertHold + capsuleAlertExit
-	capsuleAlertWidth    = 200
+	capsuleAlertEnter     = 320 * time.Millisecond
+	capsuleAlertHold      = 4400 * time.Millisecond
+	capsuleAlertExit      = 320 * time.Millisecond
+	capsuleAlertDuration  = capsuleAlertEnter + capsuleAlertHold + capsuleAlertExit
+	capsuleAlertWidth     = 200
+	capsuleAlertTodoWidth = 220
 )
 
 type capsuleAlert struct {
 	kind      capsuleAlertKind
 	device    battery.Reading
+	todo      todoItem
 	startedAt time.Time
 	until     time.Time
 }
@@ -36,6 +39,18 @@ func (a *island) showCapsuleAlert(kind capsuleAlertKind, device battery.Reading,
 	a.alert = capsuleAlert{
 		kind:      kind,
 		device:    device,
+		startedAt: now,
+		until:     now.Add(capsuleAlertDuration),
+	}
+	if a.win != nil {
+		a.win.Invalidate()
+	}
+}
+
+func (a *island) showTodoCapsuleAlert(item todoItem, now time.Time) {
+	a.alert = capsuleAlert{
+		kind:      capsuleAlertTodo,
+		todo:      item,
 		startedAt: now,
 		until:     now.Add(capsuleAlertDuration),
 	}
@@ -58,11 +73,19 @@ func (a *island) capsuleAlertWantsWidth(now time.Time) bool {
 	return now.Before(a.alert.until.Add(-capsuleAlertExit))
 }
 
-func (a *island) capsuleAlertTargetWidth() float32 {
-	if a.mode() == islandModeIdle {
-		return float32(max(capsuleAlertWidth, a.idleCapsuleWidth()))
+func (a *island) capsuleAlertBaseWidth() float32 {
+	if a.alert.kind == capsuleAlertTodo {
+		return capsuleAlertTodoWidth
 	}
 	return capsuleAlertWidth
+}
+
+func (a *island) capsuleAlertTargetWidth() float32 {
+	w := a.capsuleAlertBaseWidth()
+	if a.mode() == islandModeIdle {
+		return max(w, float32(a.idleCapsuleWidth()))
+	}
+	return w
 }
 
 func (a *island) activeCapsuleAlert(now time.Time, reduceMotion bool) (active bool, progress float32, exiting bool) {
@@ -95,7 +118,7 @@ func (a *island) capsuleAlertView(c *ui.Context, opacity, progress float32, exit
 	if exiting {
 		slideY = -6 * (1 - progress)
 	}
-	contentWidth := float32(capsuleAlertWidth - 24)
+	contentWidth := a.capsuleAlertBaseWidth() - 24
 	ui.Box(c.Key("capsule-alert")).Absolute().Left(0).Right(0).Top(0).Height(idleCapsuleHeight).
 		Opacity(opacity).Translate(0, slideY).IgnoreInput(true).Center().Children(func() {
 		switch a.alert.kind {
@@ -129,8 +152,49 @@ func (a *island) capsuleAlertView(c *ui.Context, opacity, progress float32, exit
 				ui.Text(c.Key("low-battery-percent"), fmt.Sprintf("%d%%", alert.Percent)).Shrink(0).
 					SingleLine().FontSize(12).FontWeight(650).FontFeatures("tnum").TextColor(lowColor)
 			})
+		case capsuleAlertTodo:
+			item := a.alert.todo
+			accent := c.Theme().Accent
+			dueColor := accent
+			if item.overdue(now) {
+				dueColor = colorsFor(c.Theme().Dark).lowBattery
+			}
+			angle := todoBellSwingDegrees(now.Sub(a.alert.startedAt), reduceMotion)
+			ui.Row(c.Key("alert-todo")).Size(contentWidth, idleCapsuleHeight).Shrink(0).
+				Gap(7).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				ui.Icon(c.Key("todo-alert-icon"), bellIcon).Size(16, 16).Shrink(0).
+					TextColor(dueColor).Rotate(angle).Label("待办提醒动画")
+				ui.Text(c.Key("todo-alert-title"), item.Title).Grow(1).MinWidth(0).
+					SingleLine().Ellipsis("…").FontSize(12).FontWeight(600).TextColor(c.Theme().Text)
+				if label := todoAlertDueLabel(item.Due, now); label != "" {
+					ui.Text(c.Key("todo-alert-due"), label).Shrink(0).
+						SingleLine().FontSize(11.5).FontWeight(650).FontFeatures("tnum").TextColor(dueColor)
+				}
+			})
 		}
 	})
+}
+
+func todoBellSwingDegrees(elapsed time.Duration, reduceMotion bool) float32 {
+	const ringDuration = 1600 * time.Millisecond
+	if reduceMotion || elapsed <= 0 || elapsed >= ringDuration {
+		return 0
+	}
+	t := float64(elapsed) / float64(ringDuration)
+	decay := math.Exp(-3.2 * t)
+	return float32(16 * decay * math.Sin(t*math.Pi*5))
+}
+
+func todoAlertDueLabel(due, now time.Time) string {
+	if due.IsZero() {
+		return ""
+	}
+	d := due.Local()
+	n := now.Local()
+	if d.Year() == n.Year() && d.YearDay() == n.YearDay() {
+		return d.Format("15:04")
+	}
+	return d.Format("01-02 15:04")
 }
 
 func paintAnimatedRainIcon(p *ui.Painter, r ui.Rect, now time.Time, dropColor ui.Color) {

@@ -190,6 +190,9 @@ func (a *island) changeTodoAt(item todoItem, remove bool, now time.Time) (bool, 
 		cancel()
 		delete(t.delivering, item.ID)
 	}
+	if a.alert.kind == capsuleAlertTodo && a.alert.todo.ID == item.ID && (remove || item.Done || !rescheduledDue.IsZero()) {
+		a.clearCapsuleAlert()
+	}
 	if a.win != nil {
 		a.win.Invalidate()
 	}
@@ -222,9 +225,14 @@ func (a *island) clearCompletedTodos() bool {
 // Delivery finishes on the UI thread, where edits and the delivery record are serialized.
 func (a *island) checkTodoReminders(now time.Time, deliver func(context.Context, todoItem, func(error))) {
 	t := &a.todos
+	var firstDue *todoItem
 	for _, item := range t.items {
 		if !item.reminderDue(now) || t.delivering[item.ID] != nil {
 			continue
+		}
+		if firstDue == nil {
+			copyItem := item
+			firstDue = &copyItem
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		t.delivering[item.ID] = cancel
@@ -260,6 +268,9 @@ func (a *island) checkTodoReminders(now time.Time, deliver func(context.Context,
 				}
 			}
 		})
+	}
+	if firstDue != nil {
+		a.showTodoCapsuleAlert(*firstDue, now)
 	}
 }
 
