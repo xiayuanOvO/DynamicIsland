@@ -75,6 +75,12 @@ func makeIslandWindowBorderless(win *mygo.Window) {
 	}
 }
 
+func excludeWindowFromCapture(win *mygo.Window) {
+	window := objc.ID(win.NativeHandle())
+	const nsWindowSharingNone uint = 0
+	objc.Send[objc.ID](window, objc.RegisterName("setSharingType:"), nsWindowSharingNone)
+}
+
 func setIslandWindowBounds(win *mygo.Window, bounds mygo.Rectangle, animated bool) {
 	window := objc.ID(win.NativeHandle())
 	content := objc.Send[objc.ID](window, cocoaContentView)

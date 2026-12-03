@@ -860,6 +860,7 @@ func (a *island) openRecordBar() {
 		CornerRadius: 19, BackgroundColor: "#00000000",
 	})
 	makeIslandWindowBorderless(r.barWin)
+	excludeWindowFromCapture(r.barWin)
 	configureFloatingWindow(r.barWin)
 	r.barWin.OnClosed(func() {
 		r.barWin = nil

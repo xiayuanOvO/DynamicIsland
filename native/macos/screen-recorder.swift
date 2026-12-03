@@ -174,7 +174,14 @@ final class ScreenRecorder: NSObject, @unchecked Sendable, SCStreamOutput, SCStr
 
         let excludedWindows: [SCWindow]
         if args.excludePID > 0 {
-            excludedWindows = content.windows.filter { $0.owningApplication?.processID == args.excludePID }
+            let excludedTitles: Set<String> = ["正在录屏", "录屏准备"]
+            excludedWindows = content.windows.filter { win in
+                guard win.owningApplication?.processID == args.excludePID else { return false }
+                if let title = win.title, excludedTitles.contains(title) {
+                    return true
+                }
+                return false
+            }
         } else {
             excludedWindows = []
         }
