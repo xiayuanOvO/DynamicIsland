@@ -4,7 +4,7 @@ go 1.27.3
 
 require (
 	github.com/ebitengine/purego v0.11.1
-	github.com/egoist/mygo v0.9.2
+	github.com/egoist/mygo v0.11.1
 	github.com/go-ego/gocc v0.10.0
 	github.com/go-ole/go-ole v1.2.6
 	github.com/moutend/go-wca v0.3.0

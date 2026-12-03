@@ -146,21 +146,21 @@ func (a *island) windowMoved() {
 	wasTop := a.dock.side.isTop() || a.shownFrame.notch > 0
 	a.dock = edgeDock{}
 	a.centerX, a.top = bounds.X+bounds.Width/2, bounds.Y
-	if wasTop {
-		a.shownFrame.notch = 0
-		a.animation.from.notch = 0
-		a.animation.to.notch = 0
-		if a.win != nil {
-			setIslandWindowShape(a.win, bounds.Width, bounds.Height, 0)
-		}
-	}
-	if a.canvas.restore != nil {
-		a.canvas.bounds = bounds
-	}
 	if !a.moving && (runtime.GOOS == "darwin" || runtime.GOOS == "windows") {
 		a.moving = true
 		a.animation.pause(time.Now())
 		a.leaveSince = time.Time{}
+	}
+	if wasTop {
+		a.shownFrame.notch = 0
+		a.animation.from.notch = 0
+		a.animation.to.notch = 0
+		a.animation.velocity.notch = 0
+		// The expanded panel can retain a canvas whose reshape still uses
+		// the docked outline. Restore it before drawing the floating panel.
+		a.applyWindowFrame(a.shownFrame, false)
+	} else if a.canvas.restore != nil {
+		a.canvas.bounds = bounds
 	}
 	a.win.Invalidate()
 }
