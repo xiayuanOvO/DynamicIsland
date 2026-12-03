@@ -376,14 +376,15 @@ func (a *island) closeRecordBar() {
 	}
 }
 
-func (a *island) recordToolbarOffset() (left, top float32) {
-	left = 16
-	top = 16
+func (a *island) recordToolbarBottomInset() float32 {
 	r := &a.recording
-	if inset := r.display.WorkArea.Y - r.display.Bounds.Y; inset > 0 {
-		top = float32(inset + 12)
+	boundsBottom := r.display.Bounds.Y + r.display.Bounds.Height
+	workBottom := r.display.WorkArea.Y + r.display.WorkArea.Height
+	inset := float32(20)
+	if workBottom > 0 && boundsBottom > workBottom {
+		inset = float32(boundsBottom-workBottom) + 20
 	}
-	return left, top
+	return inset
 }
 
 func (a *island) canStartRecording() bool {
@@ -505,9 +506,6 @@ func (a *island) recordPrepareView(c *ui.Context) {
 			if r.scope == recordScopeFull {
 				// Keep a near-zero alpha hit layer so right-click to cancel works anywhere on screen.
 				p.Fill(bounds, ui.RGBA(0, 0, 0, 0.005), 0)
-				// Subtle border around the display to indicate fullscreen target.
-				frame := ui.Rect{X: bounds.X + 2, Y: bounds.Y + 2, W: max(0, bounds.W-4), H: max(0, bounds.H-4)}
-				p.Stroke(frame, ui.RGBA(255, 255, 255, 0.75), 0, 3)
 				return
 			}
 			// Keep a near-zero alpha hit layer so pointer drags are captured without darkening the screen.
@@ -582,15 +580,24 @@ func (a *island) recordPrepareView(c *ui.Context) {
 			}
 		}
 
-		// Top-left floating control toolbar.
-		left, top := a.recordToolbarOffset()
+		// Bottom-center floating control toolbar.
+		bottom := a.recordToolbarBottomInset()
+		viewW, _ := c.Size()
+		const toolbarWidth = float32(448)
+		left := max(float32(12), (viewW-toolbarWidth)/2)
 		barBg := ui.RGBA(248, 250, 252, 0.95)
 		barBorder := ui.RGBA(15, 23, 42, 0.12)
 		if dark {
 			barBg = ui.RGBA(28, 31, 38, 0.95)
 			barBorder = ui.RGBA(255, 255, 255, 0.12)
 		}
-		ui.Column(c.Key("record-toolbar-wrap")).Absolute().Left(left).Top(top).Gap(6).Children(func() {
+		ui.Column(c.Key("record-toolbar-wrap")).Absolute().Left(left).Bottom(bottom).Gap(6).AlignItems(ui.Center).Children(func() {
+			if r.errMsg != "" {
+				ui.Box(c.Key("record-error")).Padding(6, 10).Radius(8).
+					Background(ui.RGBA(185, 28, 28, 0.90)).Children(func() {
+					ui.Text(c, r.errMsg).FontSize(12).TextColor(ui.RGB(255, 255, 255))
+				})
+			}
 			ui.Row(c.Key("record-toolbar")).Padding(6, 10).Gap(8).AlignItems(ui.Center).
 				Radius(12).Background(barBg).Border(1, barBorder).Children(func() {
 				if ui.Segmented(c.Key("record-scope"), &r.scope, "全屏", "范围").
@@ -625,12 +632,6 @@ func (a *island) recordPrepareView(c *ui.Context) {
 					a.cancelScreenRecordPrepare()
 				}
 			})
-			if r.errMsg != "" {
-				ui.Box(c.Key("record-error")).Padding(6, 10).Radius(8).
-					Background(ui.RGBA(185, 28, 28, 0.90)).Children(func() {
-					ui.Text(c, r.errMsg).FontSize(12).TextColor(ui.RGB(255, 255, 255))
-				})
-			}
 		})
 	})
 }
@@ -846,14 +847,15 @@ func (a *island) openRecordBar() {
 	}
 	a.closeRecordBar()
 	r := &a.recording
-	left, top := a.recordToolbarOffset()
+	const barW, barH = 176, 38
+	bottom := int(a.recordToolbarBottomInset())
 	pos := mygo.Point{
-		X: r.display.Bounds.X + int(left),
-		Y: r.display.Bounds.Y + int(top),
+		X: r.display.Bounds.X + (r.display.Bounds.Width-barW)/2,
+		Y: r.display.Bounds.Y + r.display.Bounds.Height - barH - bottom,
 	}
 	r.barWin = mygo.NewWindow(mygo.WindowOptions{
 		Title: "正在录屏", Content: ui.View(a.recordBarView),
-		Position: &pos, Width: 176, Height: 38,
+		Position: &pos, Width: barW, Height: barH,
 		Frameless: true, Transparent: true, Panel: true, AlwaysOnTop: true,
 		SkipTaskbar: true, DisableResize: true,
 		DisableMaximize: true, DisableMinimize: true, DisableFullScreen: true,
