@@ -40,6 +40,7 @@ func (a *island) openClipboard(fromShortcut bool) {
 	a.editingWidgets = false
 	a.todos.open = false
 	a.todos.draft, a.todos.leaving = nil, nil
+	a.idle.weatherOpen = false
 	history := &a.clipboard
 	if !history.open {
 		history.query = ""
@@ -110,7 +111,7 @@ func (a *island) clipboardCardInSlot(c *ui.Context, slot panelWidgetSlot, progre
 	height := previewHeight + (clipboardPanelHeight-previewHeight)*progress
 	surface := panelCardSurface(c.Key("clipboard-surface"), progress, slot.rect.W, height).
 		Label("剪贴板卡片").Opacity(opacity).
-		IgnoreInput(a.todos.open || opacity < panelCardInputStart)
+		IgnoreInput(a.todos.open || a.idle.weatherOpen || opacity < panelCardInputStart)
 	surface.Children(func() {
 		if progress < panelCardPreviewEnd {
 			a.clipboardPreviewCardWithSize(c, previewHeight, 1-animationPhase(progress, 0, panelCardPreviewEnd), slot.size, writeClipboardEntry)

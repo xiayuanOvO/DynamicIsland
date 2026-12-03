@@ -431,7 +431,7 @@ func (d *widgetDragState) cancel(a *island) {
 }
 
 func (d *widgetDragState) beginPress(a *island, grid panelWidgetGrid, x, y float32, now time.Time) {
-	if a.todos.open || a.clipboard.open || a.media.scrubbing {
+	if a.todos.open || a.clipboard.open || a.idle.weatherOpen || a.media.scrubbing {
 		return
 	}
 	if a.editingWidgets {
@@ -465,7 +465,7 @@ func (d *widgetDragState) updatePointer(a *island, x, y float32, now time.Time) 
 		return 0
 	}
 	d.pointerX, d.pointerY = x, y
-	if a.todos.open || a.clipboard.open || a.media.scrubbing {
+	if a.todos.open || a.clipboard.open || a.idle.weatherOpen || a.media.scrubbing {
 		d.cancel(a)
 		return 0
 	}

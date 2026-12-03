@@ -13,7 +13,7 @@ const (
 )
 
 type islandFrame struct {
-	width, height, open, content, todo, editor, schedule, clipboard, notch float32
+	width, height, open, content, todo, editor, schedule, clipboard, weather, notch float32
 }
 
 func (f islandFrame) aligned() islandFrame {
@@ -60,7 +60,7 @@ func (a *island) transitionCanvasBounds(current mygo.Rectangle, keepExpanded boo
 	return a.windowBounds(width, height)
 }
 
-type islandVelocity struct{ width, height, open, todo, editor, schedule, clipboard, notch float32 }
+type islandVelocity struct{ width, height, open, todo, editor, schedule, clipboard, weather, notch float32 }
 
 type islandAnimation struct {
 	from, to          islandFrame
@@ -124,6 +124,9 @@ func (a *island) targetFrame() islandFrame {
 		}
 		if a.clipboard.open {
 			frame.clipboard = 1
+		}
+		if a.idle.weatherOpen {
+			frame.weather = 1
 		}
 		if a.todos.draft != nil {
 			frame.editor = 1
@@ -206,6 +209,7 @@ func (m *islandAnimation) sample(now time.Time) (islandFrame, islandVelocity) {
 	editor, ve := springSample(m.from.editor, m.velocity.editor, m.to.editor, seconds, frequency)
 	schedule, vs := springSample(m.from.schedule, m.velocity.schedule, m.to.schedule, seconds, frequency)
 	clipboard, vc := springSample(m.from.clipboard, m.velocity.clipboard, m.to.clipboard, seconds, frequency)
+	weather, vw := springSample(m.from.weather, m.velocity.weather, m.to.weather, seconds, frequency)
 	open, vo := springSample(m.from.open, m.velocity.open, m.to.open, seconds, frequency)
 	notch, vn := springSample(m.from.notch, m.velocity.notch, m.to.notch, seconds, frequency)
 	content := animationPhase(open, 0.20, 0.85)
@@ -218,8 +222,9 @@ func (m *islandAnimation) sample(now time.Time) (islandFrame, islandVelocity) {
 		editor:    editor,
 		schedule:  schedule,
 		clipboard: min(1, max(0, clipboard)),
+		weather:   min(1, max(0, weather)),
 		notch:     min(1, max(0, notch)),
-	}, islandVelocity{width: vx, height: vy, open: vo, todo: vt, editor: ve, schedule: vs, clipboard: vc, notch: vn}
+	}, islandVelocity{width: vx, height: vy, open: vo, todo: vt, editor: ve, schedule: vs, clipboard: vc, weather: vw, notch: vn}
 }
 
 // A critically damped spring eases into the target and preserves velocity

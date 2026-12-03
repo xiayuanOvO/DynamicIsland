@@ -123,7 +123,7 @@ func (a *island) todoCardInSlot(c *ui.Context, slot panelWidgetSlot, progress, o
 	}
 	height := previewHeight + (detailHeight-previewHeight)*progress
 	surface := panelCardSurface(c.Key("todo-surface"), progress, slot.rect.W, height).
-		Label("待办卡片").Opacity(opacity).IgnoreInput(a.clipboard.open || opacity < panelCardInputStart)
+		Label("待办卡片").Opacity(opacity).IgnoreInput(a.clipboard.open || a.idle.weatherOpen || opacity < panelCardInputStart)
 	surface.Children(func() {
 		if progress < panelCardPreviewEnd {
 			a.todoPreviewWithSize(c, previewHeight, 1-animationPhase(progress, 0, panelCardPreviewEnd), slot.size)
@@ -262,6 +262,7 @@ func (a *island) openTodos() {
 	t := &a.todos
 	a.editingWidgets = false
 	a.clipboard.open, a.clipboard.confirmClear = false, false
+	a.idle.weatherOpen = false
 	if t.loadFailed {
 		a.loadTodos()
 	}

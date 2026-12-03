@@ -30,15 +30,21 @@ const (
 )
 
 type weatherCacheDay struct {
-	Date        string `json:"date"`
-	Code        int    `json:"code"`
-	Condition   string `json:"condition"`
-	Temperature int    `json:"temperature"`
-	MinTemp     int    `json:"minTemp,omitempty"`
-	HasMin      bool   `json:"hasMin,omitempty"`
-	Sunrise     string `json:"sunrise,omitempty"`
-	Sunset      string `json:"sunset,omitempty"`
-	Rain        bool   `json:"rain"`
+	Date         string `json:"date"`
+	Code         int    `json:"code"`
+	Condition    string `json:"condition"`
+	Temperature  int    `json:"temperature"`
+	MinTemp      int    `json:"minTemp,omitempty"`
+	HasMin       bool   `json:"hasMin,omitempty"`
+	FeelsLike    int    `json:"feelsLike,omitempty"`
+	HasFeelsLike bool   `json:"hasFeelsLike,omitempty"`
+	Humidity     int    `json:"humidity,omitempty"`
+	HasHumidity  bool   `json:"hasHumidity,omitempty"`
+	WindSpeed    int    `json:"windSpeed,omitempty"`
+	HasWindSpeed bool   `json:"hasWindSpeed,omitempty"`
+	Sunrise      string `json:"sunrise,omitempty"`
+	Sunset       string `json:"sunset,omitempty"`
+	Rain         bool   `json:"rain"`
 }
 
 type weatherCacheHour struct {
@@ -200,7 +206,7 @@ func fetchIPLocation(ctx context.Context, endpoint string) (float64, float64, st
 }
 
 func fetchOpenMeteoWeather(ctx context.Context, endpoint string, lat, lon float64, cityKey string) (weatherCache, error) {
-	url := fmt.Sprintf("%s?latitude=%.5f&longitude=%.5f&current=temperature_2m,weather_code&hourly=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset&timezone=auto&forecast_days=14&forecast_hours=24",
+	url := fmt.Sprintf("%s?latitude=%.5f&longitude=%.5f&current=temperature_2m,weather_code,apparent_temperature,relative_humidity_2m,wind_speed_10m&hourly=temperature_2m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset&timezone=auto&forecast_days=14&forecast_hours=24",
 		endpoint, lat, lon)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -218,6 +224,9 @@ func fetchOpenMeteoWeather(ctx context.Context, endpoint string, lat, lon float6
 		Current struct {
 			Temperature *float64 `json:"temperature_2m"`
 			Code        *int     `json:"weather_code"`
+			FeelsLike   *float64 `json:"apparent_temperature"`
+			Humidity    *float64 `json:"relative_humidity_2m"`
+			WindSpeed   *float64 `json:"wind_speed_10m"`
 		} `json:"current"`
 		Hourly struct {
 			Time        []string  `json:"time"`
@@ -244,17 +253,30 @@ func fetchOpenMeteoWeather(ctx context.Context, endpoint string, lat, lon float6
 		return weatherCache{}, errors.New("invalid open-meteo temperature")
 	}
 	cond, _, rain := wmoWeatherInfo(*payload.Current.Code)
+	currentDay := weatherCacheDay{
+		Date:        time.Now().Format(time.DateOnly),
+		Code:        *payload.Current.Code,
+		Condition:   cond,
+		Temperature: temp,
+		Rain:        rain,
+	}
+	if payload.Current.FeelsLike != nil {
+		currentDay.FeelsLike = int(math.Round(*payload.Current.FeelsLike))
+		currentDay.HasFeelsLike = true
+	}
+	if payload.Current.Humidity != nil {
+		currentDay.Humidity = int(math.Round(*payload.Current.Humidity))
+		currentDay.HasHumidity = true
+	}
+	if payload.Current.WindSpeed != nil {
+		currentDay.WindSpeed = int(math.Round(*payload.Current.WindSpeed))
+		currentDay.HasWindSpeed = true
+	}
 	cache := weatherCache{
 		CityKey:   cityKey,
 		Source:    "open-meteo",
 		UpdatedAt: time.Now(),
-		Current: weatherCacheDay{
-			Date:        time.Now().Format(time.DateOnly),
-			Code:        *payload.Current.Code,
-			Condition:   cond,
-			Temperature: temp,
-			Rain:        rain,
-		},
+		Current:   currentDay,
 	}
 	for i := 0; i < len(payload.Daily.Time) && i < len(payload.Daily.Code); i++ {
 		dCond, _, dRain := wmoWeatherInfo(payload.Daily.Code[i])

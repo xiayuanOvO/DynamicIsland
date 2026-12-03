@@ -37,6 +37,7 @@ type idleInfo struct {
 	weather       idleWeather
 	cache         weatherCache
 	cacheLoaded   bool
+	weatherOpen   bool
 	forecastUntil time.Time
 	rainAlertDate string
 	refreshAt     time.Time
@@ -100,7 +101,7 @@ func (a *island) maybeTriggerRainAlert(now time.Time) {
 func (a *island) updateIdleWeather(c *ui.Context) {
 	info := &a.idle
 	showIdle := a.showsIdleCapsule() && a.settings.showsIdleItem(idleItemWeather)
-	showWidget := a.expanded && !a.todos.open && !a.clipboard.open && !a.widgetHidden(widgetWeather)
+	showWidget := a.expanded && (a.idle.weatherOpen || (!a.todos.open && !a.clipboard.open && !a.widgetHidden(widgetWeather)))
 	if (!showIdle && !showWidget) || !a.win.IsVisible() || info.reading {
 		return
 	}
@@ -238,6 +239,9 @@ func fetchWttrWeatherCache(ctx context.Context, endpoint, cityKey string) (weath
 	var payload struct {
 		Current []struct {
 			Temperature string        `json:"temp_C"`
+			FeelsLike   string        `json:"FeelsLikeC"`
+			Humidity    string        `json:"humidity"`
+			WindSpeed   string        `json:"windspeedKmph"`
 			Code        string        `json:"weatherCode"`
 			Chinese     []description `json:"lang_zh-cn"`
 			Localized   []description `json:"lang_xx"`
@@ -285,18 +289,31 @@ func fetchWttrWeatherCache(ctx context.Context, endpoint, cityKey string) (weath
 	if len(payload.NearestArea) > 0 && len(payload.NearestArea[0].AreaName) > 0 {
 		cityName = strings.TrimSpace(payload.NearestArea[0].AreaName[0].Value)
 	}
+	currentDay := weatherCacheDay{
+		Date:        now.Format(time.DateOnly),
+		Code:        code,
+		Condition:   condition,
+		Temperature: temperature,
+		Rain:        idleWeatherIcon(code, condition) == weatherRainIcon || code == 386 || code == 389,
+	}
+	if feelsLike, err := strconv.Atoi(strings.TrimSpace(current.FeelsLike)); err == nil && feelsLike >= -100 && feelsLike <= 80 {
+		currentDay.FeelsLike = feelsLike
+		currentDay.HasFeelsLike = true
+	}
+	if humidity, err := strconv.Atoi(strings.TrimSpace(current.Humidity)); err == nil && humidity >= 0 && humidity <= 100 {
+		currentDay.Humidity = humidity
+		currentDay.HasHumidity = true
+	}
+	if windSpeed, err := strconv.Atoi(strings.TrimSpace(current.WindSpeed)); err == nil && windSpeed >= 0 && windSpeed <= 500 {
+		currentDay.WindSpeed = windSpeed
+		currentDay.HasWindSpeed = true
+	}
 	cache := weatherCache{
 		CityKey:   cityKey,
 		CityName:  cityName,
 		Source:    "wttr.in",
 		UpdatedAt: now,
-		Current: weatherCacheDay{
-			Date:        now.Format(time.DateOnly),
-			Code:        code,
-			Condition:   condition,
-			Temperature: temperature,
-			Rain:        idleWeatherIcon(code, condition) == weatherRainIcon || code == 386 || code == 389,
-		},
+		Current:   currentDay,
 	}
 	for dayIdx, day := range payload.Forecast {
 		dayRain := false
