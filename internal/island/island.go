@@ -202,10 +202,6 @@ func (a *island) createTray() {
 	a.tray.OnClick(a.toggle)
 }
 
-func (a *island) compactIdle() bool {
-	return !a.media.track.Playing && a.todos.next() == nil
-}
-
 func (a *island) toolsPreviewHeight() int {
 	height := a.todos.previewHeight()
 	if a.clipboard.Recording {

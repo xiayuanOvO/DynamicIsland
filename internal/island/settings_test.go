@@ -74,7 +74,7 @@ func TestThemeSettingCanBeChangedAndSaved(t *testing.T) {
 			t.Fatal(err)
 		}
 		settings, err := loadSettings(a.settingsPath())
-		if err != nil || settings.Theme != themeLight || !settings.HideLyrics {
+		if err != nil || settings.Theme != themeLight || !settings.HideLyricOverlay {
 			t.Fatalf("expected to fall back to light and keep the other settings, got %+v, %v", settings, err)
 		}
 		a.settings = settings
@@ -117,7 +117,7 @@ func TestThemeSettingCanBeChangedAndSaved(t *testing.T) {
 		}
 		view.Advance(time.Second)
 		saved, err := loadSettings(a.settingsPath())
-		if err != nil || saved.Theme != step.want || !saved.HideLyrics {
+		if err != nil || saved.Theme != step.want || !saved.HideLyricOverlay {
 			t.Fatalf("switching themes should save the new choice and keep other settings, got %+v, %v", saved, err)
 		}
 	}
@@ -200,7 +200,7 @@ func TestFullscreenHidingSettingCanBeChangedAndSaved(t *testing.T) {
 		view.Key(0, ui.KeySpace)
 		view.Advance(time.Second)
 		saved, err := loadSettings(a.settingsPath())
-		if err != nil || a.settings.HideInFullscreen != enabled || saved.HideInFullscreen != enabled || !saved.HideLyrics {
+		if err != nil || a.settings.HideInFullscreen != enabled || saved.HideInFullscreen != enabled || !saved.HideLyricOverlay {
 			t.Fatalf("switching fullscreen hiding to %v did not preserve the expected settings: %+v, %v", enabled, saved, err)
 		}
 	}
@@ -396,15 +396,25 @@ func TestLyricTransitionSettingCanBeChangedAndSaved(t *testing.T) {
 	if err != nil || saved.LyricTransition != lyricTransitionNone {
 		t.Fatalf("transition setting did not persist, got %d, %v", saved.LyricTransition, err)
 	}
-	if err := view.Click("歌词显示"); err != nil {
-		t.Fatal(err)
+	for range 12 {
+		if view.Focused("显示桌面歌词") {
+			break
+		}
+		view.Key(ui.Shift, ui.KeyTab)
 	}
-	if !a.settings.HideLyrics || view.HasText("歌词过渡") {
-		t.Fatal("the effect setting should be hidden when lyrics are off")
+	if !view.Focused("显示桌面歌词") {
+		t.Fatal("the desktop lyrics switch was not reachable by keyboard")
 	}
-	if err := view.Click("歌词显示"); err != nil {
-		t.Fatal(err)
+	view.Key(0, ui.KeySpace)
+	if !a.settings.HideLyricOverlay || view.HasText("歌词过渡") || view.HasText("歌词偏移") {
+		t.Fatal("desktop effects and timing should be hidden with both lyric displays off")
 	}
+	a.settings.CompactMediaStyle = compactMediaLyric
+	view.Frame()
+	if view.HasText("歌词过渡") || !view.HasText("歌词偏移") {
+		t.Fatal("inline lyrics should retain timing controls without desktop effects")
+	}
+	view.Key(0, ui.KeySpace)
 	if !view.HasText("歌词过渡") || a.settings.LyricTransition != lyricTransitionNone {
 		t.Fatal("showing lyrics should restore the effect setting and its selection")
 	}

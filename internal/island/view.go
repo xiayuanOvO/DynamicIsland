@@ -99,16 +99,15 @@ func (a *island) hover(c *ui.Context, hovered bool) {
 
 func (a *island) header(c *ui.Context, open float32) {
 	docked := a.dock.side.isSide()
-	idle := a.compactIdle()
+	mode := a.mode()
 	track := a.media.track
-	playing := track.Playing && track.Title != ""
 	now := c.Now()
 	alertActive, alertProgress, alertExiting := false, float32(0), false
 	if !docked && !a.expanded {
 		alertActive, alertProgress, alertExiting = a.activeCapsuleAlert(now, c.Preferences().ReduceMotion)
 	}
 	height := float32(compactHeight)
-	if !docked && (idle || playing || alertActive) {
+	if !docked && (mode != islandModeTodo || alertActive) {
 		height = idleCapsuleHeight
 	}
 	height += (panelHeaderHeight - height) * open
@@ -119,7 +118,7 @@ func (a *island) header(c *ui.Context, open float32) {
 	compactAlpha := 1 - animationPhase(open, 0, 0.6)
 	baseAlpha := compactAlpha * (1 - alertProgress)
 	baseShiftY := -7 * alertProgress
-	showIdle := baseAlpha > 0.01 && idle
+	showIdle := baseAlpha > 0.01 && mode == islandModeIdle
 	showFace := showIdle && a.settings.showsIdleItem(idleItemFace)
 	if !showFace {
 		a.face = idleFaceState{}
@@ -162,10 +161,10 @@ func (a *island) header(c *ui.Context, open float32) {
 			}
 			return
 		}
-		if baseAlpha > 0.01 && playing {
+		if baseAlpha > 0.01 && mode == islandModePlayback {
 			const coverSize, timeWidth, waveHeight = 26, 42, 20
 			mediaHeight := float32(idleCapsuleHeight)
-			showLyric := !docked && a.settings.CompactMediaStyle == compactMediaLyric
+			showLyric := a.usesCompactLyrics()
 			mediaWidth, waveInset, bandsPerBar := float32(compactMediaWidth-20), float32(46), 4
 			if showLyric {
 				mediaWidth = float32(compactMediaLyricWidth - 20)
@@ -206,11 +205,8 @@ func (a *island) header(c *ui.Context, open float32) {
 				})
 			})
 		}
-		if baseAlpha > 0.01 && !playing {
+		if baseAlpha > 0.01 && mode == islandModeTodo {
 			item := a.todos.next()
-			if item == nil {
-				return
-			}
 			width := float32(compactWidth)
 			if docked {
 				width = compactHeight
@@ -518,17 +514,19 @@ func panelCardSurface(c *ui.Context, progress, previewWidth, height float32) ui.
 }
 
 func (a *island) menu(m *ui.Menu) {
-	if !a.settings.HideLyrics && a.media.track.Playing && a.media.track.Title != "" {
-		song := songForTrack(a.media.track)
-		offset := a.lyricOffset(song)
-		if m.Item("歌词提前 0.5 秒").Disabled(offset >= lyricOffsetMax).Chosen() {
-			a.setLyricOffset(song, offset+lyricOffsetStep)
-		}
-		if m.Item("歌词延后 0.5 秒").Disabled(offset <= -lyricOffsetMax).Chosen() {
-			a.setLyricOffset(song, offset-lyricOffsetStep)
-		}
-		if offset != 0 && m.Item("重置歌词偏移 ("+formatLyricOffset(offset)+")").Chosen() {
-			a.setLyricOffset(song, 0)
+	if a.mode() == islandModePlayback {
+		if a.usesPlaybackLyrics() {
+			song := songForTrack(a.media.track)
+			offset := a.lyricOffset(song)
+			if m.Item("歌词提前 0.5 秒").Disabled(offset >= lyricOffsetMax).Chosen() {
+				a.setLyricOffset(song, offset+lyricOffsetStep)
+			}
+			if m.Item("歌词延后 0.5 秒").Disabled(offset <= -lyricOffsetMax).Chosen() {
+				a.setLyricOffset(song, offset-lyricOffsetStep)
+			}
+			if offset != 0 && m.Item("重置歌词偏移 ("+formatLyricOffset(offset)+")").Chosen() {
+				a.setLyricOffset(song, 0)
+			}
 		}
 		if m.Item("歌词管理…").Chosen() {
 			if a.win != nil {

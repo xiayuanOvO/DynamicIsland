@@ -66,7 +66,7 @@ func (a *island) updateBattery(c *ui.Context) {
 	b := &a.battery
 	showOverview := a.expanded && !a.todos.open && !a.clipboard.open
 	showIdle := a.showsIdleCapsule() && a.settings.showsIdleItem(idleItemBattery)
-	watchLow := a.settings.LowBatteryAlert && a.media.track.Playing && a.media.track.Title != ""
+	watchLow := a.settings.LowBatteryAlert && a.mode() == islandModePlayback
 	if !battery.Supported || (!showOverview && !showIdle && !watchLow) || !a.win.IsVisible() || b.reading {
 		return
 	}

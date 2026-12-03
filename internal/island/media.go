@@ -308,7 +308,7 @@ func (a *island) updateWave(c *ui.Context) {
 	}
 	var levels audiolevel.Bars
 	var running bool
-	if m.track.Playing {
+	if a.mode() == islandModePlayback {
 		if m.capture == nil {
 			m.capture = audiolevel.Start()
 		}

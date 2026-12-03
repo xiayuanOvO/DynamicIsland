@@ -137,21 +137,23 @@ func (a *island) targetFrame() islandFrame {
 		}
 		return frame
 	}
-	width := float32(compactWidth)
 	if a.dock.side.isSide() {
-		width = compactHeight
-	} else if a.capsuleAlertWantsWidth(time.Now()) {
+		return islandFrame{width: compactHeight, height: compactHeight}
+	}
+	if a.capsuleAlertWantsWidth(time.Now()) {
 		return islandFrame{width: a.capsuleAlertTargetWidth() + extraW, height: idleCapsuleHeight, notch: notch}
-	} else if a.compactIdle() {
+	}
+	switch a.mode() {
+	case islandModeIdle:
 		return islandFrame{width: float32(a.idleCapsuleWidth()) + extraW, height: idleCapsuleHeight, notch: notch}
-	} else if a.media.track.Playing && a.media.track.Title != "" {
+	case islandModePlayback:
 		w := float32(compactMediaWidth)
-		if a.settings.CompactMediaStyle == compactMediaLyric {
+		if a.usesCompactLyrics() {
 			w = compactMediaLyricWidth
 		}
 		return islandFrame{width: w + extraW, height: idleCapsuleHeight, notch: notch}
 	}
-	return islandFrame{width: width + extraW, height: compactHeight, notch: notch}
+	return islandFrame{width: compactWidth + extraW, height: compactHeight, notch: notch}
 }
 
 func (m *islandAnimation) retarget(target islandFrame, now time.Time) {
