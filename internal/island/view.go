@@ -232,20 +232,24 @@ func (a *island) header(c *ui.Context, open float32) {
 
 func (a *island) body(c *ui.Context, frame islandFrame) {
 	opacity := frame.content
-	todo, clipboard := frame.todo, frame.clipboard
+	todo, clipboard, weather := frame.todo, frame.clipboard, frame.weather
 	if c.Preferences().ReduceMotion {
-		todo, clipboard = 0, 0
+		todo, clipboard, weather = 0, 0, 0
 		if a.todos.open {
 			todo = 1
 		}
 		if a.clipboard.open {
 			clipboard = 1
 		}
+		if a.idle.weatherOpen {
+			weather = 1
+		}
 	}
 	if !a.clipboard.Recording {
 		clipboard = 0
 	}
-	progress := max(todo, clipboard)
+	progress := max(todo, clipboard, weather)
+	detailOpen := a.todos.open || a.clipboard.open || a.idle.weatherOpen
 	overviewOpacity := 1 - animationPhase(progress, 0, panelCardPreviewEnd)
 	grid := a.panelWidgetLayout()
 
@@ -261,6 +265,8 @@ func (a *island) body(c *ui.Context, frame islandFrame) {
 			containerHeight = grid.height + (detailHeight-grid.height)*todo
 		} else if clipboard > 0 {
 			containerHeight = grid.height + (clipboardPanelHeight-grid.height)*clipboard
+		} else if weather > 0 {
+			containerHeight = grid.height + (weatherDetailHeight-grid.height)*weather
 		}
 
 		gridBox := ui.Box(c.Key("widgets-grid")).FillWidth().Height(containerHeight).Shrink(0)
@@ -270,7 +276,7 @@ func (a *island) body(c *ui.Context, frame islandFrame) {
 			}
 			switch ev.Kind {
 			case ui.InputPointerDown:
-				if progress == 0 && !a.todos.open && !a.clipboard.open {
+				if progress == 0 && !detailOpen {
 					a.widgetDrag.beginPress(a, grid, ev.X, ev.Y, ev.Time)
 				}
 			case ui.InputPointerUp:
@@ -292,9 +298,9 @@ func (a *island) body(c *ui.Context, frame islandFrame) {
 		}
 
 		dragging := a.widgetDrag.active()
-		canConfigure := progress == 0 && !a.todos.open && !a.clipboard.open && !dragging
+		canConfigure := progress == 0 && !detailOpen && !dragging
 
-		if a.editingWidgets && !dragging && progress == 0 && !a.todos.open && !a.clipboard.open {
+		if a.editingWidgets && !dragging && progress == 0 && !detailOpen {
 			gridBox.Cursor(ui.CursorGrab)
 		}
 
@@ -314,7 +320,7 @@ func (a *island) body(c *ui.Context, frame islandFrame) {
 				dy := a.widgetDrag.pointerY - a.widgetDrag.startY
 
 				switch slot.id {
-				case widgetBattery, widgetWeather, widgetMedia:
+				case widgetBattery, widgetMedia:
 					if progress >= panelCardPreviewEnd {
 						continue
 					}
@@ -335,24 +341,47 @@ func (a *island) body(c *ui.Context, frame islandFrame) {
 							Border(1.5, c.Theme().Accent.Alpha(0.55))
 					} else {
 						wrapper.Opacity(overviewOpacity).
-							IgnoreInput(progress > 0 || a.todos.open || a.clipboard.open || dragging)
+							IgnoreInput(progress > 0 || detailOpen || dragging)
 					}
 					wrapper.Children(func() {
-						switch slot.id {
-						case widgetBattery:
+						if slot.id == widgetBattery {
 							a.batteryWidget(c, slot.size, rect.W, rect.H)
-						case widgetWeather:
-							a.weatherWidget(c, slot.size, rect.W, rect.H)
-						default:
+						} else {
 							a.mediaWidget(c, slot.size, rect.W, rect.H)
 						}
 					})
 
-				case widgetTodo:
-					if !(todo > 0 || clipboard < panelCardPreviewEnd) {
+				case widgetWeather:
+					if !(weather > 0 || max(todo, clipboard) < panelCardPreviewEnd) {
 						continue
 					}
-					todoFade := max(0, clipboard-todo)
+					weatherFade := max(0, max(todo, clipboard)-weather)
+					cardOpacity := 1 - animationPhase(weatherFade, 0, panelCardPreviewEnd)
+					left := slot.rect.X * (1 - weather)
+					top := slot.rect.Y * (1 - weather)
+					renderSlot := slot
+					if isDragged {
+						renderSlot.rect = a.widgetDrag.originRect
+						left = a.widgetDrag.originRect.X + dx
+						top = a.widgetDrag.originRect.Y + dy
+					}
+					card := a.weatherCardInSlot(c, renderSlot, weather, cardOpacity).
+						Absolute().Left(left).Top(top)
+					if canConfigure {
+						card.ContextMenu(func(m *ui.Menu) { a.widgetSizeMenu(m, widgetWeather) })
+					}
+					if isDragged {
+						card.ZIndex(20).Scale(1.03, 1.03).Opacity(0.95).
+							Border(1.5, c.Theme().Accent.Alpha(0.55))
+					} else if weather > 0 {
+						card.ZIndex(5)
+					}
+
+				case widgetTodo:
+					if !(todo > 0 || max(clipboard, weather) < panelCardPreviewEnd) {
+						continue
+					}
+					todoFade := max(0, max(clipboard, weather)-todo)
 					cardOpacity := 1 - animationPhase(todoFade, 0, panelCardPreviewEnd)
 					left := slot.rect.X * (1 - todo)
 					top := slot.rect.Y * (1 - todo)
@@ -375,10 +404,10 @@ func (a *island) body(c *ui.Context, frame islandFrame) {
 					}
 
 				case widgetClipboard:
-					if !(a.clipboard.Recording && (clipboard > 0 || todo < panelCardPreviewEnd)) {
+					if !(a.clipboard.Recording && (clipboard > 0 || max(todo, weather) < panelCardPreviewEnd)) {
 						continue
 					}
-					clipboardFade := max(0, todo-clipboard)
+					clipboardFade := max(0, max(todo, weather)-clipboard)
 					cardOpacity := 1 - animationPhase(clipboardFade, 0, panelCardPreviewEnd)
 					left := slot.rect.X * (1 - clipboard)
 					top := slot.rect.Y * (1 - clipboard)
@@ -428,7 +457,7 @@ func (a *island) body(c *ui.Context, frame islandFrame) {
 			footerH := float32(a.overviewFooterHeight())
 			footerWrap := ui.Column(c.Key("overview-footer-wrap")).FillWidth().
 				Height(footerH * (1 - progress)).Shrink(0).Justify(ui.End).
-				Opacity(overviewOpacity).IgnoreInput(progress > 0 || a.todos.open || a.clipboard.open || dragging)
+				Opacity(overviewOpacity).IgnoreInput(progress > 0 || detailOpen || dragging)
 			footerWrap.Children(func() {
 				a.overviewFooter(c)
 			})
@@ -576,6 +605,12 @@ func (a *island) shortcuts(c *ui.Context) {
 			} else {
 				a.todos.open = false
 			}
+		}
+		return
+	}
+	if a.expanded && a.idle.weatherOpen {
+		if c.Shortcut(0, ui.KeyEscape) {
+			a.idle.weatherOpen = false
 		}
 		return
 	}

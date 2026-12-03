@@ -235,6 +235,9 @@ func (a *island) panelHeight() int {
 	if a.clipboard.open {
 		return panelHeaderHeight + 20 + clipboardPanelHeight
 	}
+	if a.idle.weatherOpen {
+		return panelHeaderHeight + 20 + weatherDetailHeight
+	}
 	return a.overviewHeight()
 }
 
@@ -250,6 +253,7 @@ func (a *island) setExpanded(expanded bool) {
 		a.todos.draft, a.todos.leaving = nil, nil
 		a.clipboard.open, a.clipboard.confirmClear = false, false
 		a.clipboard.pendingPaste = nil
+		a.idle.weatherOpen = false
 	}
 	a.media.scrubbing = false
 	now := time.Now()
@@ -344,7 +348,7 @@ func (a *island) applyWindowFrame(frame islandFrame, animated bool) {
 	if animated && (frame != a.animation.to || keepExpandedCanvas) && !a.dock.side.isSide() && !morphingNotch {
 		starting := a.canvas.restore == nil
 		if starting && (keepExpandedCanvas || a.animation.from.open != a.animation.to.open || a.animation.from.todo != a.animation.to.todo ||
-			a.animation.from.clipboard != a.animation.to.clipboard) {
+			a.animation.from.clipboard != a.animation.to.clipboard || a.animation.from.weather != a.animation.to.weather) {
 			a.canvas = startTransitionCanvas(a.win, topNotch)
 			if a.canvas.restore != nil {
 				target := a.transitionCanvasBounds(a.canvas.bounds, keepExpandedCanvas)
