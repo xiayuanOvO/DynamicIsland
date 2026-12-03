@@ -2,14 +2,35 @@ package battery
 
 import (
 	"context"
+	_ "embed"
+	"slices"
 	"unsafe"
 
+	"dynamicisland/internal/windowsps"
 	"golang.org/x/sys/windows"
 )
 
+//go:embed bluetooth_windows.ps1
+var bluetoothScript string
+
+var encodedBluetoothScript = windowsps.Encode(bluetoothScript)
 var getSystemPowerStatus = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetSystemPowerStatus")
 
-func Read(context.Context) Snapshot {
+func Read(ctx context.Context) Snapshot { return ReadIncremental(ctx, nil) }
+
+func ReadIncremental(ctx context.Context, onPartial func(Snapshot)) Snapshot {
+	snapshot := Snapshot{computer: readWindowsComputer()}
+	if onPartial != nil && snapshot.computer != nil {
+		onPartial(Snapshot{computer: slices.Clone(snapshot.computer)})
+	}
+	cmd := windowsps.Command(ctx, windowsps.Path(), encodedBluetoothScript)
+	// A BLE timeout can leave a complete PnP snapshot in stdout.
+	output, _ := cmd.Output()
+	snapshot.bluetooth = decodeWindowsBluetooth(output)
+	return snapshot
+}
+
+func readWindowsComputer() []Reading {
 	const charging, noBattery, unknownStatus = 8, 128, 255
 	var status struct {
 		acLine, flags, percent, saver byte
@@ -17,18 +38,16 @@ func Read(context.Context) Snapshot {
 	}
 	ok, _, _ := getSystemPowerStatus.Call(uintptr(unsafe.Pointer(&status)))
 	if ok == 0 {
-		return Snapshot{}
+		return nil
 	}
 	if status.flags != unknownStatus && status.flags&noBattery != 0 {
-		return Snapshot{computer: []Reading{}}
+		return []Reading{}
 	}
 	if status.percent > 100 {
-		return Snapshot{}
+		return nil
 	}
-	return Snapshot{computer: []Reading{{
+	return []Reading{{
 		ID: "computer", Name: "本机", Kind: Computer, Percent: int(status.percent),
 		Charging: status.flags != unknownStatus && status.flags&charging != 0,
-	}}}
+	}}
 }
-
-func ReadIncremental(ctx context.Context, _ func(Snapshot)) Snapshot { return Read(ctx) }

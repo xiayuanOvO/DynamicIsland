@@ -8,13 +8,13 @@ import (
 	"image"
 	"image/png"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"dynamicisland/internal/lyrics"
+	"dynamicisland/internal/windowsps"
 )
 
 func TestReadWindowsArtwork(t *testing.T) {
@@ -38,7 +38,7 @@ $referenceType = [Windows.Storage.Streams.RandomAccessStreamReference, Windows.S
 $file = Wait-Result ($fileType::GetFileFromPathAsync($env:DYNAMICISLAND_TEST_ARTWORK_PATH)) $fileType
 Read-Artwork ($referenceType::CreateFromFile($file))
 `
-	cmd := exec.CommandContext(t.Context(), Adapter(), "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encodePowerShell(script))
+	cmd := windowsps.Command(t.Context(), Adapter(), windowsps.Encode(script))
 	cmd.Env = append(os.Environ(), "DYNAMICISLAND_TEST_ARTWORK_PATH="+path)
 	output, err := cmd.Output()
 	if err != nil {
