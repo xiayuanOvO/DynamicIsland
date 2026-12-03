@@ -22,7 +22,7 @@ macOS 和 Windows 默认开启「设置 → 应用 → 全屏时隐藏灵动岛�
 
 主要面向 Windows 11 22H2 及以上版本。Windows x64 使用系统合成器模糊灵动岛背后的桌面和窗口，并将效果裁剪到灵动岛的圆角轮廓内。无法创建模糊背景时使用实色渐变。macOS 使用 MyGo 的系统玻璃材质，Linux 使用渐变背景。
 
-需要 Go 1.27.3+。`go.mod` 固定 MyGo v0.9.2；开启 `GOTOOLCHAIN=auto` 时，Go 会按需下载所需工具链。
+需要 Go 1.27.3+。`go.mod` 固定 MyGo v0.11.1。开启 `GOTOOLCHAIN=auto` 时，Go 会按需下载所需工具链。
 
 ```powershell
 go mod download
