@@ -253,6 +253,24 @@ func TestLyricScrollAdjustsToPlaybackDeadline(t *testing.T) {
 	}
 }
 
+func TestDesktopLyricsToggleKeepsInlineLyrics(t *testing.T) {
+	a := island{settings: appSettings{CompactMediaStyle: compactMediaLyric}}
+	a.media.track = nowplaying.Track{Title: "测试曲目", Playing: true, Position: 10, Rate: 1, Sampled: time.Now()}
+	a.lyrics.cache = map[lyrics.Song]lyricCacheEntry{
+		songForTrack(a.media.track): {lines: lyrics.Lines{{At: 0, Text: "测试歌词"}}},
+	}
+	frame := a.targetFrame()
+	w, h := int(frame.width), int(frame.height)
+	view := ui.NewTester(func(c *ui.Context) { a.updateLyrics(c, frame, w, h) }, w, h)
+	for _, hidden := range []bool{false, true, false} {
+		a.settings.HideLyricOverlay = hidden
+		view.Frame()
+		if (a.lyrics.anchor == (mygo.Rectangle{})) != hidden || a.lyrics.rows[1] != "测试歌词" {
+			t.Fatalf("hidden = %t: anchor = %v, inline lyric = %q", hidden, a.lyrics.anchor, a.lyrics.rows[1])
+		}
+	}
+}
+
 func TestLyricsEmptyResultRetriesAfterTTLAndRefetchClearsCache(t *testing.T) {
 	dir := t.TempDir()
 	var calls atomic.Int32

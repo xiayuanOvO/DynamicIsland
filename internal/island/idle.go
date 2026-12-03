@@ -56,7 +56,7 @@ func (i idleInfo) showsTomorrowRain(now time.Time) bool {
 }
 
 func (a *island) showsIdleCapsule() bool {
-	return !a.expanded && !a.dock.side.isSide() && a.compactIdle()
+	return !a.expanded && !a.dock.side.isSide() && a.mode() == islandModeIdle
 }
 
 func (a *island) idleCapsuleWidth() int {

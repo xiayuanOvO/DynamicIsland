@@ -132,6 +132,14 @@ func (a *island) refetchCurrentLyrics() {
 	}
 }
 
+func (a *island) usesCompactLyrics() bool {
+	return a.settings.CompactMediaStyle == compactMediaLyric && !a.dock.side.isSide()
+}
+
+func (a *island) usesPlaybackLyrics() bool {
+	return !a.settings.HideLyricOverlay || a.usesCompactLyrics()
+}
+
 func (a *island) updateLyrics(c *ui.Context, frame islandFrame, width, height int) {
 	overlay := &a.lyrics
 	track := a.media.track
@@ -147,12 +155,8 @@ func (a *island) updateLyrics(c *ui.Context, frame islandFrame, width, height in
 	var lineEndsAt time.Time
 	var sampledAt time.Time
 	var sampledPos, playRate, lyricOffset float64
-	needLyrics := !a.settings.HideLyrics || a.settings.CompactMediaStyle == compactMediaLyric
-	if needLyrics && (a.win == nil || a.win.IsVisible()) && track.Playing && track.Title != "" && track.HasPosition() {
-		song = lyrics.Song{
-			Title: strings.TrimSpace(track.Title), Artist: strings.TrimSpace(track.Artist),
-			Album: strings.TrimSpace(track.Album), Duration: math.Round(track.Duration),
-		}
+	if a.mode() == islandModePlayback && a.usesPlaybackLyrics() && track.HasPosition() && (a.win == nil || a.win.IsVisible()) {
+		song = songForTrack(track)
 		entry, cached := overlay.cache[song]
 		if cached && len(entry.lines) == 0 && !entry.retryAfter.IsZero() {
 			if !now.Before(entry.retryAfter) {
@@ -237,9 +241,11 @@ func (a *island) updateLyrics(c *ui.Context, frame islandFrame, width, height in
 					// Anchor to the player sample so repainting alone does not change the deadline.
 					lineEndsAt = track.Sampled.Add(time.Duration((end - (track.Position + offset)) / track.Rate * float64(time.Second)))
 				}
-				anchor = a.windowBounds(width, height)
-				if a.dock.side.isSide() {
-					side = a.dock.side
+				if !a.settings.HideLyricOverlay {
+					anchor = a.windowBounds(width, height)
+					if a.dock.side.isSide() {
+						side = a.dock.side
+					}
 				}
 			}
 		}
@@ -287,7 +293,7 @@ func (a *island) updateLyrics(c *ui.Context, frame islandFrame, width, height in
 	}
 	a.win.Update(func() {
 		var bounds mygo.Rectangle
-		if overlay.rows[1] != "" && !a.settings.HideLyrics && a.win.IsVisible() && !a.expanded {
+		if overlay.anchor.Width > 0 && !a.settings.HideLyricOverlay && a.win.IsVisible() && !a.expanded {
 			display := a.dock.display
 			if overlay.side == dockNone {
 				display = mygo.Screen.DisplayMatching(overlay.anchor)

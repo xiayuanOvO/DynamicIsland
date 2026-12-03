@@ -254,14 +254,15 @@ func (a *island) mediaSettings(c *ui.Context) bool {
 	})
 	settingsSection(c.Key("lyrics-settings"), "歌词", func() {
 		settingsRow(c.Key("lyric-settings")).Children(func() {
-			ui.Text(c, "显示歌词").Grow(1).FontSize(13).TextColor(c.Theme().Text)
-			shown := !a.settings.HideLyrics
-			if ui.Switch(c.Key("show-lyrics"), &shown).Label("歌词显示").Changed() {
-				a.settings.HideLyrics = !shown
+			const label = "显示桌面歌词"
+			ui.Text(c, label).Grow(1).FontSize(13).TextColor(c.Theme().Text).AccessHidden(true)
+			shown := !a.settings.HideLyricOverlay
+			if ui.Switch(c.Key("show-lyrics"), &shown).Label(label).Changed() {
+				a.settings.HideLyricOverlay = !shown
 				changed = true
 			}
 		})
-		if !a.settings.HideLyrics {
+		if !a.settings.HideLyricOverlay {
 			style := &a.settings.LyricStyle
 			settingsDivider(c)
 			settingsRow(c.Key("lyric-translation-settings")).Children(func() {
@@ -333,6 +334,8 @@ func (a *island) mediaSettings(c *ui.Context) bool {
 					changed = true
 				}
 			})
+		}
+		if a.usesPlaybackLyrics() {
 			settingsDivider(c)
 			a.lyricOffsetSettings(c)
 		}

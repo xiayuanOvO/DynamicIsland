@@ -37,7 +37,7 @@ type appSettings struct {
 	Theme            int              `json:"theme,omitempty"`
 	Mode             int              `json:"waveColorMode"`
 	Color            ui.Color         `json:"waveColor"`
-	HideLyrics           bool                `json:"hideLyrics,omitempty"`
+	HideLyricOverlay     bool                `json:"hideLyrics,omitempty"`
 	ShowLyricTranslation bool                `json:"showLyricTranslation,omitempty"`
 	LyricTransition      int                 `json:"lyricTransition,omitempty"`
 	LyricLineCount       int                 `json:"lyricLineCount,omitempty"`

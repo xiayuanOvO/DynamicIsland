@@ -59,7 +59,7 @@ func (a *island) capsuleAlertWantsWidth(now time.Time) bool {
 }
 
 func (a *island) capsuleAlertTargetWidth() float32 {
-	if a.compactIdle() {
+	if a.mode() == islandModeIdle {
 		return float32(max(capsuleAlertWidth, a.idleCapsuleWidth()))
 	}
 	return capsuleAlertWidth

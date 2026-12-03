@@ -2,6 +2,7 @@ package island
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -10,6 +11,70 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
+
+func TestLyricContextMenuFollowsPlaybackMode(t *testing.T) {
+	track := nowplaying.Track{Title: "测试曲目", Playing: true}
+	paused := nowplaying.Track{Title: track.Title}
+	tests := []struct {
+		name       string
+		track      nowplaying.Track
+		todo       bool
+		lyricStyle bool
+		hide       bool
+		side       dockSide
+		manage     bool
+		offset     bool
+	}{
+		{name: "胶囊歌词", track: track, lyricStyle: true, hide: true, manage: true, offset: true},
+		{name: "仅桌面歌词", track: track, manage: true, offset: true},
+		{name: "隐藏桌面歌词", track: track, hide: true, manage: true},
+		{name: "侧边停靠仅律动", track: track, lyricStyle: true, hide: true, side: dockRight, manage: true},
+		{name: "播放优先于待办", track: track, todo: true, manage: true, offset: true},
+		{name: "暂停", track: paused, lyricStyle: true},
+		{name: "待办", todo: true, lyricStyle: true},
+		{name: "播放器未提供曲目", track: nowplaying.Track{Title: " ", Playing: true}, lyricStyle: true},
+		{name: "空闲", lyricStyle: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var a island
+			a.media.track, a.dock.side = tt.track, tt.side
+			a.settings.HideLyricOverlay = tt.hide
+			if tt.lyricStyle {
+				a.settings.CompactMediaStyle = compactMediaLyric
+			}
+			if tt.todo {
+				a.todos.items = []todoItem{{ID: "test", Title: "测试待办"}}
+			}
+			frame := a.targetFrame()
+			view := ui.NewTester(func(c *ui.Context) {
+				ui.Column(c).Fill().ContextMenu(a.menu).Children(func() { a.header(c, 0) })
+			}, int(frame.width), int(frame.height))
+			view.RightClickAt(frame.width/2, frame.height/2)
+			menu := view.Menu()
+			if !slices.Contains(menu, "设置…") ||
+				slices.Contains(menu, "歌词管理…") != tt.manage ||
+				slices.Contains(menu, "歌词提前 0.5 秒") != tt.offset ||
+				slices.Contains(menu, "歌词延后 0.5 秒") != tt.offset {
+				t.Fatalf("menu = %v, want lyric manager %t and timing controls %t", menu, tt.manage, tt.offset)
+			}
+			if tt.lyricStyle && tt.offset {
+				view.CloseMenu()
+				view.Key(0, ui.KeyTab)
+				view.Key(ui.Shift, ui.KeyF10)
+				if !slices.Contains(view.Menu(), "歌词管理…") {
+					t.Fatalf("keyboard context menu is missing lyric manager: %v", view.Menu())
+				}
+				if err := view.ChooseMenuItem("歌词提前 0.5 秒"); err != nil {
+					t.Fatal(err)
+				}
+				if got := a.lyricOffset(songForTrack(tt.track)); got != lyricOffsetStep {
+					t.Errorf("lyric offset = %.1f, want %.1f", got, lyricOffsetStep)
+				}
+			}
+		})
+	}
+}
 
 func TestLyricGapSettingsAndBounds(t *testing.T) {
 	dir := t.TempDir()
@@ -74,7 +139,7 @@ func TestCompactMediaLyricStyle(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "settings.json")
 
-	s := appSettings{Color: accent, CompactMediaStyle: compactMediaLyric}
+	s := appSettings{Color: accent, CompactMediaStyle: compactMediaLyric, HideLyricOverlay: true}
 	if err := s.save(path); err != nil {
 		t.Fatal(err)
 	}
