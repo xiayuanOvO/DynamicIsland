@@ -153,6 +153,9 @@ func TestDecodeArtworkDownscalesLargeImage(t *testing.T) {
 }
 
 func TestMediaCoverClickActivatesSourceApp(t *testing.T) {
+	if missing := mediaIcon.Unsupported(); len(missing) != 0 {
+		t.Fatalf("mediaIcon has unsupported SVG features: %v", missing)
+	}
 	for _, tc := range []struct {
 		name  string
 		size  widgetSize

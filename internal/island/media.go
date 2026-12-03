@@ -360,15 +360,28 @@ func (a *island) openMediaSource() {
 	}()
 }
 
-func (m *islandMedia) cover(c *ui.Context, size float32) ui.Element {
-	return ui.Box(c).Size(size, size).Shrink(0).Radius(min(18, size*0.225)).Clip().Label("专辑封面").
-		Background(colorsFor(c.Theme().Dark).glass.Alpha(0.4)).Center().Children(func() {
-		if m.artwork != nil {
+func mediaPlaceholderColors(dark bool) (top, bottom, border, icon ui.Color) {
+	if dark {
+		return ui.RGB(66, 74, 90).Alpha(0.86), ui.RGB(42, 48, 60).Alpha(0.92), white.Alpha(0.14), white.Alpha(0.76)
+	}
+	return ui.RGB(234, 240, 250).Alpha(0.95), ui.RGB(206, 217, 236).Alpha(0.95), white.Alpha(0.80), ui.RGB(102, 118, 146)
+}
+
+func (m *islandMedia) populateCover(c *ui.Context, el ui.Element, size float32) ui.Element {
+	if m.artwork != nil {
+		return el.Background(colorsFor(c.Theme().Dark).glass.Alpha(0.4)).Center().Children(func() {
 			ui.Image(c, m.artwork).Fill().Fit(ui.Cover)
-		} else {
-			ui.Icon(c, mediaIcon).Size(size/2, size/2).TextColor(c.Theme().TextMuted)
-		}
+		})
+	}
+	top, bottom, border, iconColor := mediaPlaceholderColors(c.Theme().Dark)
+	return el.Gradient(top, bottom, 145).Border(0.75, border).Center().Children(func() {
+		ui.Icon(c, mediaIcon).Size(size*0.46, size*0.46).TextColor(iconColor)
 	})
+}
+
+func (m *islandMedia) cover(c *ui.Context, size float32) ui.Element {
+	box := ui.Box(c).Size(size, size).Shrink(0).Radius(min(18, size*0.225)).Clip().Label("专辑封面")
+	return m.populateCover(c, box, size)
 }
 
 func (m *islandMedia) coverButton(c *ui.Context, size float32, onOpen func()) ui.Element {
@@ -376,18 +389,11 @@ func (m *islandMedia) coverButton(c *ui.Context, size float32, onOpen func()) ui
 		return m.cover(c, size)
 	}
 	btn := ui.ButtonBase(c).Size(size, size).Shrink(0).Radius(min(18, size*0.225)).Clip().
-		Background(colorsFor(c.Theme().Dark).glass.Alpha(0.4)).Center().
 		Cursor(ui.CursorPointer).Label("专辑封面").Tooltip("打开播放应用")
 	if btn.Hovered() {
 		btn.Scale(1.03, 1.03)
 	}
-	btn.Children(func() {
-		if m.artwork != nil {
-			ui.Image(c, m.artwork).Fill().Fit(ui.Cover)
-		} else {
-			ui.Icon(c, mediaIcon).Size(size/2, size/2).TextColor(c.Theme().TextMuted)
-		}
-	})
+	m.populateCover(c, btn, size)
 	if btn.Clicked() {
 		onOpen()
 	}
