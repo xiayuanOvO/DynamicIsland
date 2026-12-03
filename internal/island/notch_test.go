@@ -8,6 +8,37 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestNotchPixelBandsFollowOutlineAcrossDPIAndMorph(t *testing.T) {
+	for _, scale := range []float32{1, 1.25, 1.5, 2} {
+		width, height := int32(200*scale), int32(idleCapsuleHeight*scale)
+		for _, progress := range []float32{0.1, notchFlattenPhase, 0.65, 1} {
+			bands := notchPixelBands(width, height, scale, progress)
+			path := notchOutlinePath(ui.Rect{W: 200, H: idleCapsuleHeight}, 0, progress, true)
+			var nextY int32
+			for _, band := range bands {
+				left, top, right, bottom := band[0], band[1], band[2], band[3]
+				if top != nextY || bottom <= top || right != width-left || left < 0 || right <= left {
+					t.Fatalf("scale=%g progress=%g: invalid band %v after row %d", scale, progress, band, nextY)
+				}
+				for y := top; y < bottom; y++ {
+					py := (float32(y) + 0.5) / scale
+					if !path.Contains((float32(left)+0.5)/scale, py) ||
+						(left > 0 && path.Contains((float32(left)-0.5)/scale, py)) {
+						t.Fatalf("scale=%g progress=%g: band %v diverges from the outline at row %d", scale, progress, band, y)
+					}
+				}
+				nextY = bottom
+			}
+			if nextY != height {
+				t.Fatalf("scale=%g progress=%g: last row %d, want %d", scale, progress, nextY, height)
+			}
+			if progress == 1 && (bands[0][0] >= int32(notchEar*scale) || bands[len(bands)-1][0] <= int32(notchEar*scale)) {
+				t.Fatalf("scale=%g: expected ears to reach the top with rounded bottom corners, bands %v", scale, bands)
+			}
+		}
+	}
+}
+
 func TestTopEdgeDockDetectionAndPlacement(t *testing.T) {
 	display := mygo.Display{
 		ID:       1,

@@ -23,6 +23,7 @@ const (
 type island struct {
 	win                   *mygo.Window
 	hasWindowBackdrop     bool
+	refreshWindowRegion   func()
 	tray                  *mygo.Tray
 	statePath             string
 	previews              map[string]*cachedPreview
@@ -113,7 +114,9 @@ func (a *island) start() {
 	a.media.adapter = nowplaying.Adapter()
 	a.startPreviews()
 	a.win.SetActiveAppearance(true)
-	a.hasWindowBackdrop = configureWindowGlass(a.win, windowRadius)
+	a.hasWindowBackdrop, a.refreshWindowRegion = configureWindowGlass(a.win, windowRadius, func() float32 {
+		return a.shownFrame.notch
+	})
 	a.win.OnMove(a.windowMoved)
 	a.win.OnBlur(a.clipboardWindowBlurred)
 	mygo.Screen.OnDisplaysChanged(a.restorePlacement)
@@ -381,7 +384,11 @@ func (a *island) applyWindowFrame(frame islandFrame, animated bool) {
 		a.win.SetInputRegion(nil)
 	}
 	if !usingCanvas && (topNotch || a.wasTopNotch || restore != nil || islandCornerRadius(frame.height) != islandCornerRadius(previous.height)) {
-		setIslandWindowShape(a.win, int(frame.width), int(frame.height), frame.notch)
+		if a.refreshWindowRegion != nil {
+			a.refreshWindowRegion()
+		} else {
+			setIslandWindowShape(a.win, int(frame.width), int(frame.height), frame.notch)
+		}
 		a.wasTopNotch = topNotch
 	}
 }

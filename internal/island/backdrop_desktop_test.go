@@ -44,36 +44,52 @@ func checkDesktopBackdrop() error {
 		time.AfterFunc(800*time.Millisecond, func() {
 			mygo.RunOnMain(func() {
 				backdrop := false
+				var notch float32
 				win := mygo.NewWindow(mygo.WindowOptions{
 					X: x - 100, Y: y, Width: 200, Height: compactHeight,
 					Frameless: true, Panel: true, AlwaysOnTop: true, Hidden: true,
 					Transparent: true, DisableShadow: true, BackgroundColor: "#00000000",
 					Content: ui.View(func(c *ui.Context) {
 						c.Root().Background(ui.Transparent)
+						if notch > 0 {
+							glassNotchSurface(c, ui.Box(c).Fill(), backdrop, notch)
+							return
+						}
 						_, height := c.Size()
 						surface := ui.Box(c).Fill().Radius(islandCornerRadius(height)).Clip()
 						glassSurface(c, surface, backdrop, false)
 					}),
 				})
 				configureFloatingWindow(win)
-				backdrop = configureWindowGlass(win, windowRadius)
+				var refreshRegion func()
+				backdrop, refreshRegion = configureWindowGlass(win, windowRadius, func() float32 { return notch })
 				win.ShowInactive()
 				win.Invalidate()
-				frames := [...]mygo.Size{
-					{Width: 200, Height: idleCapsuleHeight},
-					{Width: 200, Height: compactHeight},
-					{Width: panelWidth, Height: 170},
-					{Width: compactHeight, Height: compactHeight},
+				frames := [...]struct {
+					width, height int
+					notch         float32
+				}{
+					{200, idleCapsuleHeight, 0},
+					{200, idleCapsuleHeight, notchFlattenPhase},
+					{200, idleCapsuleHeight, 1},
+					{panelWidth, 170, 1},
+					{panelWidth, 170, 0},
+					{compactHeight, compactHeight, 0},
 				}
 				go func() {
 					defer mygo.App.Quit()
-					for _, size := range frames {
-						win.SetBounds(mygo.Rectangle{X: x - size.Width/2, Y: y, Width: size.Width, Height: size.Height})
+					for _, frame := range frames {
+						mygo.RunOnMain(func() {
+							notch = frame.notch
+							win.SetBounds(mygo.Rectangle{X: x - frame.width/2, Y: y, Width: frame.width, Height: frame.height})
+							refreshRegion()
+							win.Invalidate()
+						})
 						time.Sleep(1100 * time.Millisecond)
 						done := make(chan error, 1)
-						mygo.RunOnMain(func() { done <- checkBackdropPixels(win.NativeHandle()) })
+						mygo.RunOnMain(func() { done <- checkBackdropPixels(win.NativeHandle(), frame.notch) })
 						if err := <-done; err != nil {
-							result <- fmt.Errorf("%dx%d: %w", size.Width, size.Height, err)
+							result <- fmt.Errorf("%dx%d notch=%g: %w", frame.width, frame.height, frame.notch, err)
 							return
 						}
 					}
@@ -93,7 +109,7 @@ func checkDesktopBackdrop() error {
 	}
 }
 
-func checkBackdropPixels(hwnd uintptr) error {
+func checkBackdropPixels(hwnd uintptr, notch float32) error {
 	var bounds struct{ left, top, right, bottom int32 }
 	getWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&bounds)))
 	dc, _, _ := user32.NewProc("GetDC").Call(0)
@@ -107,9 +123,25 @@ func checkBackdropPixels(hwnd uintptr) error {
 	top, bottom := bounds.top+1, bounds.bottom-2
 	for _, x := range []int32{left, right} {
 		background := pixel(x, bounds.top-10)
-		for _, y := range []int32{top, bottom} {
-			if color := pixel(x, y); color != background || color == 0xffffffff {
-				return fmt.Errorf("blur leaked outside the corner at (%d, %d): got %#x, background %#x", x, y, color, background)
+		if color := pixel(x, bottom); color != background || color == 0xffffffff {
+			return fmt.Errorf("blur leaked outside the bottom corner at (%d, %d)", x, bottom)
+		}
+		if notch == 0 && pixel(x, top) != background {
+			return fmt.Errorf("blur leaked outside the floating top corner at (%d, %d)", x, top)
+		}
+	}
+	if notch > 0 {
+		dpi, _, _ := getDPIForWindow.Call(hwnd)
+		scale := float64(dpi) / 96
+		earX := int32(math.Round(6 * scale))
+		belowEar := bounds.top + int32(math.Round((notchEar+2)*scale))
+		for _, x := range []int32{bounds.left + earX, bounds.right - 1 - earX} {
+			background := pixel(x, bounds.top-10)
+			if color := pixel(x, bounds.top); color == background || color == 0xffffffff {
+				return fmt.Errorf("the notch tip at x=%d was cut off", x)
+			}
+			if notch == 1 && pixel(x, belowEar) != background {
+				return fmt.Errorf("blur leaked into the cutout below the ear at x=%d", x)
 			}
 		}
 	}
