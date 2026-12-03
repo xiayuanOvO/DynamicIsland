@@ -49,6 +49,7 @@ type islandMedia struct {
 	capture         *audiolevel.Capture
 	wave            audiolevel.Bars
 	waveFrameAt     time.Time
+	activateSource  func(context.Context, string) error
 }
 
 var (
@@ -340,6 +341,25 @@ func (m *islandMedia) stopWave() {
 	m.waveFrameAt = time.Time{}
 }
 
+func (a *island) openMediaSource() {
+	source := strings.TrimSpace(a.media.track.Source)
+	if source == "" {
+		return
+	}
+	activate := a.media.activateSource
+	if activate == nil {
+		activate = nowplaying.ActivateSource
+	}
+	a.setExpanded(false)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := activate(ctx, source); err != nil {
+			log.Printf("activate media source %q: %v", source, err)
+		}
+	}()
+}
+
 func (m *islandMedia) cover(c *ui.Context, size float32) ui.Element {
 	return ui.Box(c).Size(size, size).Shrink(0).Radius(min(18, size*0.225)).Clip().Label("专辑封面").
 		Background(colorsFor(c.Theme().Dark).glass.Alpha(0.4)).Center().Children(func() {
@@ -351,6 +371,29 @@ func (m *islandMedia) cover(c *ui.Context, size float32) ui.Element {
 	})
 }
 
+func (m *islandMedia) coverButton(c *ui.Context, size float32, onOpen func()) ui.Element {
+	if onOpen == nil || strings.TrimSpace(m.track.Source) == "" {
+		return m.cover(c, size)
+	}
+	btn := ui.ButtonBase(c).Size(size, size).Shrink(0).Radius(min(18, size*0.225)).Clip().
+		Background(colorsFor(c.Theme().Dark).glass.Alpha(0.4)).Center().
+		Cursor(ui.CursorPointer).Label("专辑封面").Tooltip("打开播放应用")
+	if btn.Hovered() {
+		btn.Scale(1.03, 1.03)
+	}
+	btn.Children(func() {
+		if m.artwork != nil {
+			ui.Image(c, m.artwork).Fill().Fit(ui.Cover)
+		} else {
+			ui.Icon(c, mediaIcon).Size(size/2, size/2).TextColor(c.Theme().TextMuted)
+		}
+	})
+	if btn.Clicked() {
+		onOpen()
+	}
+	return btn
+}
+
 func (a *island) mediaCard(c *ui.Context) {
 	a.mediaWidget(c, widgetSizeMedium, panelBodyWidth, widgetRowSpanPx(2))
 }
@@ -358,22 +401,26 @@ func (a *island) mediaCard(c *ui.Context) {
 func (a *island) mediaWidget(c *ui.Context, size widgetSize, width, height float32) {
 	source := a.media.track.Source
 	var control func(nowplaying.Action, float64)
+	var onOpen func()
 	if !a.widgetDrag.active() && !a.widgetDrag.suppressClick && !a.editingWidgets {
 		control = func(action nowplaying.Action, position float64) {
 			a.requestMedia(nowplaying.Command{Action: action, Source: source, Position: position})
 		}
+		if strings.TrimSpace(source) != "" {
+			onOpen = a.openMediaSource
+		}
 	}
 	switch size {
 	case widgetSizeSmall:
-		a.settings.renderSmallMediaCard(c, &a.media, a.expanded, width, height, control)
+		a.settings.renderSmallMediaCard(c, &a.media, a.expanded, width, height, control, onOpen)
 	case widgetSizeLarge:
-		a.settings.renderLargeMediaCard(c, &a.media, a.expanded, width, height, control)
+		a.settings.renderLargeMediaCard(c, &a.media, a.expanded, width, height, control, onOpen)
 	default:
-		a.settings.renderMediaCardWithHeight(c, &a.media, a.expanded, height, control)
+		a.settings.renderMediaCardWithHeight(c, &a.media, a.expanded, height, control, onOpen)
 	}
 }
 
-func (s appSettings) renderSmallMediaCard(c *ui.Context, m *islandMedia, expanded bool, width, height float32, control func(nowplaying.Action, float64)) {
+func (s appSettings) renderSmallMediaCard(c *ui.Context, m *islandMedia, expanded bool, width, height float32, control func(nowplaying.Action, float64), onOpen func()) {
 	track := m.track
 	var position float64
 	if !track.IsNetEase() || track.HasPosition() {
@@ -403,7 +450,7 @@ func (s appSettings) renderSmallMediaCard(c *ui.Context, m *islandMedia, expande
 		InsetShadow(0, 1, 0, 0, tint.Alpha(0.46)).Label("媒体卡片")
 	card.Children(func() {
 		ui.Row(c.Key("track")).FillWidth().Height(38).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
-			m.cover(c.Key("cover"), 38)
+			m.coverButton(c.Key("cover"), 38, onOpen)
 			ui.Column(c.Key("metadata")).Grow(1).MinWidth(0).Gap(1).Clip().Children(func() {
 				ui.Text(c, track.Title).FillWidth().SingleLine().Ellipsis("…").FontSize(12).FontWeight(600).
 					TextColor(c.Theme().Text).Tooltip(track.Title)
@@ -470,7 +517,7 @@ func (s appSettings) renderSmallMediaCard(c *ui.Context, m *islandMedia, expande
 	})
 }
 
-func (s appSettings) renderLargeMediaCard(c *ui.Context, m *islandMedia, expanded bool, width, height float32, control func(nowplaying.Action, float64)) {
+func (s appSettings) renderLargeMediaCard(c *ui.Context, m *islandMedia, expanded bool, width, height float32, control func(nowplaying.Action, float64), onOpen func()) {
 	track := m.track
 	var position float64
 	if !track.IsNetEase() || track.HasPosition() {
@@ -500,7 +547,7 @@ func (s appSettings) renderLargeMediaCard(c *ui.Context, m *islandMedia, expande
 		Gradient(tint.Alpha(0.48), tint.Alpha(0.19), 155).Border(0.75, tint.Alpha(0.65)).
 		InsetShadow(0, 1, 0, 0, tint.Alpha(0.46)).Label("媒体卡片")
 	card.Children(func() {
-		m.cover(c.Key("cover"), coverSize)
+		m.coverButton(c.Key("cover"), coverSize, onOpen)
 		ui.Column(c.Key("metadata")).FillWidth().MinWidth(0).Gap(2).AlignItems(ui.Center).Clip().Children(func() {
 			ui.Text(c, track.Title).FillWidth().SingleLine().Ellipsis("…").TextAlign(ui.Center).
 				FontSize(15).FontWeight(650).TextColor(c.Theme().Text).Tooltip(track.Title)
@@ -578,10 +625,10 @@ func (a *island) mediaCardPreview(c *ui.Context) {
 }
 
 func (s appSettings) renderMediaCard(c *ui.Context, m *islandMedia, expanded bool, control func(nowplaying.Action, float64)) {
-	s.renderMediaCardWithHeight(c, m, expanded, float32(s.cardHeight()), control)
+	s.renderMediaCardWithHeight(c, m, expanded, float32(s.cardHeight()), control, nil)
 }
 
-func (s appSettings) renderMediaCardWithHeight(c *ui.Context, m *islandMedia, expanded bool, height float32, control func(nowplaying.Action, float64)) {
+func (s appSettings) renderMediaCardWithHeight(c *ui.Context, m *islandMedia, expanded bool, height float32, control func(nowplaying.Action, float64), onOpen func()) {
 	track := m.track
 	large := s.MediaCardStyle == mediaCardLargeCover
 	var position float64
@@ -696,7 +743,7 @@ func (s appSettings) renderMediaCardWithHeight(c *ui.Context, m *islandMedia, ex
 	coverSize := min(float32(largeMediaCoverSize), height-20)
 	card.Children(func() {
 		if large {
-			m.cover(c.Key("cover"), coverSize)
+			m.coverButton(c.Key("cover"), coverSize, onOpen)
 			ui.Column(c.Key("large-details")).Grow(1).MinWidth(0).Height(coverSize).
 				Gap(6).Justify(ui.Center).Children(func() {
 				metadata()
@@ -705,7 +752,7 @@ func (s appSettings) renderMediaCardWithHeight(c *ui.Context, m *islandMedia, ex
 			})
 		} else {
 			ui.Row(c.Key("track")).FillWidth().Height(40).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
-				m.cover(c.Key("cover"), 40)
+				m.coverButton(c.Key("cover"), 40, onOpen)
 				metadata()
 				controls()
 			})

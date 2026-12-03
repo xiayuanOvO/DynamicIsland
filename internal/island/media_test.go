@@ -2,6 +2,7 @@ package island
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"image/color"
 	"image/png"
@@ -148,5 +149,75 @@ func TestDecodeArtworkDownscalesLargeImage(t *testing.T) {
 	}
 	if dominant == ui.Transparent {
 		t.Fatal("expected dominant color from artwork")
+	}
+}
+
+func TestMediaCoverClickActivatesSourceApp(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		size  widgetSize
+		style int
+	}{
+		{"small", widgetSizeSmall, 0},
+		{"medium-wave", widgetSizeMedium, 0},
+		{"medium-large-cover", widgetSizeMedium, mediaCardLargeCover},
+		{"large", widgetSizeLarge, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			called := make(chan string, 1)
+			a := &island{
+				expanded: true,
+				settings: appSettings{MediaCardStyle: tc.style},
+			}
+			a.media.track = nowplaying.Track{
+				Source:   "com.apple.Music",
+				Title:    "晴天",
+				Artist:   "周杰伦",
+				Duration: 269,
+				Playing:  true,
+				Toggle:   true,
+			}
+			a.media.activateSource = func(_ context.Context, source string) error {
+				called <- source
+				return nil
+			}
+			a.shownFrame = a.targetFrame()
+
+			cols, rows := widgetGridSpan(tc.size)
+			w, h := widgetColSpanPx(cols), widgetRowSpanPx(rows)
+			view := ui.NewTester(func(c *ui.Context) {
+				a.mediaWidget(c, tc.size, w, h)
+			}, int(w)+20, int(h)+20)
+
+			if err := view.Click("专辑封面"); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case got := <-called:
+				if got != "com.apple.Music" {
+					t.Fatalf("activated source = %q, want com.apple.Music", got)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("clicking cover did not activate source app")
+			}
+			if a.expanded {
+				t.Fatal("clicking cover should collapse the island")
+			}
+
+			// Edit mode should not trigger source activation on cover click.
+			a.expanded = true
+			a.editingWidgets = true
+			view.Frame()
+			rect, ok := view.Find("专辑封面")
+			if !ok {
+				t.Fatal("missing cover in edit mode")
+			}
+			view.ClickAt(rect.X+rect.W/2, rect.Y+rect.H/2)
+			select {
+			case got := <-called:
+				t.Fatalf("cover click in edit mode should not activate %q", got)
+			case <-time.After(50 * time.Millisecond):
+			}
+		})
 	}
 }
