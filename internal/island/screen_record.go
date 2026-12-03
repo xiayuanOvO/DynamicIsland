@@ -380,9 +380,9 @@ func (a *island) recordToolbarBottomInset() float32 {
 	r := &a.recording
 	boundsBottom := r.display.Bounds.Y + r.display.Bounds.Height
 	workBottom := r.display.WorkArea.Y + r.display.WorkArea.Height
-	inset := float32(20)
+	inset := float32(96)
 	if workBottom > 0 && boundsBottom > workBottom {
-		inset = float32(boundsBottom-workBottom) + 20
+		inset = max(inset, float32(boundsBottom-workBottom)+24)
 	}
 	return inset
 }
