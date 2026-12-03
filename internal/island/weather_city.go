@@ -116,9 +116,6 @@ func (a *island) weatherSettings(c *ui.Context) bool {
 			label = selected.Name
 		}
 		trigger := ui.Button(c.Key("city-picker"), label).Width(settingsControlWidth).Height(30).FontSize(12).Clip()
-		if selected.ID != 0 {
-			trigger.Tooltip(selected.label())
-		}
 		if trigger.Clicked() {
 			search.open = !search.open
 		}
