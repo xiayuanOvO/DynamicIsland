@@ -360,11 +360,11 @@ func (a *island) openMediaSource() {
 	}()
 }
 
-func mediaPlaceholderColors(dark bool) (top, bottom, border, icon ui.Color) {
-	if dark {
-		return ui.RGB(66, 74, 90).Alpha(0.86), ui.RGB(42, 48, 60).Alpha(0.92), white.Alpha(0.14), white.Alpha(0.76)
+func mediaPlaceholderColors(c *ui.Context) (top, bottom, border, icon ui.Color) {
+	if c.Theme().Dark {
+		return white.Alpha(0.12), white.Alpha(0.05), white.Alpha(0.10), c.Theme().TextMuted.Alpha(0.82)
 	}
-	return ui.RGB(234, 240, 250).Alpha(0.95), ui.RGB(206, 217, 236).Alpha(0.95), white.Alpha(0.80), ui.RGB(102, 118, 146)
+	return c.Theme().Text.Alpha(0.07), c.Theme().Text.Alpha(0.03), c.Theme().Text.Alpha(0.08), c.Theme().TextMuted.Alpha(0.76)
 }
 
 func (m *islandMedia) populateCover(c *ui.Context, el ui.Element, size float32) ui.Element {
@@ -373,9 +373,9 @@ func (m *islandMedia) populateCover(c *ui.Context, el ui.Element, size float32) 
 			ui.Image(c, m.artwork).Fill().Fit(ui.Cover)
 		})
 	}
-	top, bottom, border, iconColor := mediaPlaceholderColors(c.Theme().Dark)
-	return el.Gradient(top, bottom, 145).Border(0.75, border).Center().Children(func() {
-		ui.Icon(c, mediaIcon).Size(size*0.46, size*0.46).TextColor(iconColor)
+	top, bottom, border, iconColor := mediaPlaceholderColors(c)
+	return el.Gradient(top, bottom, 145).Border(0.5, border).Center().Children(func() {
+		ui.Icon(c, mediaIcon).Size(size*0.44, size*0.44).TextColor(iconColor)
 	})
 }
 
