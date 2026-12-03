@@ -383,18 +383,18 @@ func (a *island) recordPrepareView(c *ui.Context) {
 			if r.scope == recordScopeFull {
 				// Subtle border around the display to indicate fullscreen target.
 				frame := ui.Rect{X: bounds.X + 2, Y: bounds.Y + 2, W: max(0, bounds.W-4), H: max(0, bounds.H-4)}
-				p.Stroke(frame, ui.RGBA(255, 255, 255, 190), 0, 3)
+				p.Stroke(frame, ui.RGBA(255, 255, 255, 0.75), 0, 3)
 				return
 			}
 			// Keep a near-zero alpha hit layer so pointer drags are captured without darkening the screen.
-			p.Fill(bounds, ui.RGBA(0, 0, 0, 1), 0)
+			p.Fill(bounds, ui.RGBA(0, 0, 0, 0.005), 0)
 			sel := r.currentSelection(int(bounds.W), int(bounds.H))
 			if !sel.Valid() {
 				return
 			}
 			rect := ui.Rect{X: float32(sel.X), Y: float32(sel.Y), W: float32(sel.Width), H: float32(sel.Height)}
 			outer := ui.Rect{X: rect.X - 1, Y: rect.Y - 1, W: rect.W + 2, H: rect.H + 2}
-			p.Stroke(outer, ui.RGBA(0, 0, 0, 140), 0, 1)
+			p.Stroke(outer, ui.RGBA(0, 0, 0, 0.55), 0, 1)
 			p.Stroke(rect, ui.RGB(255, 255, 255), 0, 2)
 		})
 
@@ -452,7 +452,7 @@ func (a *island) recordPrepareView(c *ui.Context) {
 				}
 				badgeX := float32(sel.X)
 				ui.Box(c.Key("record-size-badge")).Absolute().Left(badgeX).Top(badgeY).
-					Padding(3, 8).Radius(6).Background(ui.RGBA(18, 20, 24, 210)).Children(func() {
+					Padding(3, 8).Radius(6).Background(ui.RGBA(18, 20, 24, 0.82)).Children(func() {
 					ui.Text(c, fmt.Sprintf("%d × %d", sel.Width, sel.Height)).
 						FontSize(11).TextColor(ui.RGB(245, 247, 250)).SingleLine()
 				})
@@ -461,11 +461,11 @@ func (a *island) recordPrepareView(c *ui.Context) {
 
 		// Top-left floating control toolbar.
 		left, top := a.recordToolbarOffset()
-		barBg := ui.RGBA(248, 250, 252, 242)
-		barBorder := ui.RGBA(15, 23, 42, 28)
+		barBg := ui.RGBA(248, 250, 252, 0.95)
+		barBorder := ui.RGBA(15, 23, 42, 0.12)
 		if dark {
-			barBg = ui.RGBA(28, 31, 38, 242)
-			barBorder = ui.RGBA(255, 255, 255, 28)
+			barBg = ui.RGBA(28, 31, 38, 0.95)
+			barBorder = ui.RGBA(255, 255, 255, 0.12)
 		}
 		ui.Column(c.Key("record-toolbar-wrap")).Absolute().Left(left).Top(top).Gap(6).Children(func() {
 			ui.Row(c.Key("record-toolbar")).Padding(6, 10).Gap(8).AlignItems(ui.Center).
@@ -502,7 +502,7 @@ func (a *island) recordPrepareView(c *ui.Context) {
 			})
 			if r.errMsg != "" {
 				ui.Box(c.Key("record-error")).Padding(6, 10).Radius(8).
-					Background(ui.RGBA(185, 28, 28, 230)).Children(func() {
+					Background(ui.RGBA(185, 28, 28, 0.90)).Children(func() {
 					ui.Text(c, r.errMsg).FontSize(12).TextColor(ui.RGB(255, 255, 255))
 				})
 			}
@@ -619,7 +619,7 @@ func (a *island) recordBarView(c *ui.Context) {
 	clock := fmt.Sprintf("%02d:%02d", mins, secs)
 
 	ui.Row(c.Key("record-bar")).Fill().Padding(0, 10, 0, 12).Gap(8).AlignItems(ui.Center).
-		Radius(19).Background(ui.RGBA(24, 26, 32, 236)).Border(1, ui.RGBA(255, 255, 255, 30)).Children(func() {
+		Radius(19).Background(ui.RGBA(24, 26, 32, 0.92)).Border(1, ui.RGBA(255, 255, 255, 0.12)).Children(func() {
 		ui.Box(c.Key("record-dot")).Size(8, 8).Radius(4).Background(ui.RGB(239, 68, 68))
 		ui.Text(c, clock).Grow(1).FontSize(13).FontWeight(600).TextColor(ui.RGB(248, 250, 252)).SingleLine()
 		if ui.Button(c.Key("record-stop"), "停止").Height(26).FontSize(12).Clicked() {
