@@ -145,11 +145,15 @@ func (a *island) runLyricManagerSearch() {
 	if provider == "" {
 		provider = lyrics.ProviderAll
 	}
+	a.restoreLyricPreview()
 	m.searchSeq++
 	seq := m.searchSeq
+	m.fetchSeq++
 	m.loading = true
 	m.searched = true
 	m.results = nil
+	m.selectedKey = ""
+	m.fetchingKey = ""
 	m.previewErr = ""
 	searchFn := m.searchFunc
 	if searchFn == nil {
@@ -209,6 +213,7 @@ func (a *island) previewLyricCandidate(item lyrics.SearchResult) {
 			}
 			m.fetchingKey = ""
 			if len(lines) == 0 {
+				a.restoreLyricPreview()
 				m.previewErr = "该条暂无可用歌词"
 				return
 			}
@@ -227,6 +232,7 @@ func (a *island) applyLyricPreview(lines lyrics.Lines) {
 	m.previewLines = lines
 	m.hasPreview = true
 	m.previewErr = ""
+	a.lyrics.cacheVersion++
 	if a.lyrics.cache == nil {
 		a.lyrics.cache = make(map[lyrics.Song]lyricCacheEntry)
 	}
@@ -261,6 +267,7 @@ func (a *island) commitLyricPreview() {
 	} else {
 		a.refreshLyricCacheSize()
 	}
+	a.lyrics.cacheVersion++
 	if a.lyrics.cache == nil {
 		a.lyrics.cache = make(map[lyrics.Song]lyricCacheEntry)
 	}
@@ -284,13 +291,20 @@ func (a *island) resetLyricOverlayState() {
 	overlay := &a.lyrics
 	overlay.index = -1
 	overlay.rows = [3]string{}
+	overlay.extraNext = [2]string{}
 	overlay.words = nil
 	overlay.translation = ""
 	overlay.prevTranslation = ""
 	overlay.outgoing = ""
 	overlay.transitionAt = time.Time{}
+	overlay.scroll = lyricScroll{}
+	overlay.wordLayout = cachedWordLayout{}
+	overlay.compactWordLayout = cachedWordLayout{}
 	if a.win != nil {
 		a.win.Invalidate()
+	}
+	if overlay.win != nil {
+		overlay.win.Invalidate()
 	}
 }
 

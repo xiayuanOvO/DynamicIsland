@@ -3,8 +3,11 @@ package island
 import (
 	"context"
 	"testing"
+	"time"
 
 	"dynamicisland/internal/lyrics"
+	"dynamicisland/internal/nowplaying"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -144,5 +147,74 @@ func TestLyricManagerViewProviderSwitchAndStates(t *testing.T) {
 	view.Frame()
 	if !view.HasText("搜索中…") || !view.HasText("该条暂无可用歌词") {
 		t.Fatal("expected loading and error text in dark theme")
+	}
+}
+
+func TestLyricManagerPreviewResetsOnResearchFailedFetchAndWorksWhilePaused(t *testing.T) {
+	song := lyrics.Song{Title: "晴天", Artist: "周杰伦", Duration: 269}
+	origLines := lyrics.Lines{{At: 1, Text: "原始歌词"}}
+	previewLines := lyrics.Lines{{At: 1, Text: "预览歌词"}, {At: 20, Text: "下一句"}, {At: 40, Text: "第三句"}, {At: 60, Text: "第四句"}}
+
+	a := &island{
+		lyrics: lyricOverlay{
+			cache:     map[lyrics.Song]lyricCacheEntry{song: {lines: origLines}},
+			diskCache: lyrics.NewCache(t.TempDir()),
+			extraNext: [2]string{"旧第四行", "旧第五行"},
+		},
+	}
+	a.media.track = nowplaying.Track{
+		Title: "晴天", Artist: "周杰伦", Duration: 269,
+		Position: 5, Rate: 0, Playing: false, Sampled: time.Now(),
+	}
+	a.initLyricManagerSession(song)
+
+	good := lyrics.SearchResult{Provider: lyrics.ProviderQQ, ID: "1", Title: "晴天", Artist: "周杰伦", Lines: previewLines}
+	a.previewLyricCandidate(good)
+	if !a.lyricMgr.hasPreview || a.lyrics.extraNext != ([2]string{}) {
+		t.Fatalf("expected active preview and cleared extraNext, got hasPreview=%v extraNext=%v", a.lyricMgr.hasPreview, a.lyrics.extraNext)
+	}
+
+	// Paused playback still renders the previewed lyric line and overlay anchor.
+	frame := islandFrame{width: compactMediaWidth, height: idleCapsuleHeight}
+	view := ui.NewTester(func(c *ui.Context) {
+		a.updateLyrics(c, frame, compactMediaWidth, idleCapsuleHeight)
+	}, compactMediaWidth, idleCapsuleHeight)
+	view.Frame()
+	if a.lyrics.rows[1] != "预览歌词" || a.lyrics.anchor == (mygo.Rectangle{}) {
+		t.Fatalf("expected paused preview to render lyric and anchor, got row=%q anchor=%v", a.lyrics.rows[1], a.lyrics.anchor)
+	}
+
+	// Failed fetch restores original lyrics and clears hasPreview.
+	failedDone := make(chan struct{})
+	a.lyricMgr.fetchFunc = func(_ context.Context, _ lyrics.SearchResult) lyrics.Lines {
+		defer close(failedDone)
+		return nil
+	}
+	bad := lyrics.SearchResult{Provider: lyrics.ProviderNetEase, ID: "2", Title: "晴天", Artist: "翻唱"}
+	a.previewLyricCandidate(bad)
+	<-failedDone
+	// Wait briefly for apply() in goroutine (win == nil runs synchronously right after fetchFunc).
+	for range 20 {
+		if a.lyricMgr.fetchingKey == "" {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if a.lyricMgr.hasPreview || a.lyricMgr.previewErr == "" {
+		t.Fatalf("failed preview should clear hasPreview and set error, got hasPreview=%v err=%q", a.lyricMgr.hasPreview, a.lyricMgr.previewErr)
+	}
+	if got := a.lyrics.cache[song].lines; len(got) != 1 || got[0].Text != "原始歌词" {
+		t.Fatalf("failed preview should restore original lyrics, got %+v", got)
+	}
+
+	// Re-searching restores original lyrics and clears prior selection/preview.
+	a.previewLyricCandidate(good)
+	a.lyricMgr.searchFunc = func(_ context.Context, _, _, _ string) []lyrics.SearchResult { return nil }
+	a.runLyricManagerSearch()
+	if a.lyricMgr.hasPreview || a.lyricMgr.selectedKey != "" {
+		t.Fatalf("re-search should clear preview and selection, got hasPreview=%v selected=%q", a.lyricMgr.hasPreview, a.lyricMgr.selectedKey)
+	}
+	if got := a.lyrics.cache[song].lines; len(got) != 1 || got[0].Text != "原始歌词" {
+		t.Fatalf("re-search should restore original lyrics, got %+v", got)
 	}
 }
