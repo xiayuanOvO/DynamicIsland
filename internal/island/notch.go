@@ -1,6 +1,11 @@
 package island
 
-import "github.com/egoist/mygo/ui"
+import (
+	"math"
+	"sort"
+
+	"github.com/egoist/mygo/ui"
+)
 
 const (
 	notchEar             = 8
@@ -36,6 +41,36 @@ func notchMorphMetrics(w, h, notch float32) (ear, topR, botR float32) {
 	u := (t - notchFlattenPhase) / (1 - notchFlattenPhase)
 	ear = min(float32(notchEar)*u, w/4, h/2)
 	return ear, 0, botR
+}
+
+// notchPixelBands converts the same outline used to paint the glass into
+// sorted, nonoverlapping device-pixel rectangles for the Windows HWND region.
+func notchPixelBands(width, height int32, scale, notch float32) [][4]int32 {
+	r := ui.Rect{W: float32(width) / scale, H: float32(height) / scale}
+	path := notchOutlinePath(r, 0, notch, true)
+	ear, topR, botR := notchMorphMetrics(r.W, r.H, notch)
+	topRows := int32(math.Ceil(float64(max(ear, topR) * scale)))
+	bottomStart := height - int32(math.Ceil(float64(botR*scale)))
+	leftAt := func(y int32) int32 {
+		return int32(sort.Search(int(width/2), func(x int) bool {
+			return path.Contains((float32(x)+0.5)/scale, (float32(y)+0.5)/scale)
+		}))
+	}
+
+	bands := make([][4]int32, 0, topRows+height-bottomStart+1)
+	side := leftAt(height / 2)
+	for y := int32(0); y < height; y++ {
+		left := side
+		if y < topRows || y >= bottomStart {
+			left = leftAt(y)
+		}
+		if n := len(bands); n > 0 && bands[n-1][0] == left {
+			bands[n-1][3] = y + 1
+		} else {
+			bands = append(bands, [4]int32{left, y, width - left, y + 1})
+		}
+	}
+	return bands
 }
 
 // notchOutlinePath builds the morphing top-edge notch silhouette.

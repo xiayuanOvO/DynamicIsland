@@ -1,6 +1,7 @@
 package island
 
 import (
+	"encoding/binary"
 	"syscall"
 	"unsafe"
 
@@ -34,6 +35,7 @@ var (
 	getDPIForWindow       = user32.NewProc("GetDpiForWindow")
 	setWindowRgn          = user32.NewProc("SetWindowRgn")
 	createRoundRectRgn    = gdi32.NewProc("CreateRoundRectRgn")
+	extCreateRegion       = gdi32.NewProc("ExtCreateRegion")
 	deleteObject          = gdi32.NewProc("DeleteObject")
 )
 
@@ -92,9 +94,14 @@ func pointerOverWindow(win *mygo.Window, fallback bool) bool {
 	return point.x >= rect.left && point.x < rect.right && point.y >= rect.top && point.y < rect.bottom
 }
 
-func configureWindowGlass(win *mygo.Window, radius int) bool {
+func configureWindowGlass(win *mygo.Window, radius int, notchProgress func() float32) (bool, func()) {
 	resizeBackdrop := startWindowBackdrop(win)
-	var lastWindowShape [3]int32
+	type windowShape struct {
+		width, height, diameter int32
+		dpi                     uintptr
+		notch                   float32
+	}
+	var lastWindowShape windowShape
 	update := func() {
 		hwnd := win.NativeHandle()
 		if hwnd == 0 {
@@ -109,34 +116,65 @@ func configureWindowGlass(win *mygo.Window, radius int) bool {
 			dpi = 96
 		}
 		width, height := rect.right-rect.left, rect.bottom-rect.top
-		diameter := min(uintptr(radius*2)*dpi/96, uintptr(min(width, height)))
-		shape := [3]int32{width, height, int32(diameter)}
+		if width <= 0 || height <= 0 {
+			return
+		}
+		notch := notchProgress()
+		var diameter int32
+		if notch <= 0.001 {
+			notch = 0
+			diameter = min(int32(uintptr(radius*2)*dpi/96), width, height)
+		}
+		shape := windowShape{width: width, height: height, diameter: diameter, dpi: dpi, notch: notch}
 		if shape == lastWindowShape {
 			return
 		}
-		if resizeBackdrop != nil {
-			resizeBackdrop(float32(width), float32(height), float32(diameter)/2)
+		var region uintptr
+		if notch > 0 {
+			bands := notchPixelBands(width, height, float32(dpi)/96, notch)
+			left := width / 2
+			for _, band := range bands {
+				left = min(left, band[0])
+			}
+			const headerSize, rectSize, rectangles = 32, 16, 1 // RGNDATAHEADER, RECT, RDH_RECTANGLES
+			data := make([]byte, 0, headerSize+rectSize*len(bands))
+			for _, value := range [...]uint32{headerSize, rectangles, uint32(len(bands)), uint32(rectSize * len(bands)), uint32(left), 0, uint32(width - left), uint32(height)} {
+				data = binary.LittleEndian.AppendUint32(data, value)
+			}
+			for _, band := range bands {
+				for _, value := range band {
+					data = binary.LittleEndian.AppendUint32(data, uint32(value))
+				}
+			}
+			region, _, _ = extCreateRegion.Call(0, uintptr(len(data)), uintptr(unsafe.Pointer(&data[0])))
+		} else {
+			// Leave two device pixels for the composition visual's antialiasing.
+			const outset = 2
+			region, _, _ = createRoundRectRgn.Call(^uintptr(outset-1), ^uintptr(outset-1),
+				uintptr(width+1+outset), uintptr(height+1+outset), uintptr(diameter+2*outset), uintptr(diameter+2*outset))
 		}
-		// The composition visual supplies the antialiased outline.
-		// Leave two device pixels around it for the GDI hit area.
-		const outset = 2
-		region, _, _ := createRoundRectRgn.Call(^uintptr(outset-1), ^uintptr(outset-1),
-			uintptr(shape[0]+1+outset), uintptr(shape[1]+1+outset), diameter+2*outset, diameter+2*outset)
 		if region == 0 {
 			return
 		}
 		// SetWindowRgn sends window-position messages, so cache first to
 		// avoid applying the same region again from a nested resize event.
+		previous := lastWindowShape
 		lastWindowShape = shape
 		// On success Windows owns the region; on failure we must release it.
 		if ok, _, _ := setWindowRgn.Call(hwnd, region, 1); ok == 0 {
 			deleteObject.Call(region)
-			lastWindowShape = [3]int32{}
+			lastWindowShape = windowShape{}
+			return
+		}
+		if resizeBackdrop != nil && (width != previous.width || height != previous.height || diameter != previous.diameter) {
+			// In the notch morph, the HWND region clips both the UI and its
+			// child blur visual. A second rounded clip would cut off the ears.
+			resizeBackdrop(float32(width), float32(height), float32(diameter)/2)
 		}
 	}
 	win.OnResize(func() { mygo.RunOnMain(update) })
 	update()
-	return resizeBackdrop != nil
+	return resizeBackdrop != nil, update
 }
 
 func foregroundFullscreen() bool {
