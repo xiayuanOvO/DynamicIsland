@@ -360,18 +360,28 @@ func TestBilingualLyricOverlayFits16To28pxWithoutOverlapOrClipping(t *testing.T)
 			style:           lyricStyle{FontSize: fontSize},
 		}
 		view := ui.NewTester(o.view, bounds.Width, bounds.Height)
-		prev, ok1 := view.Find(prevLine)
-		curr, ok2 := view.Find(currLine)
-		trans, ok3 := view.Find(transLine)
-		next, ok4 := view.Find(nextLine)
-		if !ok1 || !ok2 || !ok3 || !ok4 {
-			t.Fatalf("fontSize=%d: missing bilingual lines: prev=%v curr=%v trans=%v next=%v", fontSize, ok1, ok2, ok3, ok4)
-		}
-		if prev.Y < 0 || next.Y+next.H > float32(bounds.Height) {
-			t.Fatalf("fontSize=%d: clipped vertically inside height=%d: prev=%+v next=%+v", fontSize, bounds.Height, prev, next)
-		}
-		if prev.Y+prev.H > curr.Y+1 || curr.Y+curr.H > trans.Y+1 || trans.Y+trans.H > next.Y+1 {
-			t.Fatalf("fontSize=%d: overlapping bilingual lines: prev=%+v curr=%+v trans=%+v next=%+v", fontSize, prev, curr, trans, next)
+		for _, reducedMotion := range []bool{false, true} {
+			view.SetPreferences(ui.Preferences{ReduceMotion: reducedMotion})
+			prev, ok1 := view.Find(prevLine)
+			curr, ok2 := view.Find(currLine)
+			trans, ok3 := view.Find(transLine)
+			next, ok4 := view.Find(nextLine)
+			if !ok1 || !ok2 || !ok3 || !ok4 {
+				t.Fatalf("fontSize=%d reducedMotion=%t: missing bilingual lines: prev=%v curr=%v trans=%v next=%v", fontSize, reducedMotion, ok1, ok2, ok3, ok4)
+			}
+			if prev.Y < 0 || next.Y+next.H > float32(bounds.Height) {
+				t.Fatalf("fontSize=%d reducedMotion=%t: clipped vertically inside height=%d: prev=%+v next=%+v", fontSize, reducedMotion, bounds.Height, prev, next)
+			}
+			if prev.Y+prev.H > curr.Y+1 || curr.Y+curr.H > trans.Y+1 || trans.Y+trans.H > next.Y+1 {
+				t.Fatalf("fontSize=%d reducedMotion=%t: overlapping bilingual lines: prev=%+v curr=%+v trans=%+v next=%+v", fontSize, reducedMotion, prev, curr, trans, next)
+			}
+			if reducedMotion {
+				gap := trans.Y - (curr.Y + curr.H)
+				want := 2 * float32(fontSize) / lyricDefaultFontSize
+				if gap < want-0.01 || gap > want+0.01 || curr.H < 56*float32(fontSize)/lyricDefaultFontSize-0.01 {
+					t.Fatalf("fontSize=%d: static wrapped lyric height = %g and gap = %g, want the full slot with gap %g", fontSize, curr.H, gap, want)
+				}
+			}
 		}
 	}
 }
