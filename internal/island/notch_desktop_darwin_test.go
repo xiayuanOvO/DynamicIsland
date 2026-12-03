@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/ebitengine/purego/objc"
 	"github.com/egoist/mygo"
@@ -86,6 +87,53 @@ func checkDesktopNotch() error {
 				return fmt.Errorf("floating capsule did not restore its rounded material")
 			}
 		}
+	}
+	return checkDesktopNotchDrag(win, layer)
+}
+
+func checkDesktopNotchDrag(win *mygo.Window, layer objc.ID) error {
+	display := mygo.Screen.PrimaryDisplay()
+	area := display.WorkArea
+	a := island{
+		win: win, expanded: true, wasTopNotch: true,
+		centerX: area.X + area.Width/2, top: area.Y,
+		dock: edgeDock{side: dockTop, display: display},
+	}
+	a.clipboard.Recording = true
+	// The clipboard keeps a larger backing window while the panel is open.
+	docked := a.targetFrame()
+	a.shownFrame = docked
+	now := time.Now()
+	a.animation = islandAnimation{from: docked, to: docked, started: now}
+	bounds := a.windowBounds(int(docked.width), int(docked.height))
+	win.SetBounds(bounds)
+	setIslandWindowShape(win, bounds.Width, bounds.Height, docked.notch)
+	a.applyWindowFrame(docked, true)
+	if a.canvas.restore == nil || !a.canvas.contains(bounds) {
+		return fmt.Errorf("expanded docked panel did not retain its transition canvas")
+	}
+	off := win.OnMove(a.windowMoved)
+	defer off()
+	win.SetPosition(a.canvas.bounds.X, area.Y+64)
+	if a.dock.side != dockNone || a.shownFrame.notch != 0 || a.top != area.Y+64 {
+		return fmt.Errorf("moving below the top edge did not leave the dock: bounds %v, dock %v, notch %g", win.Bounds(), a.dock.side, a.shownFrame.notch)
+	}
+	if win.Bounds().Y != area.Y+64 {
+		return fmt.Errorf("detaching the panel moved it away from the drag position: bounds %v", win.Bounds())
+	}
+	ui.NewTester(func(c *ui.Context) { a.finishMove(c) }, 1, 1)
+	if a.moving || !a.expanded || !a.settings.Position.Saved || a.settings.Position.DockSide != int(dockNone) {
+		return fmt.Errorf("the moved panel did not finish as an expanded floating panel")
+	}
+	floating := a.targetFrame()
+	a.animation.retarget(floating, time.Now())
+	a.applyWindowFrame(floating, true)
+	mask := objc.Send[objc.ID](layer, cocoaLayerMask)
+	if mask != 0 && objc.Send[bool](mask, cocoaIsKindOf, objc.GetClass("CAShapeLayer")) {
+		return fmt.Errorf("the expanded floating panel reused the concave transition mask")
+	}
+	if radius := objc.Send[float64](layer, objc.RegisterName("cornerRadius")); radius != float64(islandCornerRadius(floating.height)) {
+		return fmt.Errorf("expanded floating panel has corner radius %g", radius)
 	}
 	return nil
 }
