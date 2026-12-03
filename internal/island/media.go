@@ -389,7 +389,7 @@ func (m *islandMedia) coverButton(c *ui.Context, size float32, onOpen func()) ui
 		return m.cover(c, size)
 	}
 	btn := ui.ButtonBase(c).Size(size, size).Shrink(0).Radius(min(18, size*0.225)).Clip().
-		Cursor(ui.CursorPointer).Label("专辑封面").Tooltip("打开播放应用")
+		Cursor(ui.CursorPointer).Label("专辑封面")
 	if btn.Hovered() {
 		btn.Scale(1.03, 1.03)
 	}
@@ -459,10 +459,10 @@ func (s appSettings) renderSmallMediaCard(c *ui.Context, m *islandMedia, expande
 			m.coverButton(c.Key("cover"), 38, onOpen)
 			ui.Column(c.Key("metadata")).Grow(1).MinWidth(0).Gap(1).Clip().Children(func() {
 				ui.Text(c, track.Title).FillWidth().SingleLine().Ellipsis("…").FontSize(12).FontWeight(600).
-					TextColor(c.Theme().Text).Tooltip(track.Title)
+					TextColor(c.Theme().Text)
 				if track.Artist != "" {
 					ui.Text(c, track.Artist).FillWidth().SingleLine().Ellipsis("…").FontSize(10).
-						TextColor(c.Theme().TextMuted).Tooltip(track.Artist)
+						TextColor(c.Theme().TextMuted)
 				}
 			})
 		})
@@ -556,10 +556,10 @@ func (s appSettings) renderLargeMediaCard(c *ui.Context, m *islandMedia, expande
 		m.coverButton(c.Key("cover"), coverSize, onOpen)
 		ui.Column(c.Key("metadata")).FillWidth().MinWidth(0).Gap(2).AlignItems(ui.Center).Clip().Children(func() {
 			ui.Text(c, track.Title).FillWidth().SingleLine().Ellipsis("…").TextAlign(ui.Center).
-				FontSize(15).FontWeight(650).TextColor(c.Theme().Text).Tooltip(track.Title)
+				FontSize(15).FontWeight(650).TextColor(c.Theme().Text)
 			if track.Artist != "" {
 				ui.Text(c, track.Artist).FillWidth().SingleLine().Ellipsis("…").TextAlign(ui.Center).
-					FontSize(11.5).TextColor(c.Theme().TextMuted).Tooltip(track.Artist)
+					FontSize(11.5).TextColor(c.Theme().TextMuted)
 			}
 		})
 		ui.Column(c.Key("progress")).FillWidth().Gap(2).Children(func() {
@@ -665,10 +665,10 @@ func (s appSettings) renderMediaCardWithHeight(c *ui.Context, m *islandMedia, ex
 		}
 		details.Children(func() {
 			ui.Text(c, track.Title).FillWidth().SingleLine().FontSize(titleSize).FontWeight(600).
-				TextColor(c.Theme().Text).Tooltip(track.Title)
+				TextColor(c.Theme().Text)
 			if track.Artist != "" {
 				ui.Text(c, track.Artist).FillWidth().SingleLine().FontSize(artistSize).
-					TextColor(c.Theme().TextMuted).Tooltip(track.Artist)
+					TextColor(c.Theme().TextMuted)
 			}
 		})
 	}

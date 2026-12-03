@@ -290,7 +290,7 @@ func batterySmallCell(c *ui.Context, reading battery.Reading) {
 		color = text.Alpha(0.45)
 	}
 	cell := ui.Box(c.Key(reading.ID)).Size(ringSize, ringSize).Shrink(0).Center().
-		Label(name).Value(value).Tooltip(name + " · " + value)
+		Label(name).Value(value)
 	if known {
 		cell.Role(ui.RoleMeter).Range(0, 100, float64(reading.Percent))
 	} else {

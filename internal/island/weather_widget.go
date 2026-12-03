@@ -480,7 +480,7 @@ func (a *island) weatherDetailView(c *ui.Context) {
 	ui.Column(c.Key("weather-detail-body")).Fill().Padding(12, 14).Gap(8).Children(func() {
 		ui.Row(c.Key("weather-detail-bar")).FillWidth().Height(26).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
 			backBtn := ui.ButtonBase(c.Key("back")).Size(26, 26).Shrink(0).Radius(8).Center().
-				TextColor(white.Alpha(0.9)).Cursor(ui.CursorPointer).Label("返回岛面板").Tooltip("返回岛面板")
+				TextColor(white.Alpha(0.9)).Cursor(ui.CursorPointer).Label("返回岛面板")
 			if backBtn.Hovered() {
 				backBtn.Background(white.Alpha(0.16)).TextColor(white)
 			}

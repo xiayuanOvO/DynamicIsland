@@ -439,7 +439,7 @@ func (a *island) body(c *ui.Context, frame islandFrame) {
 						Size(20, 20).Radius(10).ZIndex(15).Center().
 						Background(tint.Alpha(0.92)).Border(0.75, c.Theme().Text.Alpha(0.22)).
 						TextColor(c.Theme().Text).Cursor(ui.CursorPointer).
-						Label("关闭" + name).Tooltip("关闭" + name)
+						Label("关闭" + name)
 					if closeBtn.Hovered() {
 						closeBtn.Background(colorsFor(c.Theme().Dark).problem).Border(0.75, colorsFor(c.Theme().Dark).problem).TextColor(white)
 					}
@@ -519,7 +519,7 @@ func (a *island) overviewFooter(c *ui.Context) {
 		settingsBtn := ui.ButtonBase(c.Key("open-settings")).Size(26, 26).Shrink(0).
 			Radius(13).Center().
 			Background(tint.Alpha(0.45)).Border(0.75, tint.Alpha(0.65)).
-			TextColor(c.Theme().TextMuted).Cursor(ui.CursorPointer).Label("设置").Tooltip("设置")
+			TextColor(c.Theme().TextMuted).Cursor(ui.CursorPointer).Label("设置")
 		if settingsBtn.Hovered() {
 			settingsBtn.Background(tint.Alpha(0.68)).TextColor(c.Theme().Text)
 		}
@@ -621,7 +621,7 @@ func (a *island) shortcuts(c *ui.Context) {
 
 func iconButton(c *ui.Context, icon *ui.SVG, label string) ui.Element {
 	button := ui.ButtonBase(c).Size(26, 26).Shrink(0).Radius(8).Center().
-		TextColor(c.Theme().TextMuted).Label(label).Tooltip(label).Cursor(ui.CursorPointer)
+		TextColor(c.Theme().TextMuted).Label(label).Cursor(ui.CursorPointer)
 	if button.Hovered() {
 		button.Background(c.Theme().SurfaceHover).TextColor(c.Theme().Text)
 	}

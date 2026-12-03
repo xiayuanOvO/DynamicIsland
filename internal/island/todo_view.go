@@ -308,7 +308,7 @@ func (a *island) todoView(c *ui.Context, frame islandFrame) {
 		}
 		if t.problem != "" {
 			ui.Text(c, t.problem).Absolute().Bottom(0).Left(0).Right(0).Height(todoEditorStatus).
-				FontSize(11).TextColor(colorsFor(c.Theme().Dark).problem).SingleLine().Ellipsis("…").Tooltip(t.problem)
+				FontSize(11).TextColor(colorsFor(c.Theme().Dark).problem).SingleLine().Ellipsis("…")
 		}
 	})
 }
