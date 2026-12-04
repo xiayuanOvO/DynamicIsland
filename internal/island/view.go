@@ -157,10 +157,7 @@ func (a *island) header(c *ui.Context, open float32) bool {
 			weekdays := [...]string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
 			dateText := now.Format("1月2日") + " " + weekdays[now.Weekday()]
 			ui.Box(c.Key("expanded-header-bar")).Absolute().Left(0).Right(0).Top(0).Height(panelHeaderHeight).
-				IgnoreInput(true).Opacity(handleAlpha).
-				DrawOver(func(p *ui.Painter, r ui.Rect) {
-					p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, colorsFor(p.Theme().Dark).hairline, 0)
-				}).Children(func() {
+				IgnoreInput(true).Opacity(handleAlpha).Children(func() {
 				ui.Row(c.Key("header-clock")).Absolute().Left(22).Top(0).Bottom(0).
 					Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, now.Format("15:04")).FontSize(13).FontWeight(700).FontFeatures("tnum").

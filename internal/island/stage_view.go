@@ -201,9 +201,7 @@ func (a *island) stageStatusStrip(c *ui.Context) {
 	mutedText := c.Theme().TextMuted
 
 	ui.Row(c.Key("stage-status-strip")).Fill().Padding(0, 20).Gap(12).AlignItems(ui.Center).
-		DrawOver(func(p *ui.Painter, r ui.Rect) {
-			p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, colors.hairline, 0)
-		}).Children(func() {
+		Children(func() {
 		if len(a.battery.readings) > 0 {
 			ui.ScrollHorizontal(c.Key("stage-batteries")).Grow(1).MinWidth(0).Height(30).Scrollbars(false).
 				Gap(12).AlignItems(ui.Center).Label("设备电量").Children(func() {
@@ -292,9 +290,7 @@ func (a *island) stageIconRail(c *ui.Context) {
 	}
 
 	ui.Row(c.Key("overview-footer")).Fill().Justify(ui.Center).AlignItems(ui.Center).Gap(8).
-		DrawOver(func(p *ui.Painter, r ui.Rect) {
-			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 1}, colors.hairline, 0)
-		}).Children(func() {
+		Children(func() {
 		for _, item := range stages {
 			if !a.stageAvailable(item.id) {
 				continue
