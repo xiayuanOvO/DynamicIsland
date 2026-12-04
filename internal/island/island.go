@@ -14,7 +14,7 @@ const (
 	compactMediaWidth      = 200
 	compactMediaLyricWidth = 276
 	compactHeight          = 52
-	panelHeaderHeight      = 36
+	panelHeaderHeight      = 14
 	panelBodyBottomPadding = 0
 	panelWidth             = 520
 	windowRadius           = 22

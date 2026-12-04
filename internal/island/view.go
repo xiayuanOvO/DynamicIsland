@@ -151,32 +151,6 @@ func (a *island) header(c *ui.Context, open float32) bool {
 	}
 	showWave := false
 	header.Children(func() {
-		if open > 0.35 {
-			handleAlpha := animationPhase(open, 0.35, 0.85)
-			c.After(now.Truncate(time.Minute).Add(time.Minute).Sub(now))
-			weekdays := [...]string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
-			dateText := now.Format("1月2日") + " " + weekdays[now.Weekday()]
-			ui.Box(c.Key("expanded-header-bar")).Absolute().Left(0).Right(0).Top(0).Height(panelHeaderHeight).
-				IgnoreInput(true).Opacity(handleAlpha).Children(func() {
-				ui.Row(c.Key("header-clock")).Absolute().Left(22).Top(0).Bottom(0).
-					Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, now.Format("15:04")).FontSize(13).FontWeight(700).FontFeatures("tnum").
-						SingleLine().TextColor(c.Theme().Text)
-					ui.Text(c, dateText).FontSize(11.5).FontWeight(500).FontFeatures("tnum").
-						SingleLine().TextColor(c.Theme().TextMuted)
-				})
-				ui.Box(c.Key("drag-handle-wrap")).Absolute().Left(0).Right(0).Top(0).Bottom(0).
-					Center().Children(func() {
-					ui.Box(c.Key("drag-handle")).Size(34, 3).Radius(1.5).Background(c.Theme().Text.Alpha(0.18))
-				})
-				ledColor := c.Theme().Text.Alpha(0.18)
-				if track.Playing || a.editingWidgets {
-					ledColor = c.Theme().Accent
-				}
-				ui.Box(c.Key("header-led")).Absolute().Right(22).Top((panelHeaderHeight-6)/2).
-					Size(6, 6).Radius(3).Background(ledColor)
-			})
-		}
 		if compactAlpha > 0 && alertActive {
 			if !c.Preferences().ReduceMotion {
 				c.AnimationFrame()
