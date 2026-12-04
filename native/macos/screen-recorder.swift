@@ -205,7 +205,7 @@ final class ScreenRecorder: NSObject, @unchecked Sendable, SCStreamOutput, SCStr
         config.sourceRect = sourceRect
         config.width = outWidth
         config.height = outHeight
-        config.pixelFormat = kCVPixelFormatType_32BGRA
+        config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         config.showsCursor = true
         config.minimumFrameInterval = CMTime(value: 1, timescale: 60)
         config.queueDepth = 5
