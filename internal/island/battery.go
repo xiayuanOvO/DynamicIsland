@@ -259,56 +259,117 @@ func batteryMediumCell(c *ui.Context, reading battery.Reading) {
 
 func (a *island) batterySmallCard(c *ui.Context, width, height float32) {
 	card := styleWidgetCard(c, ui.Column(c.Key("battery-small")).Size(width, height).Shrink(0).
-		Padding(12, 18).Justify(ui.SpaceAround).Gap(6)).Label("设备电量")
+		Padding(10, 12).Justify(ui.Center)).Label("设备电量")
 	card.Children(func() {
 		count := min(len(a.battery.readings), 4)
-		rows := (count + 1) / 2
-		for row := range rows {
-			ui.Row(c.Key(row)).FillWidth().Justify(ui.SpaceAround).AlignItems(ui.Center).Children(func() {
-				for col := range 2 {
-					idx := row*2 + col
-					if idx < count {
-						batterySmallCell(c, a.battery.readings[idx])
-					} else if rows > 1 {
-						ui.Box(c).Size(46, 46).Shrink(0).AccessHidden(true)
-					}
+		if count <= 3 {
+			ui.Row(c.Key("battery-small-row")).FillWidth().Justify(ui.SpaceAround).AlignItems(ui.Center).Children(func() {
+				for _, reading := range a.battery.readings[:count] {
+					batteryCompactGauge(c, reading)
 				}
 			})
+			return
 		}
+		ui.Column(c.Key("battery-small-grid")).FillWidth().Gap(8).Justify(ui.Center).Children(func() {
+			for row := range 2 {
+				ui.Row(c.Key(row)).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+					for col := range 2 {
+						idx := row*2 + col
+						if idx < count {
+							batteryMiniTile(c, a.battery.readings[idx])
+						} else {
+							ui.Box(c).Grow(1).Height(52).AccessHidden(true)
+						}
+					}
+				})
+			}
+		})
 	})
 }
 
-func batterySmallCell(c *ui.Context, reading battery.Reading) {
-	const ringSize, iconSize, stroke float32 = 46, 19, 4.2
+func batteryCompactGauge(c *ui.Context, reading battery.Reading) {
+	const ringSize, iconSize, stroke float32 = 50, 19, 4.0
 	radius := ringSize/2 - 3.5
 	name := batteryDeviceName(reading)
-	value := "电量未知"
+	display, value := "—", "电量未知"
 	known := reading.Percent != battery.UnknownPercent
 	if known {
-		value = fmt.Sprintf("%d%%", reading.Percent)
+		display = fmt.Sprintf("%d%%", reading.Percent)
+		value = display
 	}
 	text := c.Theme().Text
 	color := batteryRingColor(reading, known, c.Theme().Dark, text.Alpha(0.42))
 	if reading.Charging {
 		value += " · 充电中"
 	}
-	cell := ui.Box(c.Key(reading.ID)).Size(ringSize, ringSize).Shrink(0).Center().
+	cell := ui.Column(c.Key(reading.ID)).Width(78).Height(112).Shrink(0).Gap(5).AlignItems(ui.Center).Justify(ui.Center).
 		Label(name).Value(value)
 	if known {
 		cell.Role(ui.RoleMeter).Range(0, 100, float64(reading.Percent))
 	} else {
 		cell.Role(ui.RoleText).Label(name + " · " + value)
 	}
-	cell.Draw(func(p *ui.Painter, r ui.Rect) {
-		drawBatteryRing(p, r, radius, stroke, reading.Percent, known, color, text, false)
-	}).Children(func() {
-		ui.Icon(c, batteryDeviceIcon(reading)).Size(iconSize, iconSize).TextColor(text).IgnoreInput(true)
-		if reading.Charging {
-			ui.Box(c).Absolute().Right(-1).Bottom(-1).Size(15, 15).Radius(7.5).
-				Background(lightColors.charging).Border(1.5, white).Center().IgnoreInput(true).Children(func() {
-				ui.Icon(c, chargingIcon).Size(9, 9).TextColor(white)
-			})
+	cell.Children(func() {
+		ui.Box(c).Size(ringSize, ringSize).Shrink(0).Center().AccessHidden(true).
+			Draw(func(p *ui.Painter, r ui.Rect) {
+				drawBatteryRing(p, r, radius, stroke, reading.Percent, known, color, text, false)
+			}).Children(func() {
+			ui.Icon(c, batteryDeviceIcon(reading)).Size(iconSize, iconSize).TextColor(text).IgnoreInput(true)
+			if reading.Charging {
+				ui.Box(c).Absolute().Right(0).Bottom(0).Size(15, 15).Radius(7.5).
+					Background(lightColors.charging).Border(1.25, white).Center().IgnoreInput(true).Children(func() {
+					ui.Icon(c, chargingIcon).Size(8.5, 8.5).TextColor(white)
+				})
+			}
+		})
+		ui.Column(c).FillWidth().Gap(1).AlignItems(ui.Center).AccessHidden(true).IgnoreInput(true).Children(func() {
+			ui.Text(c, name).FillWidth().SingleLine().Ellipsis("…").TextAlign(ui.Center).
+				FontSize(10.5).FontWeight(500).TextColor(c.Theme().TextMuted)
+			ui.Text(c, display).FontSize(13).FontWeight(700).FontFeatures("tnum").SingleLine().
+				TextColor(text)
+		})
+	})
+}
+
+func batteryMiniTile(c *ui.Context, reading battery.Reading) {
+	name := batteryDeviceName(reading)
+	display, value := "—", "电量未知"
+	known := reading.Percent != battery.UnknownPercent
+	if known {
+		display = fmt.Sprintf("%d%%", reading.Percent)
+		value = display
+	}
+	text := c.Theme().Text
+	colors := colorsFor(c.Theme().Dark)
+	color := batteryRingColor(reading, known, c.Theme().Dark, text.Alpha(0.32))
+	if reading.Charging {
+		value += " · 充电中"
+	}
+	tile := ui.Column(c.Key(reading.ID)).Grow(1).MinWidth(0).Height(52).Padding(8, 10).Radius(12).
+		Background(text.Alpha(0.045)).Border(0.75, colors.hairline).Gap(5).Justify(ui.Center).
+		Label(name).Value(value)
+	if known {
+		tile.Role(ui.RoleMeter).Range(0, 100, float64(reading.Percent))
+	} else {
+		tile.Role(ui.RoleText).Label(name + " · " + value)
+	}
+	tile.Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(5).AccessHidden(true).Children(func() {
+			ui.Icon(c, batteryDeviceIcon(reading)).Size(13, 13).Shrink(0).TextColor(text)
+			ui.Text(c, name).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").FontSize(10.5).FontWeight(550).TextColor(c.Theme().TextMuted)
+			ui.Text(c, display).Shrink(0).FontSize(11).FontWeight(700).FontFeatures("tnum").TextColor(text)
+		})
+		pct := float32(0)
+		if known {
+			pct = float32(reading.Percent) / 100
 		}
+		ui.Box(c).FillWidth().Height(4).Shrink(0).AccessHidden(true).Draw(func(p *ui.Painter, r ui.Rect) {
+			p.Fill(r, text.Alpha(0.14), 2)
+			if pct > 0 {
+				fill := ui.Rect{X: r.X, Y: r.Y, W: r.W * min(1, max(0, pct)), H: r.H}
+				p.Fill(fill, color, min(2, fill.W/2))
+			}
+		})
 	})
 }
 
@@ -387,8 +448,9 @@ func drawBatteryRing(p *ui.Painter, r ui.Rect, radius, stroke float32, percent i
 	if dashUnknown && !known {
 		ring.Dash(0, 2, 2)
 	}
-	p.StrokePath(&ring, stroke, text.Alpha(0.19))
+	p.StrokePath(&ring, stroke, text.Alpha(0.14))
 	if percent == 100 {
+		p.StrokePath(&ring, stroke+2.2, color.Alpha(0.18))
 		p.StrokePath(&ring, stroke, color)
 	} else if percent > 0 {
 		var arc ui.Path
@@ -398,6 +460,7 @@ func drawBatteryRing(p *ui.Painter, r ui.Rect, radius, stroke float32, percent i
 			angle := 2 * math.Pi * float64(percent*i) / float64(100*steps)
 			arc.LineTo(cx+radius*float32(math.Sin(angle)), cy-radius*float32(math.Cos(angle)))
 		}
+		p.StrokePath(&arc, stroke+2.2, color.Alpha(0.18))
 		p.StrokePath(&arc, stroke, color)
 	}
 }

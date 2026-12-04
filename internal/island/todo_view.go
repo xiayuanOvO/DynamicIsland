@@ -189,8 +189,8 @@ func (a *island) todoPreviewWithSize(c *ui.Context, height, opacity float32, siz
 					if item.Done {
 						break
 					}
-					ui.Row(c.Key(item.ID)).FillWidth().Height(27).Shrink(0).
-						Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Row(c.Key(item.ID)).FillWidth().Height(29).Shrink(0).
+						Gap(7).AlignItems(ui.Center).Children(func() {
 						done := item.Done
 						if ui.Checkbox(c.Key("done"), &done, "").Label("完成状态 " + item.Title).Changed() {
 							item.Done = done
@@ -199,9 +199,17 @@ func (a *island) todoPreviewWithSize(c *ui.Context, height, opacity float32, siz
 							}
 						}
 						ui.Text(c, item.Title).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").
-							FontSize(11.5).FontWeight(550).TextColor(c.Theme().Text)
-						if item.overdue(c.Now()) {
-							ui.Box(c).Size(6, 6).Shrink(0).Radius(3).Background(colors.problem)
+							FontSize(12).FontWeight(550).TextColor(c.Theme().Text)
+						if !item.Due.IsZero() {
+							dueText := item.Due.Local().Format("15:04")
+							if item.overdue(c.Now()) {
+								ui.Text(c, dueText).Shrink(0).Padding(1, 6).Radius(6).
+									Background(colors.problem.Alpha(0.16)).FontSize(9.5).FontWeight(650).FontFeatures("tnum").
+									TextColor(colors.problem)
+							} else {
+								ui.Text(c, dueText).Shrink(0).FontSize(10).FontWeight(500).FontFeatures("tnum").
+									TextColor(c.Theme().TextMuted)
+							}
 						}
 					})
 				}

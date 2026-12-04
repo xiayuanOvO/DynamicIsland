@@ -16,8 +16,8 @@ const (
 	settingsPageRecord    = "record"
 	settingsPageTheme     = "theme"
 	settingsPageApp       = "app"
-	settingsSidebarWidth  = 152
-	settingsPageInset     = 26
+	settingsSidebarWidth  = 164
+	settingsPageInset     = 28
 	settingsControlWidth  = 226
 	settingsRowHeight     = 48
 	cardPreviewInset      = 10
@@ -38,11 +38,11 @@ var settingsPages = [...]struct {
 
 func settingsCard(c *ui.Context, children func()) {
 	colors := colorsFor(c.Theme().Dark)
-	shine := white.Alpha(0.85)
+	shine := white.Alpha(0.90)
 	if c.Theme().Dark {
-		shine = white.Alpha(0.05)
+		shine = white.Alpha(0.06)
 	}
-	ui.Column(c).FillWidth().Shrink(0).Radius(14).Background(colors.settingsCard).
+	ui.Column(c).FillWidth().Shrink(0).Radius(16).Background(colors.settingsCard).
 		Border(1, c.Theme().Border).InsetShadow(0, 1, 0, 0, shine).Children(children)
 }
 
@@ -74,12 +74,19 @@ func (a *island) settingsView(c *ui.Context) {
 	}
 
 	ui.Row(c.Key("settings")).Fill().AlignItems(ui.Stretch).Children(func() {
-		ui.Sidebar(c.Key("settings-sidebar"), &a.settingsPage, func() {
-			for _, page := range settingsPages {
-				ui.SidebarItem(c, page.id, page.icon, page.name).Height(38).Radius(10).Cursor(ui.CursorPointer)
-			}
-		}).Width(settingsSidebarWidth).FillHeight().Padding(20, 12).Gap(4).
-			Background(colorsFor(c.Theme().Dark).sidebar).Label("设置分类")
+		ui.Column(c.Key("settings-sidebar-wrap")).Width(settingsSidebarWidth).FillHeight().Shrink(0).
+			Background(colorsFor(c.Theme().Dark).sidebar).Children(func() {
+			ui.Row(c.Key("settings-brand")).FillWidth().Shrink(0).Padding(22, 18, 10).Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Box(c).Size(9, 9).Shrink(0).Radius(4.5).Background(c.Theme().Accent)
+				ui.Text(c, "灵动岛").FontSize(14).FontWeight(700).TextColor(c.Theme().Text).SingleLine()
+			})
+			ui.Sidebar(c.Key("settings-sidebar"), &a.settingsPage, func() {
+				for _, page := range settingsPages {
+					ui.SidebarItem(c, page.id, page.icon, page.name).Height(38).Radius(10).Cursor(ui.CursorPointer)
+				}
+			}).FillWidth().Grow(1).Padding(6, 12, 18).Gap(4).
+				Background(ui.Transparent).Label("设置分类")
+		})
 		if a.settingsPage != settingsPageIdle {
 			a.citySearch.open = false
 		}

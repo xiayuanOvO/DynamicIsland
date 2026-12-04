@@ -113,22 +113,34 @@ func TestRightClickWidgetResizesSmallMediumLargeAndPersists(t *testing.T) {
 	smallH := widgetRowSpanPx(2)
 	largeH := widgetRowSpanPx(4)
 
-	// Default medium battery is 4x2 card with device names & percentages.
-	batMed, ok := view.Find("设备电量")
-	if !ok || math.Abs(float64(batMed.W-fullW)) > 0.5 || math.Abs(float64(batMed.H-smallH)) > 0.5 {
-		t.Fatalf("medium battery rect = %+v, want %.1fx%.1f", batMed, fullW, smallH)
+	// Default small battery is 2x2 card with device names & percentages.
+	batSmall, ok := view.Find("设备电量")
+	if !ok || math.Abs(float64(batSmall.W-smallW)) > 0.5 || math.Abs(float64(batSmall.H-smallH)) > 0.5 {
+		t.Fatalf("default small battery rect = %+v, want %.1fx%.1f", batSmall, smallW, smallH)
 	}
 	if !view.HasText("本机") || !view.HasText("鼠标") || !view.HasText("92%") || !view.HasText("45%") {
-		t.Fatalf("medium battery card should show device names and percentages: %v", view.Texts())
+		t.Fatalf("small battery card should show device names and percentages: %v", view.Texts())
 	}
 
-	// Right-click battery -> switch to Small (2x2 ring card).
+	// Right-click battery -> switch to Medium (4x2 ring card).
 	if err := view.RightClick("设备电量"); err != nil {
 		t.Fatal(err)
 	}
 	menu := view.Menu()
 	if !slices.Equal(menu, []string{"大", "中", "小"}) {
 		t.Fatalf("widget context menu = %v, want [大 中 小]", menu)
+	}
+	if err := view.ChooseMenuItem("中"); err != nil {
+		t.Fatal(err)
+	}
+	batMed, _ := view.Find("设备电量")
+	if math.Abs(float64(batMed.W-fullW)) > 0.5 || math.Abs(float64(batMed.H-smallH)) > 0.5 {
+		t.Fatalf("medium battery rect = %+v, want %.1fx%.1f", batMed, fullW, smallH)
+	}
+
+	// Switch back to Small (2x2) to verify Small radio option.
+	if err := view.RightClick("设备电量"); err != nil {
+		t.Fatal(err)
 	}
 	if err := view.ChooseMenuItem("小"); err != nil {
 		t.Fatal(err)
@@ -394,8 +406,9 @@ func TestEditWidgetsModeHideAddBackAndBottomFooter(t *testing.T) {
 	view.Release(todoEditBefore.X+todoEditBefore.W/2, todoEditBefore.Y+todoEditBefore.H/2)
 	todoEditAfter, _ := view.Find("待办卡片")
 	clipEditAfter, _ := view.Find("剪贴板卡片")
-	if clipEditAfter.X >= todoEditAfter.X {
-		t.Fatalf("immediate drag in edit mode should swap clipboard and todo: clip=%+v todo=%+v", clipEditAfter, todoEditAfter)
+	clipBeforeTodo := clipEditAfter.Y < todoEditAfter.Y || (clipEditAfter.Y == todoEditAfter.Y && clipEditAfter.X < todoEditAfter.X)
+	if !clipBeforeTodo {
+		t.Fatalf("immediate drag in edit mode should move clipboard before todo: clip=%+v todo=%+v", clipEditAfter, todoEditAfter)
 	}
 
 	// Click "完成" -> exits edit mode.
@@ -473,27 +486,27 @@ func TestWeatherWidgetSizesHourlySunsetAndEditMode(t *testing.T) {
 		})
 	}, panelWidth, 640)
 
-	// Default medium weather widget: 4x2, shows city, temp, condition, high/low.
-	medRect, ok := view.Find("天气卡片")
-	if !ok || math.Abs(float64(medRect.W-widgetColSpanPx(4))) > 0.5 || math.Abs(float64(medRect.H-widgetRowSpanPx(2))) > 0.5 {
-		t.Fatalf("medium weather rect = %+v, want %.1fx%.1f", medRect, widgetColSpanPx(4), widgetRowSpanPx(2))
+	// Default small weather widget: 2x2, shows city, temp, condition, high/low.
+	smallRect, ok := view.Find("天气卡片")
+	if !ok || math.Abs(float64(smallRect.W-widgetColSpanPx(2))) > 0.5 || math.Abs(float64(smallRect.H-widgetRowSpanPx(2))) > 0.5 {
+		t.Fatalf("default small weather rect = %+v, want %.1fx%.1f", smallRect, widgetColSpanPx(2), widgetRowSpanPx(2))
 	}
 	for _, want := range []string{"新建区", "14°", "多云", "最高15° 最低8°"} {
 		if !view.HasText(want) {
-			t.Fatalf("medium weather card missing %q: %v", want, view.Texts())
+			t.Fatalf("small weather card missing %q: %v", want, view.Texts())
 		}
 	}
 
-	// Right-click weather -> switch to Small (2x2) and Large (4x4).
+	// Right-click weather -> switch to Medium (4x2) and Large (4x4).
 	if err := view.RightClick("新建区"); err != nil {
 		t.Fatal(err)
 	}
-	if err := view.ChooseMenuItem("小"); err != nil {
+	if err := view.ChooseMenuItem("中"); err != nil {
 		t.Fatal(err)
 	}
-	smallRect, _ := view.Find("天气卡片")
-	if math.Abs(float64(smallRect.W-widgetColSpanPx(2))) > 0.5 || math.Abs(float64(smallRect.H-widgetRowSpanPx(2))) > 0.5 {
-		t.Fatalf("small weather rect = %+v, want %.1fx%.1f", smallRect, widgetColSpanPx(2), widgetRowSpanPx(2))
+	medRect, _ := view.Find("天气卡片")
+	if math.Abs(float64(medRect.W-widgetColSpanPx(4))) > 0.5 || math.Abs(float64(medRect.H-widgetRowSpanPx(2))) > 0.5 {
+		t.Fatalf("medium weather rect = %+v, want %.1fx%.1f", medRect, widgetColSpanPx(4), widgetRowSpanPx(2))
 	}
 
 	if err := view.RightClick("新建区"); err != nil {

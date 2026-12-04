@@ -10,7 +10,7 @@ import (
 
 var grain = frostGrain()
 
-const widgetCardRadius = 16
+const widgetCardRadius = 18
 
 func islandCornerRadius(height float32) float32 {
 	return min(windowRadius, height/2)
@@ -19,20 +19,20 @@ func islandCornerRadius(height float32) float32 {
 func glassGradientColors(dark, vibrant bool) (start, end ui.Color) {
 	switch {
 	case dark:
-		start, end = ui.Hex("#1b1d25"), ui.Hex("#13151b")
+		start, end = ui.Hex("#14151a"), ui.Hex("#0d0e12")
 		if vibrant {
-			return start.Alpha(0.90), end.Alpha(0.86)
+			return start.Alpha(0.92), end.Alpha(0.88)
 		}
 		return start, end
 	case runtime.GOOS == "windows" && vibrant:
-		return white.Alpha(0.76), white.Alpha(0.66)
+		return white.Alpha(0.80), ui.Hex("#f5f4f0").Alpha(0.72)
 	case vibrant:
-		// The system blurs the desktop. A crisp pearlescent wash preserves legibility.
-		return white.Alpha(0.28), white.Alpha(0.12)
+		// The system blurs the desktop. A warm porcelain wash preserves legibility.
+		return white.Alpha(0.32), ui.Hex("#f5f4f0").Alpha(0.15)
 	case runtime.GOOS == "windows":
-		return ui.Hex("#eef1f6"), ui.Hex("#d5dce6")
+		return ui.Hex("#f4f3ef"), ui.Hex("#dfddd6")
 	default:
-		return ui.Hex("#f6f8fb"), ui.Hex("#e8edf4")
+		return ui.Hex("#f8f7f4"), ui.Hex("#eceae4")
 	}
 }
 

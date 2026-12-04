@@ -150,7 +150,7 @@ func (a *island) clipboardPreviewCardWithSize(c *ui.Context, height, opacity flo
 	headH := float32(22)
 	rowH := float32(todoPreviewRowHeight)
 	if small {
-		rowH = 26
+		rowH = 29
 	}
 	card := ui.Column(c.Key("clipboard-card")).Absolute().Top(0).Left(0).Right(0).
 		Height(height).Padding(padV, padH).Gap(5).Radius(widgetCardRadius).
@@ -222,7 +222,11 @@ func (a *island) clipboardPreviewCardWithSize(c *ui.Context, height, opacity flo
 					}
 					if small {
 						ui.Text(c, text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").
-							FontSize(11.5).FontWeight(500).TextColor(c.Theme().Text)
+							FontSize(12).FontWeight(500).TextColor(c.Theme().Text)
+						if !entry.CopiedAt.IsZero() {
+							ui.Text(c, entry.CopiedAt.Local().Format("15:04")).Shrink(0).
+								FontSize(10).FontFeatures("tnum").TextColor(c.Theme().TextMuted)
+						}
 					} else {
 						ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 							ui.Text(c, text).SingleLine().Ellipsis("…").FontSize(12).FontWeight(550).TextColor(c.Theme().Text)

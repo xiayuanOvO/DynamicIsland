@@ -29,7 +29,7 @@ const (
 	widgetGridCols            = 4
 	widgetGridGap             = overviewCardGap
 	widgetGridColWidth        = float32(panelBodyWidth-(widgetGridCols-1)*widgetGridGap) / widgetGridCols
-	widgetGridRowHeight       = float32(60)
+	widgetGridRowHeight       = float32(64)
 	panelFooterHeight         = 30
 	panelFooterGap            = 12
 	widgetAddBarHeight        = 28
@@ -257,15 +257,15 @@ func (a *island) effectiveWidgetSize(id panelWidgetID) widgetSize {
 		}
 	}
 	switch id {
-	case widgetBattery, widgetWeather, widgetMedia:
+	case widgetMedia:
 		return widgetSizeMedium
+	case widgetBattery, widgetWeather, widgetClipboard:
+		return widgetSizeSmall
 	case widgetTodo:
 		if a.clipboard.Recording {
 			return widgetSizeSmall
 		}
 		return widgetSizeMedium
-	case widgetClipboard:
-		return widgetSizeSmall
 	default:
 		return widgetSizeMedium
 	}
