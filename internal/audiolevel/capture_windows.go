@@ -136,7 +136,13 @@ func captureSystemLevel(ctx context.Context, report func(*[fftSize]float32, int)
 				lastPacket = now
 			}
 			if now.Sub(lastPacket) > 100*time.Millisecond {
-				clear(ring[:])
+				if !lastPacket.IsZero() {
+					clear(ring[:])
+					lastPacket = time.Time{}
+				}
+				// Publish silence without copying the cleared ring into a sample window.
+				report(nil, rate)
+				continue
 			}
 			copy(samples[:], ring[index:])
 			copy(samples[fftSize-index:], ring[:index])

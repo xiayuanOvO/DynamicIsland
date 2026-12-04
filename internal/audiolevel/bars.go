@@ -51,11 +51,18 @@ var twiddles = func() [fftSize / 2]complex128 {
 	return roots
 }()
 
+var spectrumLogCeiling = math.Log(26)
+
 type spectrum struct {
-	frequency [fftSize]complex128
+	frequency  [fftSize]complex128
+	bandEdges  [len(Bars{}) + 1]int
+	sampleRate int
 }
 
 func (s *spectrum) measure(samples *[fftSize]float32, rate int) Bars {
+	if samples == nil || *samples == [fftSize]float32{} {
+		return Bars{}
+	}
 	for i, sample := range samples {
 		value := float64(sample)
 		if math.IsNaN(value) || math.IsInf(value, 0) {
@@ -77,20 +84,24 @@ func (s *spectrum) measure(samples *[fftSize]float32, rate int) Bars {
 	}
 
 	var bars Bars
-	const low = 55.0
-	high := min(16000, float64(rate)*0.48)
-	for i := range bars {
-		first := low * math.Pow(high/low, float64(i)/float64(len(bars)))
-		last := low * math.Pow(high/low, float64(i+1)/float64(len(bars)))
+	if s.sampleRate != rate {
+		const low = 55.0
+		high := min(16000, float64(rate)*0.48)
 		scale := fftSize / float64(rate)
-		from, to := int(math.Round(first*scale)), int(math.Round(last*scale))
+		for i := range s.bandEdges {
+			hz := low * math.Pow(high/low, float64(i)/float64(len(bars)))
+			s.bandEdges[i] = int(math.Round(hz * scale))
+		}
+		s.sampleRate = rate
+	}
+	for i := range bars {
 		var peak float64
-		for bin := max(1, from); bin <= to; bin++ {
+		for bin := max(1, s.bandEdges[i]); bin <= s.bandEdges[i+1]; bin++ {
 			peak = max(peak, cmplx.Abs(s.frequency[bin]))
 		}
 		// Hann-window normalization keeps the result comparable across bins.
 		amplitude := peak * 4 / fftSize
-		bars[i] = float32(min(1, math.Log1p(45*amplitude)/math.Log(26)))
+		bars[i] = float32(min(1, math.Log1p(45*amplitude)/spectrumLogCeiling))
 	}
 	return bars
 }
