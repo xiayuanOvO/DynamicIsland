@@ -341,7 +341,7 @@ func (a *island) lyricManagerView(c *ui.Context) {
 	ui.Column(c.Key("lyric-manager")).Fill().Children(func() {
 		ui.Column(c.Key("lyric-manager-body")).FillWidth().Grow(1).MinHeight(0).Padding(18, 20, 14).Gap(12).Children(func() {
 			// Search & provider filter card.
-			ui.Column(c.Key("search-card")).FillWidth().Shrink(0).Padding(12).Gap(10).Radius(12).
+			ui.Column(c.Key("search-card")).FillWidth().Shrink(0).Padding(14).Gap(10).Radius(14).
 				Background(colors.settingsCard).Border(1, c.Theme().Border).Children(func() {
 				ui.Row(c.Key("search-row")).FillWidth().Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
 					titleField := ui.SearchField(c.Key("title-input"), &m.title).Grow(1).MinWidth(0).Height(34).
@@ -365,7 +365,7 @@ func (a *island) lyricManagerView(c *ui.Context) {
 			})
 
 			// Results card.
-			ui.Column(c.Key("results-card")).FillWidth().Grow(1).MinHeight(0).Radius(12).
+			ui.Column(c.Key("results-card")).FillWidth().Grow(1).MinHeight(0).Radius(14).
 				Background(colors.settingsCard).Border(1, c.Theme().Border).Clip().Children(func() {
 				switch {
 				case m.loading:
@@ -385,7 +385,7 @@ func (a *island) lyricManagerView(c *ui.Context) {
 							selected := m.selectedKey == key
 							fetching := m.fetchingKey == key
 							row := ui.ButtonBase(c.Key(fmt.Sprintf("res-%d-%s", i, key))).Column().
-								FillWidth().Shrink(0).Padding(9, 12).Gap(3).Radius(8).Cursor(ui.CursorPointer).
+								FillWidth().Shrink(0).Padding(10, 12).Gap(3).Radius(10).Cursor(ui.CursorPointer).
 								Label(item.Title + " " + item.Artist)
 							if selected {
 								row.Background(rowSelected).Border(1, rowSelectedBorder)

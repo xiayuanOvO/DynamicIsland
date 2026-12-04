@@ -98,7 +98,7 @@ func TestWeatherWidgetExpandBackEscapeAndMutualExclusion(t *testing.T) {
 	if !a.idle.weatherOpen || a.targetFrame().weather != 1 {
 		t.Fatalf("clicking weather card should open weather detail: open=%v frame=%+v", a.idle.weatherOpen, a.targetFrame())
 	}
-	if wantH := panelHeaderHeight + 20 + weatherDetailHeight; a.panelHeight() != wantH {
+	if wantH := panelHeaderHeight + panelBodyBottomPadding + weatherDetailHeight; a.panelHeight() != wantH {
 		t.Fatalf("panelHeight = %d, want %d", a.panelHeight(), wantH)
 	}
 

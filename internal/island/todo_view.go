@@ -119,7 +119,7 @@ func (a *island) todoCardInSlot(c *ui.Context, slot panelWidgetSlot, progress, o
 	previewHeight := slot.rect.H
 	detailHeight := float32(a.todos.detailHeight())
 	if progress == 1 && frame.open == 1 {
-		detailHeight = frame.height - panelHeaderHeight - 20
+		detailHeight = frame.height - panelHeaderHeight - panelBodyBottomPadding
 	}
 	height := previewHeight + (detailHeight-previewHeight)*progress
 	surface := panelCardSurface(c.Key("todo-surface"), progress, slot.rect.W, height).
@@ -143,11 +143,12 @@ func (a *island) todoPreview(c *ui.Context, height, opacity float32) {
 
 func (a *island) todoPreviewWithSize(c *ui.Context, height, opacity float32, size widgetSize) {
 	dragging := a.widgetDrag.active() || a.editingWidgets
+	colors := colorsFor(c.Theme().Dark)
 	card := ui.ButtonBase(c.Key("todo-card")).Column().Absolute().Top(0).Left(0).Right(0).
-		Height(height).Radius(13).Cursor(ui.CursorPointer).Label("查看待办事项").
+		Height(height).Radius(widgetCardRadius).Cursor(ui.CursorPointer).Label("查看待办事项").
 		Opacity(opacity).IgnoreInput(a.todos.open || dragging)
 	if card.Hovered() && !dragging {
-		card.Background(colorsFor(c.Theme().Dark).glass.Alpha(0.2))
+		card.Background(colors.cardHover)
 	}
 	quickAdded := false
 	pendingCount := 0
@@ -159,23 +160,24 @@ func (a *island) todoPreviewWithSize(c *ui.Context, height, opacity float32, siz
 	}
 
 	if size == widgetSizeSmall {
-		card.Padding(8, 10).Gap(4).Children(func() {
-			ui.Row(c.Key("todo-preview-heading")).FillWidth().Height(20).Shrink(0).
-				Gap(5).AlignItems(ui.Center).Children(func() {
-				ui.Icon(c, todoIcon).Size(13, 13).TextColor(c.Theme().Accent)
-				ui.Text(c, "待办事项").SingleLine().FontSize(11).FontWeight(600).TextColor(c.Theme().TextMuted)
+		card.Padding(10, 12).Gap(5).Children(func() {
+			ui.Row(c.Key("todo-preview-heading")).FillWidth().Height(22).Shrink(0).
+				Gap(6).AlignItems(ui.Center).Children(func() {
+				widgetHeaderBadge(c, todoIcon, 12)
+				ui.Text(c, "待办事项").SingleLine().FontSize(11.5).FontWeight(650).TextColor(c.Theme().Text)
 				if pendingCount > 0 {
-					ui.Text(c, fmt.Sprintf("%d", pendingCount)).FontSize(10.5).FontWeight(600).FontFeatures("tnum").
+					ui.Text(c, fmt.Sprintf("%d", pendingCount)).Shrink(0).Padding(1, 6).Radius(8).
+						Background(c.Theme().Accent.Alpha(0.14)).FontSize(10).FontWeight(650).FontFeatures("tnum").
 						TextColor(c.Theme().Accent)
 				}
 				ui.Box(c).Grow(1)
-				if iconButton(c.Key("quick-add-todo"), plusIcon, "新建待办").Size(18, 18).Radius(5).
+				if iconButton(c.Key("quick-add-todo"), plusIcon, "新建待办").Size(20, 20).Radius(10).
 					Disabled(a.todos.loadFailed || dragging).Clicked() && !a.widgetDrag.suppressClick {
 					quickAdded = true
 					a.openNewTodo(c.Now())
 				}
 			})
-			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(c.Theme().Text.Alpha(0.08))
+			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(colors.hairline)
 			if pendingCount == 0 {
 				ui.Box(c).FillWidth().Grow(1).Center().Children(func() {
 					ui.Text(c, "暂无待办").FontSize(11.5).TextColor(c.Theme().TextMuted)
@@ -187,7 +189,7 @@ func (a *island) todoPreviewWithSize(c *ui.Context, height, opacity float32, siz
 					if item.Done {
 						break
 					}
-					ui.Row(c.Key(item.ID)).FillWidth().Height(26).Shrink(0).
+					ui.Row(c.Key(item.ID)).FillWidth().Height(27).Shrink(0).
 						Gap(6).AlignItems(ui.Center).Children(func() {
 						done := item.Done
 						if ui.Checkbox(c.Key("done"), &done, "").Label("完成状态 " + item.Title).Changed() {
@@ -199,58 +201,64 @@ func (a *island) todoPreviewWithSize(c *ui.Context, height, opacity float32, siz
 						ui.Text(c, item.Title).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").
 							FontSize(11.5).FontWeight(550).TextColor(c.Theme().Text)
 						if item.overdue(c.Now()) {
-							ui.Box(c).Size(6, 6).Shrink(0).Radius(3).Background(colorsFor(c.Theme().Dark).problem)
+							ui.Box(c).Size(6, 6).Shrink(0).Radius(3).Background(colors.problem)
 						}
 					})
 				}
 			})
 		})
 	} else {
-		card.Children(func() {
-			ui.Scroll(c.Key("todo-preview-list")).Fill().Padding(todoPreviewPadding, 10).
-				Children(func() {
-					ui.Row(c.Key("todo-preview-heading")).FillWidth().Height(todoPreviewHeader).Shrink(0).
-						Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, todoIcon).Size(14, 14).TextColor(c.Theme().Accent)
-						ui.Text(c, "待办事项").Grow(1).SingleLine().FontSize(11).FontWeight(600).TextColor(c.Theme().TextMuted)
-						if iconButton(c.Key("quick-add-todo"), plusIcon, "新建待办").Size(20, 20).Radius(6).
-							Disabled(a.todos.loadFailed || dragging).Clicked() && !a.widgetDrag.suppressClick {
-							quickAdded = true
-							a.openNewTodo(c.Now())
-						}
-					})
-					if pendingCount == 0 {
-						ui.Box(c).FillWidth().Height(height - todoPreviewHeader - 2*todoPreviewPadding).Center().Children(func() {
-							ui.Text(c, "暂无待办").FontSize(12).TextColor(c.Theme().TextMuted)
-						})
-						return
-					}
-					for _, item := range a.todos.items {
-						if item.Done {
-							break
-						}
-						ui.Row(c.Key(item.ID)).FillWidth().Height(todoPreviewRowHeight).Shrink(0).
-							Gap(7).AlignItems(ui.Center).Children(func() {
-							done := item.Done
-							if ui.Checkbox(c.Key("done"), &done, "").Label("完成状态 " + item.Title).Changed() {
-								item.Done = done
-								if ok, nextDue := a.changeTodoAt(item, false, c.Now()); ok && !nextDue.IsZero() {
-									c.Toast("已完成，下次：" + formatTodoNextDue(nextDue, c.Now()))
-								}
-							}
-							ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-								ui.Text(c, item.Title).SingleLine().Ellipsis("…").FontSize(12).FontWeight(600).TextColor(c.Theme().Text)
-								if !item.Due.IsZero() {
-									dueColor := c.Theme().TextMuted
-									if item.overdue(c.Now()) {
-										dueColor = colorsFor(c.Theme().Dark).problem
-									}
-									ui.Text(c, item.deadlineLabel(c.Now())).SingleLine().Ellipsis("…").FontSize(9).TextColor(dueColor)
-								}
-							})
-						})
-					}
+		card.Padding(10, 12).Gap(5).Children(func() {
+			ui.Row(c.Key("todo-preview-heading")).FillWidth().Height(22).Shrink(0).
+				Gap(7).AlignItems(ui.Center).Children(func() {
+				widgetHeaderBadge(c, todoIcon, 12)
+				ui.Text(c, "待办事项").SingleLine().FontSize(11.5).FontWeight(650).TextColor(c.Theme().Text)
+				if pendingCount > 0 {
+					ui.Text(c, fmt.Sprintf("%d", pendingCount)).Shrink(0).Padding(1, 6).Radius(8).
+						Background(c.Theme().Accent.Alpha(0.14)).FontSize(10).FontWeight(650).FontFeatures("tnum").
+						TextColor(c.Theme().Accent)
+				}
+				ui.Box(c).Grow(1)
+				if iconButton(c.Key("quick-add-todo"), plusIcon, "新建待办").Size(22, 22).Radius(11).
+					Disabled(a.todos.loadFailed || dragging).Clicked() && !a.widgetDrag.suppressClick {
+					quickAdded = true
+					a.openNewTodo(c.Now())
+				}
+			})
+			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(colors.hairline)
+			if pendingCount == 0 {
+				ui.Box(c).FillWidth().Grow(1).Center().Children(func() {
+					ui.Text(c, "暂无待办").FontSize(12).TextColor(c.Theme().TextMuted)
 				})
+				return
+			}
+			ui.Scroll(c.Key("todo-preview-list")).FillWidth().Grow(1).MinHeight(0).Children(func() {
+				for _, item := range a.todos.items {
+					if item.Done {
+						break
+					}
+					ui.Row(c.Key(item.ID)).FillWidth().Height(todoPreviewRowHeight).Shrink(0).
+						Gap(8).AlignItems(ui.Center).Children(func() {
+						done := item.Done
+						if ui.Checkbox(c.Key("done"), &done, "").Label("完成状态 " + item.Title).Changed() {
+							item.Done = done
+							if ok, nextDue := a.changeTodoAt(item, false, c.Now()); ok && !nextDue.IsZero() {
+								c.Toast("已完成，下次：" + formatTodoNextDue(nextDue, c.Now()))
+							}
+						}
+						ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
+							ui.Text(c, item.Title).SingleLine().Ellipsis("…").FontSize(12.5).FontWeight(600).TextColor(c.Theme().Text)
+							if !item.Due.IsZero() {
+								dueColor := c.Theme().TextMuted
+								if item.overdue(c.Now()) {
+									dueColor = colors.problem
+								}
+								ui.Text(c, item.deadlineLabel(c.Now())).SingleLine().Ellipsis("…").FontSize(9.5).FontFeatures("tnum").TextColor(dueColor)
+							}
+						})
+					})
+				}
+			})
 		})
 	}
 	if card.Clicked() && !quickAdded && !a.widgetDrag.suppressClick && !dragging {
@@ -319,8 +327,8 @@ func (a *island) todoList(c *ui.Context) {
 		if iconButton(c.Key("back"), backIcon, "返回岛面板").Clicked() {
 			t.open = false
 		}
-		ui.Text(c, "待办事项").Grow(1).FontSize(18).FontWeight(650).TextColor(c.Theme().Text)
-		if ui.Button(c.Key("add"), "新建待办").Height(30).Disabled(t.loadFailed).Clicked() {
+		ui.Text(c, "待办事项").Grow(1).FontSize(17).FontWeight(650).TextColor(c.Theme().Text)
+		if ui.PrimaryButton(c.Key("add"), "新建待办").Height(30).Disabled(t.loadFailed).Clicked() {
 			t.draft = &todoDraft{item: todoItem{Due: c.Now().Add(time.Hour).Truncate(time.Minute), LeadMinutes: 15}}
 		}
 	})
@@ -350,14 +358,14 @@ func (a *island) todoList(c *ui.Context) {
 						}
 					})
 				}
-				row := ui.Row(c.Key(item.ID)).FillWidth().Height(50).Shrink(0).Padding(0, 6).
-					Gap(8).AlignItems(ui.Center).Radius(7)
+				row := ui.Row(c.Key(item.ID)).FillWidth().Height(50).Shrink(0).Padding(0, 8).
+					Gap(8).AlignItems(ui.Center).Radius(10)
 				if row.Hovered() {
-					row.Background(colorsFor(c.Theme().Dark).glass.Alpha(0.22))
+					row.Background(colorsFor(c.Theme().Dark).cardHover)
 				}
 				if i+1 < len(t.items) && item.Done == t.items[i+1].Done {
 					row.DrawOver(func(p *ui.Painter, r ui.Rect) {
-						p.Fill(ui.Rect{X: r.X + 6, Y: r.Y + r.H - 1, W: r.W - 12, H: 1}, p.Theme().Text.Alpha(0.1), 0)
+						p.Fill(ui.Rect{X: r.X + 8, Y: r.Y + r.H - 1, W: r.W - 16, H: 1}, colorsFor(p.Theme().Dark).hairline, 0)
 					})
 				}
 				row.Children(func() {

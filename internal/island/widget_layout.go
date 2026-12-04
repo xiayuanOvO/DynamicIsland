@@ -29,9 +29,9 @@ const (
 	widgetGridCols            = 4
 	widgetGridGap             = overviewCardGap
 	widgetGridColWidth        = float32(panelBodyWidth-(widgetGridCols-1)*widgetGridGap) / widgetGridCols
-	widgetGridRowHeight       = float32(56)
-	panelFooterHeight         = 28
-	panelFooterGap            = 10
+	widgetGridRowHeight       = float32(60)
+	panelFooterHeight         = 30
+	panelFooterGap            = 12
 	widgetAddBarHeight        = 28
 	widgetLongPressDelay      = 350 * time.Millisecond
 	widgetLongPressMoveLimit  = 6

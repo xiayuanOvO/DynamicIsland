@@ -10,6 +10,8 @@ import (
 
 var grain = frostGrain()
 
+const widgetCardRadius = 16
+
 func islandCornerRadius(height float32) float32 {
 	return min(windowRadius, height/2)
 }
@@ -17,49 +19,48 @@ func islandCornerRadius(height float32) float32 {
 func glassGradientColors(dark, vibrant bool) (start, end ui.Color) {
 	switch {
 	case dark:
-		start, end = ui.Hex("#27282c"), ui.Hex(settingsBackgroundDark)
+		start, end = ui.Hex("#1b1d25"), ui.Hex("#13151b")
 		if vibrant {
-			return start.Alpha(0.93), end.Alpha(0.91)
+			return start.Alpha(0.90), end.Alpha(0.86)
 		}
 		return start, end
 	case runtime.GOOS == "windows" && vibrant:
-		return white.Alpha(0.70), white.Alpha(0.62)
+		return white.Alpha(0.76), white.Alpha(0.66)
 	case vibrant:
-		// The system blurs the desktop. A light wash preserves its colors.
-		return white.Alpha(0.20), white.Alpha(0.07)
+		// The system blurs the desktop. A crisp pearlescent wash preserves legibility.
+		return white.Alpha(0.28), white.Alpha(0.12)
 	case runtime.GOOS == "windows":
-		return ui.Hex("#eceef1"), ui.Hex("#bfc4cb")
+		return ui.Hex("#eef1f6"), ui.Hex("#d5dce6")
 	default:
-		return ui.Hex("#f2f3f5"), ui.Hex("#e7e9ed")
+		return ui.Hex("#f6f8fb"), ui.Hex("#e8edf4")
 	}
 }
 
 func glassNotchSurface(c *ui.Context, element ui.Element, vibrant bool, notch float32) {
 	start, end := glassGradientColors(c.Theme().Dark, vibrant)
-	edge, middle, bottom := white.Alpha(0.76), white.Alpha(0.24), white.Alpha(0.54)
+	edge, middle, bottom := white.Alpha(0.82), white.Alpha(0.28), white.Alpha(0.56)
 	if c.Theme().Dark {
-		rim := ui.Hex("#55585f")
-		edge, middle, bottom = rim, rim.Alpha(0.4), rim.Alpha(0.7)
+		edge, middle, bottom = white.Alpha(0.20), white.Alpha(0.07), white.Alpha(0.14)
 	}
 	dark := c.Theme().Dark
 	drawFrost := runtime.GOOS != "windows" || !vibrant
 	element.Draw(func(p *ui.Painter, r ui.Rect) {
 		fillPath := notchOutlinePath(r, 0, notch, true)
 		p.FillPathGradient(fillPath, ui.LinearGradient{
-			Angle: 155,
+			Angle: 160,
 			Stops: []ui.GradientStop{
 				{Color: start, At: 0},
 				{Color: end, At: 1},
 			},
 		})
 		if drawFrost {
-			light := white.Alpha(0.18)
+			light := white.Alpha(0.22)
 			if dark {
-				light = white.Alpha(0.03)
+				light = white.Alpha(0.045)
 			}
 			p.ClipPath(fillPath, func() {
 				p.FillRadialGradient(r, ui.RadialGradient{
-					Center: ui.Point{X: 0.12, Y: 0.02}, Radius: r.W * 0.9,
+					Center: ui.Point{X: 0.16, Y: 0.0}, Radius: r.W * 0.92,
 					Stops: []ui.GradientStop{
 						{Color: light, At: 0},
 						{Color: ui.Transparent, At: 1},
@@ -83,7 +84,7 @@ func glassNotchSurface(c *ui.Context, element ui.Element, vibrant bool, notch fl
 				Angle: 180,
 				Stops: []ui.GradientStop{
 					{Color: topBorder, At: 0},
-					{Color: edge, At: 0.30},
+					{Color: edge, At: 0.28},
 					{Color: middle, At: 0.62},
 					{Color: bottom, At: 1},
 				},
@@ -94,10 +95,9 @@ func glassNotchSurface(c *ui.Context, element ui.Element, vibrant bool, notch fl
 
 func glassSurface(c *ui.Context, element ui.Element, vibrant, movingGlass bool) {
 	start, end := glassGradientColors(c.Theme().Dark, vibrant)
-	edge, middle, bottom, shine := white.Alpha(0.76), white.Alpha(0.24), white.Alpha(0.54), white.Alpha(0.48)
+	edge, middle, bottom, shine := white.Alpha(0.84), white.Alpha(0.30), white.Alpha(0.58), white.Alpha(0.56)
 	if c.Theme().Dark {
-		rim := ui.Hex("#55585f")
-		edge, middle, bottom, shine = rim, rim.Alpha(0.4), rim.Alpha(0.7), rim.Alpha(0.18)
+		edge, middle, bottom, shine = white.Alpha(0.20), white.Alpha(0.07), white.Alpha(0.14), white.Alpha(0.12)
 	}
 	backdrop := element
 	if movingGlass {
@@ -105,7 +105,7 @@ func glassSurface(c *ui.Context, element ui.Element, vibrant, movingGlass bool) 
 		// Paint past the current capsule so it can't expose an untinted band.
 		backdrop = c.Root()
 	}
-	backdrop.Gradient(start, end, 155)
+	backdrop.Gradient(start, end, 160)
 	// Keep the same content inset when the native glass draws the rim.
 	element.BorderWidth(0.75)
 	if runtime.GOOS != "windows" || !vibrant {
@@ -117,13 +117,25 @@ func glassSurface(c *ui.Context, element ui.Element, vibrant, movingGlass bool) 
 		return
 	}
 	element.BorderColor(edge).BorderLinearGradient(ui.LinearGradient{
-		Angle: 155, Stops: []ui.GradientStop{
+		Angle: 160, Stops: []ui.GradientStop{
 			{Color: edge, At: 0},
-			{Color: middle, At: 0.48},
+			{Color: middle, At: 0.46},
 			{Color: bottom, At: 1},
 		},
 	}).InsetShadow(0, 1, 1, 0, shine).
-		InsetShadow(0, -1, 2, 0, ink.Alpha(0.035))
+		InsetShadow(0, -1, 2, 0, ink.Alpha(0.045))
+}
+
+func fadeColor(c ui.Color, factor float32) ui.Color {
+	return c.Alpha(float32(c.A) / 255 * factor)
+}
+
+func styleWidgetCard(c *ui.Context, el ui.Element) ui.Element {
+	colors := colorsFor(c.Theme().Dark)
+	return el.Radius(widgetCardRadius).Clip().
+		Gradient(colors.cardTop, colors.cardBottom, 165).
+		Border(0.75, colors.cardBorder).
+		InsetShadow(0, 1, 0, 0, colors.cardHighlight)
 }
 
 func paintFrost(p *ui.Painter, r ui.Rect) {

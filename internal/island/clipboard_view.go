@@ -136,6 +136,7 @@ func (a *island) clipboardPreviewCardWithSize(c *ui.Context, height, opacity flo
 		a.refreshClipboardPreview()
 	}
 	dragging := a.widgetDrag.active() || a.editingWidgets
+	colors := colorsFor(c.Theme().Dark)
 	small := size == widgetSizeSmall
 	maxRows := clipboardPreviewRows
 	showTime := false
@@ -145,38 +146,29 @@ func (a *island) clipboardPreviewCardWithSize(c *ui.Context, height, opacity flo
 	} else if size == widgetSizeMedium {
 		showTime = true
 	}
-	padV := float32(todoPreviewPadding)
-	headH := float32(todoPreviewHeader)
+	padV, padH := float32(10), float32(12)
+	headH := float32(22)
 	rowH := float32(todoPreviewRowHeight)
 	if small {
-		padV, headH, rowH = 8, 20, 26
+		rowH = 26
 	}
 	card := ui.Column(c.Key("clipboard-card")).Absolute().Top(0).Left(0).Right(0).
-		Height(height).Padding(padV, 10).Radius(13).
+		Height(height).Padding(padV, padH).Gap(5).Radius(widgetCardRadius).
 		Opacity(opacity).IgnoreInput(history.open || dragging)
-	if small {
-		card.Gap(4)
-	}
 	if card.Hovered() && !dragging {
-		card.Background(colorsFor(c.Theme().Dark).glass.Alpha(0.2))
+		card.Background(colors.cardHover)
 	}
 	card.Children(func() {
 		heading := ui.ButtonBase(c.Key("clipboard-preview-heading")).Row().FillWidth().Height(headH).Shrink(0).
-			Gap(5).AlignItems(ui.Center).Radius(6).Cursor(ui.CursorPointer).Label("查看剪贴板历史")
+			Gap(7).AlignItems(ui.Center).Justify(ui.Start).Radius(6).Cursor(ui.CursorPointer).Label("查看剪贴板历史")
 		heading.Children(func() {
-			iconSize := float32(14)
-			if small {
-				iconSize = 13
-			}
-			ui.Icon(c, clipboardIcon).Size(iconSize, iconSize).TextColor(c.Theme().Accent)
-			ui.Text(c, "剪贴板历史").SingleLine().FontSize(11).FontWeight(600).TextColor(c.Theme().TextMuted)
+			widgetHeaderBadge(c, clipboardIcon, 12)
+			ui.Text(c, "剪贴板历史").SingleLine().FontSize(11.5).FontWeight(650).TextColor(c.Theme().Text)
 		})
 		if heading.Clicked() && !a.widgetDrag.suppressClick && !dragging {
 			a.openClipboard(false)
 		}
-		if small {
-			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(c.Theme().Text.Alpha(0.08))
-		}
+		ui.Box(c).FillWidth().Height(1).Shrink(0).Background(colors.hairline)
 		if len(history.preview) == 0 {
 			empty := ui.ButtonBase(c.Key("clipboard-preview-empty")).FillWidth().Grow(1).Center().
 				Cursor(ui.CursorPointer).Label("查看剪贴板历史")
@@ -206,19 +198,19 @@ func (a *island) clipboardPreviewCardWithSize(c *ui.Context, height, opacity flo
 					label += " " + dimensions
 				}
 				item := ui.ButtonBase(c.Key(entry.ID)).Row().FillWidth().Height(rowH).Shrink(0).
-					Padding(0, 4).Gap(6).AlignItems(ui.Center).Radius(6).Cursor(ui.CursorPointer).
+					Padding(0, 6).Gap(7).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).
 					Label("复制 " + label)
 				if item.Hovered() && !dragging {
-					item.Background(colorsFor(c.Theme().Dark).glass.Alpha(0.32))
+					item.Background(colors.pillHover)
 				}
 				item.Children(func() {
 					if entry.Width != 0 {
-						thumbW, thumbH := float32(26), float32(22)
+						thumbW, thumbH := float32(28), float32(22)
 						if small {
 							thumbW, thumbH = 22, 18
 						}
-						thumb := ui.Box(c.Key("thumb")).Size(thumbW, thumbH).Shrink(0).Radius(4).Clip().Center().
-							Background(colorsFor(c.Theme().Dark).glass.Alpha(0.45))
+						thumb := ui.Box(c.Key("thumb")).Size(thumbW, thumbH).Shrink(0).Radius(5).Clip().Center().
+							Background(colors.glass.Alpha(0.45)).Border(0.75, colors.hairline)
 						thumb.Children(func() {
 							visual := a.clipboardPreview(entry.ID)
 							if visual != nil && visual.source != nil {
@@ -233,13 +225,13 @@ func (a *island) clipboardPreviewCardWithSize(c *ui.Context, height, opacity flo
 							FontSize(11.5).FontWeight(500).TextColor(c.Theme().Text)
 					} else {
 						ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-							ui.Text(c, text).SingleLine().Ellipsis("…").FontSize(12).FontWeight(500).TextColor(c.Theme().Text)
+							ui.Text(c, text).SingleLine().Ellipsis("…").FontSize(12).FontWeight(550).TextColor(c.Theme().Text)
 							if dimensions != "" {
-								ui.Text(c, dimensions).SingleLine().FontSize(9).TextColor(c.Theme().TextMuted)
+								ui.Text(c, dimensions).SingleLine().FontSize(9.5).FontFeatures("tnum").TextColor(c.Theme().TextMuted)
 							}
 						})
 						if showTime && !entry.CopiedAt.IsZero() {
-							ui.Text(c, entry.CopiedAt.Local().Format("15:04")).Shrink(0).FontSize(10).TextColor(c.Theme().TextMuted)
+							ui.Text(c, entry.CopiedAt.Local().Format("15:04")).Shrink(0).FontSize(10).FontFeatures("tnum").TextColor(c.Theme().TextMuted)
 						}
 					}
 				})
@@ -249,10 +241,12 @@ func (a *island) clipboardPreviewCardWithSize(c *ui.Context, height, opacity flo
 			}
 		}
 		if small {
-			renderRows()
-			if spacer := ui.Box(c.Key("clipboard-preview-spacer")).FillWidth().Grow(1).MinHeight(0).Cursor(ui.CursorPointer); spacer.Clicked() && !a.widgetDrag.suppressClick && !dragging {
-				a.openClipboard(false)
-			}
+			ui.Column(c.Key("clipboard-preview-rows")).FillWidth().Grow(1).MinHeight(0).Gap(1).Children(func() {
+				renderRows()
+				if spacer := ui.Box(c.Key("clipboard-preview-spacer")).FillWidth().Grow(1).MinHeight(0).Cursor(ui.CursorPointer); spacer.Clicked() && !a.widgetDrag.suppressClick && !dragging {
+					a.openClipboard(false)
+				}
+			})
 		} else {
 			ui.Scroll(c.Key("clipboard-preview-list")).FillWidth().Grow(1).MinHeight(0).Children(func() {
 				renderRows()
@@ -444,16 +438,19 @@ func (a *island) clipboardRow(c *ui.Context, entry clipboardEntry, selected bool
 
 	if isImage {
 		previewHeight := clipboardImagePreviewHeight(entry.Width, entry.Height)
-		row := ui.Column(c.Key(key)).FillWidth().Shrink(0).Radius(10).HandleInput(handleHover)
+		colors := colorsFor(c.Theme().Dark)
+		row := ui.Column(c.Key(key)).FillWidth().Shrink(0).Radius(12).HandleInput(handleHover)
 		if selected {
-			row.Background(c.Theme().SurfaceHover)
+			row.Background(c.Theme().SurfaceHover).Border(1, c.Theme().Accent.Alpha(0.36))
+		} else {
+			row.Border(1, ui.Transparent)
 		}
 		row.Children(func() {
 			copy = ui.ButtonBase(c.Key("copy")).Column().FillWidth().Padding(8, 8, 4, 8).
-				Gap(6).Radius(8).Cursor(ui.CursorPointer).Label("复制 " + label)
+				Gap(6).Radius(10).Cursor(ui.CursorPointer).Label("复制 " + label)
 			copy.Children(func() {
-				preview := ui.Box(c.Key("preview")).FillWidth().Height(previewHeight).Shrink(0).Radius(8).Clip().Center().
-					Background(colorsFor(c.Theme().Dark).glass.Alpha(0.45))
+				preview := ui.Box(c.Key("preview")).FillWidth().Height(previewHeight).Shrink(0).Radius(9).Clip().Center().
+					Background(colors.glass.Alpha(0.45)).Border(0.75, colors.hairline)
 				preview.Children(func() {
 					if copy.InViewMargin(previewHeight + 48) {
 						visual := a.clipboardPreview(entry.ID)
@@ -473,7 +470,7 @@ func (a *island) clipboardRow(c *ui.Context, entry clipboardEntry, selected bool
 			}
 			ui.Row(c.Key("meta")).FillWidth().Height(34).Padding(0, 6, 4, 10).Gap(4).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, dimensions+" · "+entry.CopiedAt.Local().Format("01-02 15:04")).
-					Grow(1).MinWidth(0).SingleLine().FontSize(10.5).TextColor(c.Theme().TextMuted)
+					Grow(1).MinWidth(0).SingleLine().FontSize(10.5).FontFeatures("tnum").TextColor(c.Theme().TextMuted)
 				renderActions(30)
 			})
 		})
@@ -481,24 +478,33 @@ func (a *island) clipboardRow(c *ui.Context, entry clipboardEntry, selected bool
 	}
 
 	const rowHeight = 50
-	row := ui.Row(c.Key(key)).FillWidth().Height(rowHeight).Shrink(0).Gap(2).AlignItems(ui.Center).Radius(10).
+	row := ui.Row(c.Key(key)).FillWidth().Height(rowHeight).Shrink(0).Padding(0, 4, 0, 0).Gap(2).AlignItems(ui.Center).Radius(12).
 		HandleInput(handleHover)
 	if selected {
-		row.Background(c.Theme().SurfaceHover)
+		row.Background(c.Theme().SurfaceHover).Border(1, c.Theme().Accent.Alpha(0.36))
+	} else {
+		row.Border(1, ui.Transparent)
 	}
 	row.Children(func() {
-		copy = ui.ButtonBase(c.Key("copy")).Row().Grow(1).MinWidth(0).Height(rowHeight).Padding(0, 9).
-			Gap(8).AlignItems(ui.Center).Radius(8).
+		copy = ui.ButtonBase(c.Key("copy")).Row().Grow(1).MinWidth(0).Height(rowHeight - 2).Padding(0, 10).
+			Gap(9).AlignItems(ui.Center).Radius(10).
 			TextColor(c.Theme().TextMuted).Cursor(ui.CursorPointer).Label("复制 " + label)
 		copy.Children(func() {
-			preview := ui.Box(c.Key("preview")).Size(44, 34).Shrink(0).Radius(6).Clip().Center()
+			badgeBg := c.Theme().Text.Alpha(0.06)
+			badgeIconColor := c.Theme().TextMuted
+			if entry.Pinned {
+				badgeBg = c.Theme().Accent.Alpha(0.14)
+				badgeIconColor = c.Theme().Accent
+			}
+			preview := ui.Box(c.Key("preview")).Size(28, 28).Shrink(0).Radius(8).Clip().Center().
+				Background(badgeBg)
 			preview.Children(func() {
-				ui.Icon(c, copyIcon).Size(14, 14)
+				ui.Icon(c, copyIcon).Size(13, 13).TextColor(badgeIconColor)
 			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-				ui.Text(c, text).MinWidth(0).SingleLine().Ellipsis("…").FontSize(13).TextColor(c.Theme().Text)
+				ui.Text(c, text).MinWidth(0).SingleLine().Ellipsis("…").FontSize(13).FontWeight(500).TextColor(c.Theme().Text)
 			})
-			ui.Text(c, entry.CopiedAt.Local().Format("01-02 15:04")).Shrink(0).FontSize(10).TextColor(c.Theme().TextMuted)
+			ui.Text(c, entry.CopiedAt.Local().Format("01-02 15:04")).Shrink(0).FontSize(10).FontFeatures("tnum").TextColor(c.Theme().TextMuted)
 		})
 		if copy.Clicked() {
 			handleCopy()

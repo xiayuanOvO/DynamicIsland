@@ -175,14 +175,29 @@ func (a *island) batteryWidget(c *ui.Context, size widgetSize, width, height flo
 	}
 }
 
+func batteryRingColor(reading battery.Reading, known, dark bool, fallback ui.Color) ui.Color {
+	colors := colorsFor(dark)
+	if reading.Charging {
+		return colors.charging
+	}
+	if !known {
+		return fallback
+	}
+	if reading.Percent <= 20 {
+		return colors.lowBattery
+	}
+	if reading.Percent <= 35 {
+		return colors.amber
+	}
+	return colors.charging
+}
+
 func (a *island) batteryMediumCard(c *ui.Context, width, height float32) {
-	tint := colorsFor(c.Theme().Dark).glass
-	card := ui.Column(c.Key("battery-medium")).Size(width, height).Shrink(0).Radius(13).Clip().
-		Padding(10, 14).Justify(ui.Center).
-		Background(tint.Alpha(0.4)).Border(0.75, tint.Alpha(0.65)).Label("设备电量")
+	card := styleWidgetCard(c, ui.Column(c.Key("battery-medium")).Size(width, height).Shrink(0).
+		Padding(10, 14).Justify(ui.Center)).Label("设备电量")
 	card.Children(func() {
 		if len(a.battery.readings) > 4 {
-			ui.ScrollHorizontal(c.Key("battery-medium-scroll")).FillWidth().Height(96).Shrink(0).
+			ui.ScrollHorizontal(c.Key("battery-medium-scroll")).FillWidth().Height(102).Shrink(0).
 				AlignItems(ui.Center).Gap(10).Children(func() {
 				for _, reading := range a.battery.readings {
 					batteryMediumCell(c, reading)
@@ -199,7 +214,7 @@ func (a *island) batteryMediumCard(c *ui.Context, width, height float32) {
 }
 
 func batteryMediumCell(c *ui.Context, reading battery.Reading) {
-	const ringSize, iconSize, stroke float32 = 44, 18, 3.6
+	const ringSize, iconSize, stroke float32 = 48, 19, 3.8
 	radius := ringSize/2 - 3
 	name := batteryDeviceName(reading)
 	display, value := "—", "电量未知"
@@ -209,16 +224,11 @@ func batteryMediumCell(c *ui.Context, reading battery.Reading) {
 		value = display
 	}
 	text := c.Theme().Text
-	colors := colorsFor(c.Theme().Dark)
-	color := colors.charging
+	color := batteryRingColor(reading, known, c.Theme().Dark, text.Alpha(0.42))
 	if reading.Charging {
 		value += " · 充电中"
-	} else if known && reading.Percent <= 20 {
-		color = colors.lowBattery
-	} else if !known {
-		color = text.Alpha(0.45)
 	}
-	cell := ui.Column(c.Key(reading.ID)).Size(80, 92).Shrink(0).Gap(4).AlignItems(ui.Center).Justify(ui.Center).
+	cell := ui.Column(c.Key(reading.ID)).Size(86, 98).Shrink(0).Gap(5).AlignItems(ui.Center).Justify(ui.Center).
 		Label(name).Value(value)
 	if known {
 		cell.Role(ui.RoleMeter).Range(0, 100, float64(reading.Percent))
@@ -232,26 +242,24 @@ func batteryMediumCell(c *ui.Context, reading battery.Reading) {
 			}).Children(func() {
 			ui.Icon(c, batteryDeviceIcon(reading)).Size(iconSize, iconSize).TextColor(text).IgnoreInput(true)
 			if reading.Charging {
-				ui.Box(c).Absolute().Right(0).Bottom(0).Size(14, 14).Radius(7).
+				ui.Box(c).Absolute().Right(0).Bottom(0).Size(15, 15).Radius(7.5).
 					Background(lightColors.charging).Border(1.25, white).Center().IgnoreInput(true).Children(func() {
-					ui.Icon(c, chargingIcon).Size(8, 8).TextColor(white)
+					ui.Icon(c, chargingIcon).Size(8.5, 8.5).TextColor(white)
 				})
 			}
 		})
 		ui.Column(c).FillWidth().Gap(1).AlignItems(ui.Center).AccessHidden(true).IgnoreInput(true).Children(func() {
 			ui.Text(c, name).FillWidth().SingleLine().Ellipsis("…").TextAlign(ui.Center).
 				FontSize(10.5).FontWeight(500).TextColor(c.Theme().TextMuted)
-			ui.Text(c, display).FontSize(12).FontWeight(650).FontFeatures("tnum").SingleLine().
+			ui.Text(c, display).FontSize(12.5).FontWeight(650).FontFeatures("tnum").SingleLine().
 				TextColor(text)
 		})
 	})
 }
 
 func (a *island) batterySmallCard(c *ui.Context, width, height float32) {
-	tint := colorsFor(c.Theme().Dark).glass
-	card := ui.Column(c.Key("battery-small")).Size(width, height).Shrink(0).Radius(13).Clip().
-		Padding(10, 18).Justify(ui.SpaceAround).Gap(6).
-		Background(tint.Alpha(0.4)).Border(0.75, tint.Alpha(0.65)).Label("设备电量")
+	card := styleWidgetCard(c, ui.Column(c.Key("battery-small")).Size(width, height).Shrink(0).
+		Padding(12, 18).Justify(ui.SpaceAround).Gap(6)).Label("设备电量")
 	card.Children(func() {
 		count := min(len(a.battery.readings), 4)
 		rows := (count + 1) / 2
@@ -262,7 +270,7 @@ func (a *island) batterySmallCard(c *ui.Context, width, height float32) {
 					if idx < count {
 						batterySmallCell(c, a.battery.readings[idx])
 					} else if rows > 1 {
-						ui.Box(c).Size(44, 44).Shrink(0).AccessHidden(true)
+						ui.Box(c).Size(46, 46).Shrink(0).AccessHidden(true)
 					}
 				}
 			})
@@ -271,7 +279,7 @@ func (a *island) batterySmallCard(c *ui.Context, width, height float32) {
 }
 
 func batterySmallCell(c *ui.Context, reading battery.Reading) {
-	const ringSize, iconSize, stroke float32 = 44, 19, 4.2
+	const ringSize, iconSize, stroke float32 = 46, 19, 4.2
 	radius := ringSize/2 - 3.5
 	name := batteryDeviceName(reading)
 	value := "电量未知"
@@ -280,14 +288,9 @@ func batterySmallCell(c *ui.Context, reading battery.Reading) {
 		value = fmt.Sprintf("%d%%", reading.Percent)
 	}
 	text := c.Theme().Text
-	colors := colorsFor(c.Theme().Dark)
-	color := colors.charging
+	color := batteryRingColor(reading, known, c.Theme().Dark, text.Alpha(0.42))
 	if reading.Charging {
 		value += " · 充电中"
-	} else if known && reading.Percent <= 20 {
-		color = colors.lowBattery
-	} else if !known {
-		color = text.Alpha(0.45)
 	}
 	cell := ui.Box(c.Key(reading.ID)).Size(ringSize, ringSize).Shrink(0).Center().
 		Label(name).Value(value)
@@ -310,19 +313,21 @@ func batterySmallCell(c *ui.Context, reading battery.Reading) {
 }
 
 func (a *island) batteryLargeCard(c *ui.Context, width, height float32) {
-	tint := colorsFor(c.Theme().Dark).glass
 	text := c.Theme().Text
 	colors := colorsFor(c.Theme().Dark)
-	card := ui.Column(c.Key("battery-large")).Size(width, height).Shrink(0).Radius(13).Clip().
-		Padding(9, 12).Gap(6).
-		Background(tint.Alpha(0.4)).Border(0.75, tint.Alpha(0.65)).Label("设备电量")
+	card := styleWidgetCard(c, ui.Column(c.Key("battery-large")).Size(width, height).Shrink(0).
+		Padding(12, 14).Gap(8)).Label("设备电量")
 	card.Children(func() {
-		ui.Row(c.Key("battery-large-heading")).FillWidth().Height(todoPreviewHeader).Shrink(0).
-			Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, batteryIcon).Size(14, 14).TextColor(c.Theme().Accent)
-			ui.Text(c, "设备电量").Grow(1).SingleLine().FontSize(11).FontWeight(600).TextColor(c.Theme().TextMuted)
+		ui.Row(c.Key("battery-large-heading")).FillWidth().Height(22).Shrink(0).
+			Gap(7).AlignItems(ui.Center).Children(func() {
+			widgetHeaderBadge(c, batteryIcon, 12)
+			ui.Text(c, "设备电量").Grow(1).SingleLine().FontSize(11.5).FontWeight(650).TextColor(c.Theme().Text)
+			ui.Text(c, fmt.Sprintf("%d", len(a.battery.readings))).Shrink(0).Padding(1, 7).Radius(8).
+				Background(c.Theme().Text.Alpha(0.07)).FontSize(10.5).FontWeight(600).FontFeatures("tnum").
+				TextColor(c.Theme().TextMuted)
 		})
-		ui.Scroll(c.Key("battery-large-list")).FillWidth().Grow(1).MinHeight(0).Gap(6).Children(func() {
+		ui.Box(c).FillWidth().Height(1).Shrink(0).Background(colors.hairline)
+		ui.Scroll(c.Key("battery-large-list")).FillWidth().Grow(1).MinHeight(0).Gap(8).Children(func() {
 			for _, reading := range a.battery.readings {
 				known := reading.Percent != battery.UnknownPercent
 				display, value := "—", "电量未知"
@@ -330,16 +335,12 @@ func (a *island) batteryLargeCard(c *ui.Context, width, height float32) {
 					display = fmt.Sprintf("%d%%", reading.Percent)
 					value = display
 				}
-				barColor := colors.charging
+				barColor := batteryRingColor(reading, known, c.Theme().Dark, text.Alpha(0.25))
 				if reading.Charging {
 					value += " · 充电中"
-				} else if known && reading.Percent <= 20 {
-					barColor = colors.lowBattery
-				} else if !known {
-					barColor = text.Alpha(0.25)
 				}
 				name := batteryDeviceName(reading)
-				row := ui.Row(c.Key(reading.ID)).FillWidth().Height(32).Shrink(0).Gap(10).AlignItems(ui.Center).
+				row := ui.Row(c.Key(reading.ID)).FillWidth().Height(36).Shrink(0).Gap(10).AlignItems(ui.Center).
 					Label(name).Value(value)
 				if known {
 					row.Role(ui.RoleMeter).Range(0, 100, float64(reading.Percent))
@@ -347,29 +348,29 @@ func (a *island) batteryLargeCard(c *ui.Context, width, height float32) {
 					row.Role(ui.RoleText).Label(name + " · " + value)
 				}
 				row.Children(func() {
-					ui.Box(c).Size(24, 24).Shrink(0).Center().AccessHidden(true).
+					ui.Box(c).Size(28, 28).Shrink(0).Center().AccessHidden(true).
 						Draw(func(p *ui.Painter, r ui.Rect) {
-							drawBatteryRing(p, r, 9.5, 2.0, reading.Percent, known, barColor, text, false)
+							drawBatteryRing(p, r, 11.5, 2.2, reading.Percent, known, barColor, text, false)
 						}).Children(func() {
-						ui.Icon(c, batteryDeviceIcon(reading)).Size(12, 12).TextColor(text).IgnoreInput(true)
+						ui.Icon(c, batteryDeviceIcon(reading)).Size(13, 13).TextColor(text).IgnoreInput(true)
 					})
-					ui.Column(c).Grow(1).MinWidth(0).Gap(4).AccessHidden(true).Children(func() {
+					ui.Column(c).Grow(1).MinWidth(0).Gap(5).AccessHidden(true).Children(func() {
 						ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-							ui.Text(c, name).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").FontSize(12).FontWeight(550).TextColor(text)
+							ui.Text(c, name).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").FontSize(12.5).FontWeight(550).TextColor(text)
 							if reading.Charging {
 								ui.Icon(c, chargingIcon).Size(11, 11).TextColor(colors.charging)
 							}
-							ui.Text(c, display).Shrink(0).FontSize(11.5).FontWeight(600).FontFeatures("tnum").TextColor(barColor)
+							ui.Text(c, display).Shrink(0).FontSize(12).FontWeight(650).FontFeatures("tnum").TextColor(barColor)
 						})
 						pct := float32(0)
 						if known {
 							pct = float32(reading.Percent) / 100
 						}
-						ui.Box(c).FillWidth().Height(4).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
-							p.Fill(r, text.Alpha(0.14), 2)
+						ui.Box(c).FillWidth().Height(5).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
+							p.Fill(r, text.Alpha(0.12), 2.5)
 							if pct > 0 {
 								fill := ui.Rect{X: r.X, Y: r.Y, W: r.W * min(1, max(0, pct)), H: r.H}
-								p.Fill(fill, barColor, min(2, fill.W/2))
+								p.Fill(fill, barColor, min(2.5, fill.W/2))
 							}
 						})
 					})

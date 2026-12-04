@@ -14,9 +14,10 @@ const (
 	compactMediaWidth      = 200
 	compactMediaLyricWidth = 276
 	compactHeight          = 52
-	panelHeaderHeight = 22
-	panelWidth        = 428
-	windowRadius      = 26
+	panelHeaderHeight      = 20
+	panelBodyBottomPadding = 16
+	panelWidth             = 456
+	windowRadius           = 28
 	hotkey            = "CmdOrCtrl+Alt+Space"
 	recordHotkey      = "Alt+Shift+R"
 )
@@ -236,18 +237,18 @@ func (a *island) overviewFooterHeight() int {
 }
 
 func (a *island) overviewHeight() int {
-	return panelHeaderHeight + 20 + int(a.panelWidgetLayout().height) + a.overviewFooterHeight()
+	return panelHeaderHeight + panelBodyBottomPadding + int(a.panelWidgetLayout().height) + a.overviewFooterHeight()
 }
 
 func (a *island) panelHeight() int {
 	if a.todos.open {
-		return panelHeaderHeight + 20 + a.todos.detailHeight()
+		return panelHeaderHeight + panelBodyBottomPadding + a.todos.detailHeight()
 	}
 	if a.clipboard.open {
-		return panelHeaderHeight + 20 + clipboardPanelHeight
+		return panelHeaderHeight + panelBodyBottomPadding + clipboardPanelHeight
 	}
 	if a.idle.weatherOpen {
-		return panelHeaderHeight + 20 + weatherDetailHeight
+		return panelHeaderHeight + panelBodyBottomPadding + weatherDetailHeight
 	}
 	return a.overviewHeight()
 }

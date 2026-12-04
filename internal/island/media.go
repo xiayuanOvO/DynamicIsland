@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	mediaCardHeight     = 110
+	mediaCardHeight     = 124
 	largeMediaCoverSize = 132
 	maxArtworkDimension = largeMediaCoverSize * 2
 )
@@ -379,14 +379,61 @@ func mediaPlaceholderColors(c *ui.Context) (top, bottom, border, icon ui.Color) 
 
 func (m *islandMedia) populateCover(c *ui.Context, el ui.Element, size float32) ui.Element {
 	if m.artwork != nil {
-		return el.Background(colorsFor(c.Theme().Dark).glass.Alpha(0.4)).Center().Children(func() {
+		border := ink.Alpha(0.08)
+		if c.Theme().Dark {
+			border = white.Alpha(0.16)
+		}
+		return el.Background(colorsFor(c.Theme().Dark).glass.Alpha(0.4)).Border(0.75, border).Center().Children(func() {
 			ui.Image(c, m.artwork).Fill().Fit(ui.Cover)
 		})
 	}
 	top, bottom, border, iconColor := mediaPlaceholderColors(c)
-	return el.Gradient(top, bottom, 145).Border(0.5, border).Center().Children(func() {
+	return el.Gradient(top, bottom, 145).Border(0.75, border).Center().Children(func() {
 		ui.Icon(c, mediaIcon).Size(size*0.44, size*0.44).TextColor(iconColor)
 	})
+}
+
+func paintMediaAmbientGlow(c *ui.Context, el ui.Element, artworkColor ui.Color, center ui.Point) {
+	if artworkColor.A == 0 {
+		return
+	}
+	alpha := float32(0.13)
+	if c.Theme().Dark {
+		alpha = 0.22
+	}
+	glow := artworkColor.Alpha(alpha)
+	el.Draw(func(p *ui.Painter, r ui.Rect) {
+		p.Clip(r, widgetCardRadius, func() {
+			p.FillRadialGradient(r, ui.RadialGradient{
+				Center: center,
+				Radius: max(r.W, r.H) * 0.85,
+				Stops: []ui.GradientStop{
+					{Color: glow, At: 0},
+					{Color: ui.Transparent, At: 1},
+				},
+			}, widgetCardRadius)
+		})
+	})
+}
+
+func mediaPlayButton(c *ui.Context, playing bool, size float32) ui.Element {
+	icon, label := playIcon, "播放"
+	if playing {
+		icon, label = pauseIcon, "暂停"
+	}
+	btn := iconButton(c.Key("toggle"), icon, label).Size(size, size).Radius(size / 2)
+	if playing {
+		btn.Background(c.Theme().Accent).TextColor(c.Theme().AccentText)
+		if btn.Hovered() {
+			btn.Background(c.Theme().AccentHover).TextColor(c.Theme().AccentText)
+		}
+	} else {
+		btn.Background(c.Theme().SurfaceHover).TextColor(c.Theme().Text)
+		if btn.Hovered() {
+			btn.Background(c.Theme().Accent).TextColor(c.Theme().AccentText)
+		}
+	}
+	return btn
 }
 
 func (m *islandMedia) cover(c *ui.Context, size float32) ui.Element {
@@ -461,24 +508,22 @@ func (s appSettings) renderSmallMediaCard(c *ui.Context, m *islandMedia, expande
 	if duration > 0 {
 		fraction = float32(position / duration)
 	}
-	tint := colorsFor(c.Theme().Dark).glass
-	card := ui.Column(c.Key("media")).Size(width, height).Shrink(0).IgnoreInput(control == nil).
-		Padding(8, 10).Gap(4).Justify(ui.SpaceBetween).Radius(16).
-		Gradient(tint.Alpha(0.48), tint.Alpha(0.19), 155).Border(0.75, tint.Alpha(0.65)).
-		InsetShadow(0, 1, 0, 0, tint.Alpha(0.46)).Label("媒体卡片")
+	card := styleWidgetCard(c, ui.Column(c.Key("media")).Size(width, height).Shrink(0).IgnoreInput(control == nil).
+		Padding(10, 12).Gap(5).Justify(ui.SpaceBetween)).Label("媒体卡片")
+	paintMediaAmbientGlow(c, card, m.artworkColor, ui.Point{X: 0.22, Y: 0.20})
 	card.Children(func() {
-		ui.Row(c.Key("track")).FillWidth().Height(38).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
-			m.coverButton(c.Key("cover"), 38, onOpen)
-			ui.Column(c.Key("metadata")).Grow(1).MinWidth(0).Gap(1).Clip().Children(func() {
-				ui.Text(c, track.Title).FillWidth().SingleLine().Ellipsis("…").FontSize(12).FontWeight(600).
+		ui.Row(c.Key("track")).FillWidth().Height(40).Shrink(0).Gap(9).AlignItems(ui.Center).Children(func() {
+			m.coverButton(c.Key("cover"), 40, onOpen)
+			ui.Column(c.Key("metadata")).Grow(1).MinWidth(0).Gap(2).Clip().Children(func() {
+				ui.Text(c, track.Title).FillWidth().SingleLine().Ellipsis("…").FontSize(12.5).FontWeight(650).
 					TextColor(c.Theme().Text)
 				if track.Artist != "" {
-					ui.Text(c, track.Artist).FillWidth().SingleLine().Ellipsis("…").FontSize(10).
+					ui.Text(c, track.Artist).FillWidth().SingleLine().Ellipsis("…").FontSize(10.5).
 						TextColor(c.Theme().TextMuted)
 				}
 			})
 		})
-		ui.Column(c.Key("progress")).FillWidth().Gap(1).Children(func() {
+		ui.Column(c.Key("progress")).FillWidth().Gap(2).Children(func() {
 			var bar ui.Element
 			if control != nil && track.CanSeek() {
 				if !m.scrubbing {
@@ -503,28 +548,23 @@ func (s appSettings) renderSmallMediaCard(c *ui.Context, m *islandMedia, expande
 			bar.FillWidth().Height(8).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
 				color := s.waveColor(m.artworkColor, c.Theme().Dark)
 				trackRect := ui.Rect{X: r.X, Y: r.Y + (r.H-4)/2, W: r.W, H: 4}
-				p.Fill(trackRect, p.Theme().Text.Alpha(0.13), 2)
+				p.Fill(trackRect, p.Theme().Text.Alpha(0.14), 2)
 				trackRect.W *= min(1, max(0, fraction))
-				p.Fill(trackRect, color.Alpha(0.88), min(2, trackRect.W/2))
+				p.Fill(trackRect, color.Alpha(0.92), min(2, trackRect.W/2))
 			})
 			ui.Row(c.Key("times")).FillWidth().Height(11).Shrink(0).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, mediaTime(position)).FontSize(9).TextColor(c.Theme().TextMuted)
+				ui.Text(c, mediaTime(position)).FontSize(9.5).FontFeatures("tnum").TextColor(c.Theme().TextMuted)
 				ui.Box(c).Grow(1)
 				if duration > 0 {
-					ui.Text(c, mediaTime(duration)).FontSize(9).TextColor(c.Theme().TextMuted)
+					ui.Text(c, mediaTime(duration)).FontSize(9.5).FontFeatures("tnum").TextColor(c.Theme().TextMuted)
 				}
 			})
 		})
-		ui.Row(c.Key("controls")).FillWidth().Height(30).Shrink(0).Gap(10).Center().Children(func() {
+		ui.Row(c.Key("controls")).FillWidth().Height(32).Shrink(0).Gap(12).Center().Children(func() {
 			if iconButton(c.Key("previous"), previousIcon, "上一首").Disabled(!track.Previous || m.action != "").Clicked() && control != nil {
 				control(nowplaying.Previous, 0)
 			}
-			icon, label := playIcon, "播放"
-			if track.Playing {
-				icon, label = pauseIcon, "暂停"
-			}
-			if iconButton(c.Key("toggle"), icon, label).Size(30, 30).Radius(15).
-				Background(c.Theme().SurfaceHover).TextColor(c.Theme().Text).
+			if mediaPlayButton(c, track.Playing, 32).
 				Disabled(!track.Toggle || m.action != "").Clicked() && control != nil {
 				control(nowplaying.Toggle, 0)
 			}
@@ -558,17 +598,15 @@ func (s appSettings) renderLargeMediaCard(c *ui.Context, m *islandMedia, expande
 	if duration > 0 {
 		fraction = float32(position / duration)
 	}
-	const coverSize = 96
-	tint := colorsFor(c.Theme().Dark).glass
-	card := ui.Column(c.Key("media")).Size(width, height).Shrink(0).IgnoreInput(control == nil).
-		Padding(12, 16).Gap(6).AlignItems(ui.Center).Justify(ui.SpaceBetween).Radius(16).
-		Gradient(tint.Alpha(0.48), tint.Alpha(0.19), 155).Border(0.75, tint.Alpha(0.65)).
-		InsetShadow(0, 1, 0, 0, tint.Alpha(0.46)).Label("媒体卡片")
+	const coverSize = 108
+	card := styleWidgetCard(c, ui.Column(c.Key("media")).Size(width, height).Shrink(0).IgnoreInput(control == nil).
+		Padding(14, 18).Gap(8).AlignItems(ui.Center).Justify(ui.SpaceBetween)).Label("媒体卡片")
+	paintMediaAmbientGlow(c, card, m.artworkColor, ui.Point{X: 0.50, Y: 0.28})
 	card.Children(func() {
 		m.coverButton(c.Key("cover"), coverSize, onOpen)
 		ui.Column(c.Key("metadata")).FillWidth().MinWidth(0).Gap(2).AlignItems(ui.Center).Clip().Children(func() {
 			ui.Text(c, track.Title).FillWidth().SingleLine().Ellipsis("…").TextAlign(ui.Center).
-				FontSize(15).FontWeight(650).TextColor(c.Theme().Text)
+				FontSize(15.5).FontWeight(650).TextColor(c.Theme().Text)
 			if track.Artist != "" {
 				ui.Text(c, track.Artist).FillWidth().SingleLine().Ellipsis("…").TextAlign(ui.Center).
 					FontSize(11.5).TextColor(c.Theme().TextMuted)
@@ -596,32 +634,27 @@ func (s appSettings) renderLargeMediaCard(c *ui.Context, m *islandMedia, expande
 				wave = ui.Box(c.Key("waveform"))
 				m.scrubbing = false
 			}
-			wave.FillWidth().Height(22).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
+			wave.FillWidth().Height(24).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
 				color := s.waveColor(m.artworkColor, c.Theme().Dark)
 				paintMediaBars(p, r, m.wave[:], 1, fraction, color)
 			})
 			ui.Row(c.Key("times")).FillWidth().Height(14).Shrink(0).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, mediaTime(position)).FontSize(10).TextColor(c.Theme().TextMuted)
+				ui.Text(c, mediaTime(position)).FontSize(10).FontFeatures("tnum").TextColor(c.Theme().TextMuted)
 				ui.Box(c).Grow(1)
 				if duration > 0 {
-					ui.Text(c, mediaTime(duration)).FontSize(10).TextColor(c.Theme().TextMuted)
+					ui.Text(c, mediaTime(duration)).FontSize(10).FontFeatures("tnum").TextColor(c.Theme().TextMuted)
 				}
 			})
 		})
-		ui.Row(c.Key("controls")).FillWidth().Height(34).Gap(16).Center().Children(func() {
-			if iconButton(c.Key("previous"), previousIcon, "上一首").Size(28, 28).Disabled(!track.Previous || m.action != "").Clicked() && control != nil {
+		ui.Row(c.Key("controls")).FillWidth().Height(36).Gap(18).Center().Children(func() {
+			if iconButton(c.Key("previous"), previousIcon, "上一首").Size(30, 30).Disabled(!track.Previous || m.action != "").Clicked() && control != nil {
 				control(nowplaying.Previous, 0)
 			}
-			icon, label := playIcon, "播放"
-			if track.Playing {
-				icon, label = pauseIcon, "暂停"
-			}
-			if iconButton(c.Key("toggle"), icon, label).Size(34, 34).Radius(17).
-				Background(c.Theme().SurfaceHover).TextColor(c.Theme().Text).
+			if mediaPlayButton(c, track.Playing, 36).
 				Disabled(!track.Toggle || m.action != "").Clicked() && control != nil {
 				control(nowplaying.Toggle, 0)
 			}
-			if iconButton(c.Key("next"), nextIcon, "下一首").Size(28, 28).Disabled(!track.Next || m.action != "").Clicked() && control != nil {
+			if iconButton(c.Key("next"), nextIcon, "下一首").Size(30, 30).Disabled(!track.Next || m.action != "").Clicked() && control != nil {
 				control(nowplaying.Next, 0)
 			}
 		})
@@ -668,18 +701,18 @@ func (s appSettings) renderMediaCardWithHeight(c *ui.Context, m *islandMedia, ex
 	}
 	metadata := func() {
 		details := ui.Column(c.Key("metadata")).MinWidth(0).Gap(3).Clip()
-		titleSize, artistSize := float32(12), float32(10.5)
+		titleSize, artistSize := float32(13), float32(11)
 		if large {
 			details.FillWidth()
-			titleSize, artistSize = 16, 12
+			titleSize, artistSize = 15.5, 12
 		} else {
 			details.Grow(1)
 		}
 		details.Children(func() {
-			ui.Text(c, track.Title).FillWidth().SingleLine().FontSize(titleSize).FontWeight(600).
+			ui.Text(c, track.Title).FillWidth().SingleLine().Ellipsis("…").FontSize(titleSize).FontWeight(650).
 				TextColor(c.Theme().Text)
 			if track.Artist != "" {
-				ui.Text(c, track.Artist).FillWidth().SingleLine().FontSize(artistSize).
+				ui.Text(c, track.Artist).FillWidth().SingleLine().Ellipsis("…").FontSize(artistSize).
 					TextColor(c.Theme().TextMuted)
 			}
 		})
@@ -688,12 +721,7 @@ func (s appSettings) renderMediaCardWithHeight(c *ui.Context, m *islandMedia, ex
 		if iconButton(c.Key("previous"), previousIcon, "上一首").Disabled(!track.Previous || m.action != "").Clicked() && control != nil {
 			control(nowplaying.Previous, 0)
 		}
-		icon, label := playIcon, "播放"
-		if track.Playing {
-			icon, label = pauseIcon, "暂停"
-		}
-		if iconButton(c.Key("toggle"), icon, label).Size(34, 34).Radius(17).
-			Background(c.Theme().SurfaceHover).TextColor(c.Theme().Text).
+		if mediaPlayButton(c, track.Playing, 34).
 			Disabled(!track.Toggle || m.action != "").Clicked() && control != nil {
 			control(nowplaying.Toggle, 0)
 		}
@@ -727,7 +755,7 @@ func (s appSettings) renderMediaCardWithHeight(c *ui.Context, m *islandMedia, ex
 		if duration > 0 {
 			fraction = float32(position / duration)
 		}
-		waveHeight := float32(24)
+		waveHeight := float32(26)
 		if large {
 			waveHeight = 14
 		}
@@ -735,30 +763,28 @@ func (s appSettings) renderMediaCardWithHeight(c *ui.Context, m *islandMedia, ex
 			color := s.waveColor(m.artworkColor, c.Theme().Dark)
 			if large {
 				bar := ui.Rect{X: r.X, Y: r.Y + (r.H-4)/2, W: r.W, H: 4}
-				p.Fill(bar, p.Theme().Text.Alpha(0.13), 2)
+				p.Fill(bar, p.Theme().Text.Alpha(0.14), 2)
 				bar.W *= min(1, max(0, fraction))
-				p.Fill(bar, color.Alpha(0.88), min(2, bar.W/2))
+				p.Fill(bar, color.Alpha(0.92), min(2, bar.W/2))
 			} else {
 				paintMediaBars(p, r, m.wave[:], 1, fraction, color)
 			}
 		})
 		ui.Row(c.Key("times")).FillWidth().Height(14).Shrink(0).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, mediaTime(position)).FontSize(10).TextColor(c.Theme().TextMuted)
+			ui.Text(c, mediaTime(position)).FontSize(10).FontFeatures("tnum").TextColor(c.Theme().TextMuted)
 			ui.Box(c).Grow(1)
 			if duration > 0 {
-				ui.Text(c, mediaTime(duration)).FontSize(10).TextColor(c.Theme().TextMuted)
+				ui.Text(c, mediaTime(duration)).FontSize(10).FontFeatures("tnum").TextColor(c.Theme().TextMuted)
 			}
 		})
 	}
-	tint := colorsFor(c.Theme().Dark).glass
-	card := ui.Column(c.Key("media")).FillWidth().Height(height).Shrink(0).IgnoreInput(control == nil).
-		Padding(10, 12).Gap(5).Justify(ui.Center).Radius(16).
-		Gradient(tint.Alpha(0.48), tint.Alpha(0.19), 155).Border(0.75, tint.Alpha(0.65)).
-		InsetShadow(0, 1, 0, 0, tint.Alpha(0.46)).Label("媒体卡片")
+	card := styleWidgetCard(c, ui.Column(c.Key("media")).FillWidth().Height(height).Shrink(0).IgnoreInput(control == nil).
+		Padding(12, 14).Gap(6).Justify(ui.Center)).Label("媒体卡片")
+	paintMediaAmbientGlow(c, card, m.artworkColor, ui.Point{X: 0.14, Y: 0.35})
 	if large {
-		card.Row().Padding(10, 12).Gap(12).AlignItems(ui.Center)
+		card.Row().Padding(11, 14).Gap(14).AlignItems(ui.Center)
 	}
-	coverSize := min(float32(largeMediaCoverSize), height-20)
+	coverSize := min(float32(largeMediaCoverSize), height-22)
 	card.Children(func() {
 		if large {
 			m.coverButton(c.Key("cover"), coverSize, onOpen)
@@ -766,11 +792,11 @@ func (s appSettings) renderMediaCardWithHeight(c *ui.Context, m *islandMedia, ex
 				Gap(6).Justify(ui.Center).Children(func() {
 				metadata()
 				ui.Column(c.Key("progress")).FillWidth().Gap(1).Children(progress)
-				ui.Row(c.Key("controls")).FillWidth().Height(34).Gap(12).Center().Children(controls)
+				ui.Row(c.Key("controls")).FillWidth().Height(34).Gap(14).Center().Children(controls)
 			})
 		} else {
-			ui.Row(c.Key("track")).FillWidth().Height(40).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
-				m.coverButton(c.Key("cover"), 40, onOpen)
+			ui.Row(c.Key("track")).FillWidth().Height(46).Shrink(0).Gap(10).AlignItems(ui.Center).Children(func() {
+				m.coverButton(c.Key("cover"), 46, onOpen)
 				metadata()
 				controls()
 			})

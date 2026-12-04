@@ -36,16 +36,18 @@ func (a *island) weatherCardInSlot(c *ui.Context, slot panelWidgetSlot, progress
 	height := previewH + (weatherDetailHeight-previewH)*progress
 	topColor, bottomColor := weatherCardColors(a.idle.weather.icon, c.Theme().Dark)
 
-	surface := ui.Box(c.Key("weather-surface")).Size(width, height).Shrink(0).Radius(13).Clip().
-		Gradient(topColor, bottomColor, 180).Border(0.75, white.Alpha(0.22)).
+	surface := ui.Box(c.Key("weather-surface")).Size(width, height).Shrink(0).Radius(widgetCardRadius).Clip().
+		Gradient(topColor, bottomColor, 165).Border(0.75, white.Alpha(0.24)).
+		InsetShadow(0, 1, 0, 0, white.Alpha(0.30)).
 		Label("天气卡片").Opacity(opacity).
 		IgnoreInput(a.todos.open || a.clipboard.open || opacity < panelCardInputStart)
+	paintWeatherAtmosphere(surface, a.idle.weather.icon)
 	surface.Children(func() {
 		if progress < panelCardPreviewEnd {
 			dragging := a.widgetDrag.active() || a.editingWidgets
 			previewOpacity := 1 - animationPhase(progress, 0, panelCardPreviewEnd)
 			trigger := ui.ButtonBase(c.Key("weather-card")).Absolute().Top(0).Left(0).Size(previewW, previewH).
-				Radius(13).Cursor(ui.CursorPointer).Label("查看天气详情").
+				Radius(widgetCardRadius).Cursor(ui.CursorPointer).Label("查看天气详情").
 				Opacity(previewOpacity).IgnoreInput(a.idle.weatherOpen || dragging)
 			if trigger.Hovered() && !dragging {
 				trigger.Background(white.Alpha(0.08))
@@ -78,11 +80,35 @@ func (a *island) weatherPreviewContent(c *ui.Context, size widgetSize, width, he
 	}
 }
 
+func paintWeatherAtmosphere(el ui.Element, icon *ui.SVG) {
+	glowAlpha := float32(0.11)
+	glowColor := white
+	if icon == weatherSunIcon {
+		glowAlpha = 0.22
+		glowColor = ui.RGB(255, 236, 178)
+	}
+	el.Draw(func(p *ui.Painter, r ui.Rect) {
+		p.Clip(r, widgetCardRadius, func() {
+			p.FillRadialGradient(r, ui.RadialGradient{
+				Center: ui.Point{X: 0.88, Y: 0.12},
+				Radius: max(r.W, r.H) * 0.72,
+				Stops: []ui.GradientStop{
+					{Color: glowColor.Alpha(glowAlpha), At: 0},
+					{Color: ui.Transparent, At: 1},
+				},
+			}, widgetCardRadius)
+		})
+	})
+}
+
 func (a *island) weatherWidget(c *ui.Context, size widgetSize, width, height float32) {
 	topColor, bottomColor := weatherCardColors(a.idle.weather.icon, c.Theme().Dark)
-	ui.Box(c.Key("weather-card")).Size(width, height).Shrink(0).Radius(13).Clip().
-		Gradient(topColor, bottomColor, 180).Border(0.75, white.Alpha(0.22)).
-		Label("天气卡片").Children(func() {
+	card := ui.Box(c.Key("weather-card")).Size(width, height).Shrink(0).Radius(widgetCardRadius).Clip().
+		Gradient(topColor, bottomColor, 165).Border(0.75, white.Alpha(0.24)).
+		InsetShadow(0, 1, 0, 0, white.Alpha(0.30)).
+		Label("天气卡片")
+	paintWeatherAtmosphere(card, a.idle.weather.icon)
+	card.Children(func() {
 		a.weatherPreviewContent(c, size, width, height)
 	})
 }
@@ -91,24 +117,24 @@ func weatherCardColors(icon *ui.SVG, dark bool) (top, bottom ui.Color) {
 	switch icon {
 	case weatherSunIcon:
 		if dark {
-			return ui.RGB(38, 102, 174), ui.RGB(62, 128, 198)
+			return ui.RGB(26, 86, 166), ui.RGB(50, 124, 206)
 		}
-		return ui.RGB(52, 128, 208), ui.RGB(84, 158, 228)
+		return ui.RGB(36, 114, 212), ui.RGB(82, 160, 238)
 	case weatherRainIcon, weatherThunderIcon:
 		if dark {
-			return ui.RGB(56, 68, 86), ui.RGB(74, 88, 108)
+			return ui.RGB(38, 50, 72), ui.RGB(58, 74, 100)
 		}
-		return ui.RGB(76, 90, 110), ui.RGB(98, 114, 134)
+		return ui.RGB(58, 74, 98), ui.RGB(84, 104, 130)
 	case weatherSnowIcon:
 		if dark {
-			return ui.RGB(84, 112, 142), ui.RGB(106, 134, 162)
+			return ui.RGB(58, 86, 118), ui.RGB(84, 116, 148)
 		}
-		return ui.RGB(108, 140, 172), ui.RGB(134, 164, 192)
+		return ui.RGB(86, 122, 160), ui.RGB(120, 158, 192)
 	default:
 		if dark {
-			return ui.RGB(92, 104, 120), ui.RGB(112, 124, 140)
+			return ui.RGB(56, 70, 90), ui.RGB(78, 94, 116)
 		}
-		return ui.RGB(122, 136, 154), ui.RGB(142, 156, 172)
+		return ui.RGB(88, 108, 132), ui.RGB(118, 138, 162)
 	}
 }
 
@@ -417,14 +443,22 @@ func (a *island) weatherDailyRow(c *ui.Context, day weatherCacheDay, now time.Ti
 		}
 		ui.Text(c, fmt.Sprintf("%d°", lo)).Width(28).Shrink(0).TextAlign(ui.End).SingleLine().
 			FontSize(11.5).FontWeight(550).FontFeatures("tnum").TextColor(white.Alpha(0.76))
-		ui.Box(c).Grow(1).Height(4).Draw(func(p *ui.Painter, r ui.Rect) {
-			p.Fill(r, white.Alpha(0.20), 2)
+		ui.Box(c).Grow(1).Height(5).Draw(func(p *ui.Painter, r ui.Rect) {
+			p.Fill(r, white.Alpha(0.18), 2.5)
 			bx := r.X + r.W*startFrac
-			bw := max(6, r.W*(endFrac-startFrac))
+			bw := max(7, r.W*(endFrac-startFrac))
 			if bx+bw > r.X+r.W {
 				bx = r.X + r.W - bw
 			}
-			p.Fill(ui.Rect{X: bx, Y: r.Y, W: bw, H: r.H}, ui.RGB(255, 210, 96), 2)
+			barRect := ui.Rect{X: bx, Y: r.Y, W: bw, H: r.H}
+			p.FillGradient(barRect, ui.LinearGradient{
+				Angle: 90,
+				Stops: []ui.GradientStop{
+					{Color: ui.RGB(110, 198, 255), At: 0},
+					{Color: ui.RGB(255, 212, 102), At: 0.55},
+					{Color: ui.RGB(255, 142, 92), At: 1},
+				},
+			}, 2.5)
 		})
 		ui.Text(c, fmt.Sprintf("%d°", hi)).Width(28).Shrink(0).TextAlign(ui.End).SingleLine().
 			FontSize(11.5).FontWeight(600).FontFeatures("tnum").TextColor(white)
@@ -532,39 +566,43 @@ func (a *island) weatherDetailView(c *ui.Context) {
 		})
 
 		if len(metrics) > 0 {
-			ui.Row(c.Key("weather-metrics")).FillWidth().Height(24).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Row(c.Key("weather-metrics")).FillWidth().Height(26).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
 				for i, text := range metrics {
-					ui.Row(c.Key(i)).Height(22).Shrink(0).Padding(0, 8).Radius(7).
-						Background(white.Alpha(0.14)).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, text).SingleLine().FontSize(11).FontWeight(550).FontFeatures("tnum").TextColor(white.Alpha(0.94))
+					ui.Row(c.Key(i)).Height(24).Shrink(0).Padding(0, 10).Radius(8).
+						Background(white.Alpha(0.13)).Border(0.75, white.Alpha(0.14)).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, text).SingleLine().FontSize(11).FontWeight(550).FontFeatures("tnum").TextColor(white.Alpha(0.95))
 					})
 				}
 			})
 		}
 
 		if len(slots) > 0 {
-			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(white.Alpha(0.18))
-			ui.ScrollHorizontal(c.Key("weather-detail-hourly")).FillWidth().Height(54).Shrink(0).
-				Scrollbars(false).AlignItems(ui.Center).Gap(4).Children(func() {
-				for i, slot := range slots {
-					ui.Column(c.Key(i)).Width(48).Shrink(0).Gap(3).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						ui.Text(c, slot.label).SingleLine().FontSize(10.5).FontWeight(550).FontFeatures("tnum").TextColor(white.Alpha(0.82))
-						if slot.icon != nil {
-							ui.Image(c, weatherCardIcon(slot.icon)).Size(18, 18).Shrink(0).Fit(ui.Contain)
-						}
-						ui.Text(c, slot.temp).SingleLine().FontSize(11.5).FontWeight(600).FontFeatures("tnum").TextColor(white)
-					})
-				}
+			ui.Column(c.Key("weather-detail-hourly-box")).FillWidth().Shrink(0).Padding(4, 6).Radius(12).
+				Background(white.Alpha(0.10)).Border(0.75, white.Alpha(0.14)).Children(func() {
+				ui.ScrollHorizontal(c.Key("weather-detail-hourly")).FillWidth().Height(54).Shrink(0).
+					Scrollbars(false).AlignItems(ui.Center).Gap(4).Children(func() {
+					for i, slot := range slots {
+						ui.Column(c.Key(i)).Width(48).Shrink(0).Gap(3).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+							ui.Text(c, slot.label).SingleLine().FontSize(10.5).FontWeight(550).FontFeatures("tnum").TextColor(white.Alpha(0.82))
+							if slot.icon != nil {
+								ui.Image(c, weatherCardIcon(slot.icon)).Size(18, 18).Shrink(0).Fit(ui.Contain)
+							}
+							ui.Text(c, slot.temp).SingleLine().FontSize(11.5).FontWeight(600).FontFeatures("tnum").TextColor(white)
+						})
+					}
+				})
 			})
 		}
 
 		if len(days) > 0 {
-			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(white.Alpha(0.18))
-			ui.Scroll(c.Key("weather-detail-daily")).FillWidth().Grow(1).MinHeight(0).
-				Scrollbars(false).Gap(2).Children(func() {
-				for _, day := range days {
-					a.weatherDailyRow(c, day, now, minAll, tempSpan, true)
-				}
+			ui.Column(c.Key("weather-detail-daily-box")).FillWidth().Grow(1).MinHeight(0).Padding(6, 10).Radius(12).
+				Background(white.Alpha(0.10)).Border(0.75, white.Alpha(0.14)).Children(func() {
+				ui.Scroll(c.Key("weather-detail-daily")).FillWidth().Grow(1).MinHeight(0).
+					Scrollbars(false).Gap(2).Children(func() {
+					for _, day := range days {
+						a.weatherDailyRow(c, day, now, minAll, tempSpan, true)
+					}
+				})
 			})
 		}
 	})

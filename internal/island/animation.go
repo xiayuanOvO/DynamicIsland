@@ -55,7 +55,7 @@ func (a *island) transitionCanvasBounds(current mygo.Rectangle, keepExpanded boo
 	if keepExpanded {
 		// Resizing the backing surface can stretch the previous Metal frame.
 		// Reserve room for both pages while the island is expanded.
-		height = max(height, a.overviewHeight(), panelHeaderHeight+20+clipboardPanelHeight)
+		height = max(height, a.overviewHeight(), panelHeaderHeight+panelBodyBottomPadding+clipboardPanelHeight)
 	}
 	return a.windowBounds(width, height)
 }
