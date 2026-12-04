@@ -552,6 +552,7 @@ func (a *island) weatherDetailView(c *ui.Context) {
 		ui.Row(c.Key("weather-detail-bar")).FillWidth().Height(26).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
 			if iconButton(c.Key("back"), backIcon, "返回岛面板").Clicked() {
 				a.idle.weatherOpen = false
+				a.extendHoverGrace()
 			}
 			ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
 				ui.Text(c, cityName).SingleLine().Ellipsis("…").FontSize(14).FontWeight(650).TextColor(text)

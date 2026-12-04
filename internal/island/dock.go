@@ -42,6 +42,7 @@ type edgeDock struct {
 type capsulePress struct {
 	point    mygo.Point
 	origin   mygo.Point
+	localX   float32
 	moved    bool
 	released bool
 }
@@ -52,7 +53,7 @@ func (a *island) capsuleInput(ev ui.InputEvent) bool {
 	}
 	switch ev.Kind {
 	case ui.InputPointerDown:
-		a.press = &capsulePress{point: mygo.Point{X: int(ev.X), Y: int(ev.Y)}}
+		a.press = &capsulePress{point: mygo.Point{X: int(ev.X), Y: int(ev.Y)}, localX: ev.X}
 		if a.win != nil {
 			a.press.point = mygo.Screen.CursorScreenPoint()
 			bounds := a.win.Bounds()

@@ -170,7 +170,7 @@ func TestWeatherWidgetEditModeAndDragDoNotExpand(t *testing.T) {
 		a.shownFrame = a.targetFrame()
 		ui.Column(c).Fill().Clip().Children(func() {
 			ui.Box(c).Height(panelHeaderHeight).Shrink(0)
-			a.body(c, a.shownFrame)
+			a.gridBody(c, a.shownFrame)
 		})
 	}, panelWidth, 640)
 

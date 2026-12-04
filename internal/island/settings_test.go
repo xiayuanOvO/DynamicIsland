@@ -231,7 +231,7 @@ func TestClipboardSettingTogglesHistoryEntrypoints(t *testing.T) {
 			settings.Key(0, ui.KeySpace)
 		}
 		islandView.Frame()
-		_, card := islandView.Find("查看剪贴板历史")
+		_, card := islandView.Find("剪贴板")
 		menu := a.trayMenu().ItemByID("clipboard-history")
 		if a.clipboard.Recording != enabled || card != enabled || (menu != nil) != enabled || (a.clipboard.stop != nil) != enabled {
 			t.Fatalf("setting %t did not update recording, island, and tray together", enabled)

@@ -34,9 +34,7 @@ func TestWaveVisibilityFollowsRenderedMedia(t *testing.T) {
 		{name: "lyrics setting with side dock", lyrics: true, dock: dockRight, wantWave: true},
 		{name: "default medium media card", expanded: true, lyrics: true, wantWave: true},
 		{name: "medium media card with large cover", expanded: true, largeCover: true},
-		{name: "small media card", expanded: true, size: widgetSizeSmall},
-		{name: "large media card", expanded: true, size: widgetSizeLarge, largeCover: true, wantWave: true},
-		{name: "hidden media widget", expanded: true, hideMedia: true},
+		{name: "todo stage hides media wave", expanded: true, hideMedia: true},
 		{name: "todo detail covers media widget", expanded: true, detail: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -44,7 +42,9 @@ func TestWaveVisibilityFollowsRenderedMedia(t *testing.T) {
 			a.media.track = nowplaying.Track{Title: "测试曲目", Playing: true}
 			a.dock.side = tc.dock
 			a.todos.open = tc.detail
-			a.settings.PanelWidgets = panelWidgetSettings{{ID: widgetMedia, Size: tc.size, Hidden: tc.hideMedia}}
+			if tc.hideMedia {
+				a.activeStage = widgetTodo
+			}
 			if tc.lyrics {
 				a.settings.CompactMediaStyle = compactMediaLyric
 			}

@@ -330,6 +330,7 @@ func (a *island) todoList(c *ui.Context) {
 	ui.Row(c).FillWidth().Height(32).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
 		if iconButton(c.Key("back"), backIcon, "返回岛面板").Clicked() {
 			t.open = false
+			a.extendHoverGrace()
 		}
 		ui.Text(c, "待办事项").Grow(1).FontSize(17).FontWeight(650).TextColor(c.Theme().Text)
 		if ui.PrimaryButton(c.Key("add"), "新建待办").Height(30).Disabled(t.loadFailed).Clicked() {

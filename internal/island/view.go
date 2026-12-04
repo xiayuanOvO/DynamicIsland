@@ -141,7 +141,11 @@ func (a *island) header(c *ui.Context, open float32) bool {
 				a.clearCapsuleAlert()
 				a.openTodos()
 			} else {
-				a.setExpanded(true)
+				var clickX float32
+				if press != nil {
+					clickX = press.localX
+				}
+				a.openFromCapsuleClick(clickX)
 			}
 		}
 	}
@@ -270,6 +274,10 @@ func (a *island) header(c *ui.Context, open float32) bool {
 }
 
 func (a *island) body(c *ui.Context, frame islandFrame) bool {
+	return a.stageBody(c, frame)
+}
+
+func (a *island) gridBody(c *ui.Context, frame islandFrame) bool {
 	opacity := frame.content
 	todo, clipboard, weather := frame.todo, frame.clipboard, frame.weather
 	if c.Preferences().ReduceMotion {
@@ -673,6 +681,7 @@ func (a *island) shortcuts(c *ui.Context) {
 				a.todos.closeEditor()
 			} else {
 				a.todos.open = false
+				a.extendHoverGrace()
 			}
 		}
 		return
@@ -680,6 +689,7 @@ func (a *island) shortcuts(c *ui.Context) {
 	if a.expanded && a.idle.weatherOpen {
 		if c.Shortcut(0, ui.KeyEscape) {
 			a.idle.weatherOpen = false
+			a.extendHoverGrace()
 		}
 		return
 	}

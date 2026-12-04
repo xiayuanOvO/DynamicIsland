@@ -322,20 +322,14 @@ func TestClipboardPanelDeletesAndClearsSavedHistory(t *testing.T) {
 		a.body(c, a.targetFrame())
 		a.shortcuts(c)
 	}, panelWidth, clipboardPanelHeight+20)
-	card, ok := view.Find("查看剪贴板历史")
-	todo, todoOK := view.Find("待办卡片")
-	if !ok || !todoOK || card.X < todo.X+todo.W {
-		t.Fatalf("overview cards overlap or are missing: clipboard %+v, todo %+v", card, todo)
+	if err := view.Click("剪贴板"); err != nil {
+		t.Fatalf("switching to clipboard stage: %v", err)
 	}
-	view.Key(0, ui.KeyTab)
-	view.Key(0, ui.KeyTab)
-	view.Key(0, ui.KeyTab)
-	if !view.Focused("查看剪贴板历史") {
-		t.Fatal("Tab did not reach the clipboard card")
+	if err := view.Click("查看剪贴板历史"); err != nil {
+		t.Fatalf("opening clipboard detail from stage: %v", err)
 	}
-	view.Key(0, ui.KeyEnter)
 	if !a.clipboard.open {
-		t.Fatal("Enter did not open the focused clipboard card")
+		t.Fatal("clicking clipboard header did not open clipboard detail")
 	}
 	for _, action := range []string{"删除记录 样本文字 1", "清空历史"} {
 		if err := view.Click(action); err != nil {

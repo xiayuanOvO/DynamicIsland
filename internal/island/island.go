@@ -14,9 +14,9 @@ const (
 	compactMediaWidth      = 200
 	compactMediaLyricWidth = 276
 	compactHeight          = 52
-	panelHeaderHeight      = 38
+	panelHeaderHeight      = 36
 	panelBodyBottomPadding = 0
-	panelWidth             = 580
+	panelWidth             = 520
 	windowRadius           = 22
 	hotkey            = "CmdOrCtrl+Alt+Space"
 	recordHotkey      = "Alt+Shift+R"
@@ -64,6 +64,7 @@ type island struct {
 	recording          screenRecordComponent
 	widgetDrag         widgetDragState
 	editingWidgets     bool
+	activeStage        panelWidgetID
 	settings           appSettings
 	updates            appUpdates
 	citySearch         weatherCitySearch
@@ -237,7 +238,7 @@ func (a *island) overviewFooterHeight() int {
 }
 
 func (a *island) overviewHeight() int {
-	return panelHeaderHeight + panelBodyBottomPadding + int(a.panelWidgetLayout().height) + a.overviewFooterHeight()
+	return a.stageOverviewHeight()
 }
 
 func (a *island) panelHeight() int {
@@ -259,6 +260,7 @@ func (a *island) setExpanded(expanded bool) {
 	}
 	a.expanded = expanded
 	if !expanded {
+		a.activeStage = ""
 		a.widgetDrag.cancel(a)
 		a.editingWidgets = false
 		a.todos.open = false

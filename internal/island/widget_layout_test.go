@@ -104,7 +104,7 @@ func TestRightClickWidgetResizesSmallMediumLargeAndPersists(t *testing.T) {
 		a.shownFrame = a.targetFrame()
 		ui.Column(c).Fill().Clip().Children(func() {
 			ui.Box(c).Height(panelHeaderHeight).Shrink(0)
-			a.body(c, a.shownFrame)
+			a.gridBody(c, a.shownFrame)
 		})
 	}, panelWidth, 1200)
 
@@ -218,7 +218,7 @@ func TestLongPressDragReordersWidgetsWithoutTriggeringClick(t *testing.T) {
 		a.shownFrame = a.targetFrame()
 		ui.Column(c).Fill().Clip().Children(func() {
 			ui.Box(c).Height(panelHeaderHeight).Shrink(0)
-			a.body(c, a.shownFrame)
+			a.gridBody(c, a.shownFrame)
 		})
 	}, panelWidth, 400)
 
@@ -275,7 +275,7 @@ func TestLongPressDragCancelWithEscapeAndShortClickStillOpens(t *testing.T) {
 		a.shownFrame = a.targetFrame()
 		ui.Column(c).Fill().Clip().Children(func() {
 			ui.Box(c).Height(panelHeaderHeight).Shrink(0)
-			a.body(c, a.shownFrame)
+			a.gridBody(c, a.shownFrame)
 		})
 		a.shortcuts(c)
 	}, panelWidth, 500)
@@ -319,7 +319,7 @@ func TestEditWidgetsModeHideAddBackAndBottomFooter(t *testing.T) {
 		a.shownFrame = a.targetFrame()
 		ui.Column(c).Fill().Clip().Children(func() {
 			a.header(c, a.shownFrame.open)
-			a.body(c, a.shownFrame)
+			a.gridBody(c, a.shownFrame)
 		})
 		a.shortcuts(c)
 	}, panelWidth, 560)
@@ -482,7 +482,7 @@ func TestWeatherWidgetSizesHourlySunsetAndEditMode(t *testing.T) {
 		a.shownFrame = a.targetFrame()
 		ui.Column(c).Fill().Clip().Children(func() {
 			ui.Box(c).Height(panelHeaderHeight).Shrink(0)
-			a.body(c, a.shownFrame)
+			a.gridBody(c, a.shownFrame)
 		})
 	}, panelWidth, 640)
 
