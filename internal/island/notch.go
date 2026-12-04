@@ -2,7 +2,7 @@ package island
 
 import (
 	"math"
-	"sort"
+	"slices"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -45,30 +45,53 @@ func notchMorphMetrics(w, h, notch float32) (ear, topR, botR float32) {
 
 // notchPixelBands converts the same outline used to paint the glass into
 // sorted, nonoverlapping device-pixel rectangles for the Windows HWND region.
-func notchPixelBands(width, height int32, scale, notch float32) [][4]int32 {
+func notchPixelBands(dst [][4]int32, width, height int32, scale, notch float32) [][4]int32 {
 	r := ui.Rect{W: float32(width) / scale, H: float32(height) / scale}
 	path := notchOutlinePath(r, 0, notch, true)
 	ear, topR, botR := notchMorphMetrics(r.W, r.H, notch)
 	topRows := int32(math.Ceil(float64(max(ear, topR) * scale)))
 	bottomStart := height - int32(math.Ceil(float64(botR*scale)))
-	leftAt := func(y int32) int32 {
-		return int32(sort.Search(int(width/2), func(x int) bool {
-			return path.Contains((float32(x)+0.5)/scale, (float32(y)+0.5)/scale)
-		}))
+	middle := width / 2
+	// Neighboring rows share nearly the same boundary. Start at the last
+	// edge pixel and walk to the new edge, using the painted path as before.
+	leftAt := func(y, left int32) int32 {
+		py := (float32(y) + 0.5) / scale
+		inside := func(x int32) bool { return path.Contains((float32(x)+0.5)/scale, py) }
+		if inside(left) {
+			for left > 0 && inside(left-1) {
+				left--
+			}
+		} else {
+			for left < middle {
+				left++
+				if inside(left) {
+					break
+				}
+			}
+		}
+		return left
 	}
 
-	bands := make([][4]int32, 0, topRows+height-bottomStart+1)
-	side := leftAt(height / 2)
-	for y := int32(0); y < height; y++ {
-		left := side
-		if y < topRows || y >= bottomStart {
-			left = leftAt(y)
-		}
+	bands := slices.Grow(dst[:0], int(topRows+height-bottomStart+1))
+	appendBand := func(left, top, bottom int32) {
 		if n := len(bands); n > 0 && bands[n-1][0] == left {
-			bands[n-1][3] = y + 1
+			bands[n-1][3] = bottom
 		} else {
-			bands = append(bands, [4]int32{left, y, width - left, y + 1})
+			bands = append(bands, [4]int32{left, top, width - left, bottom})
 		}
+	}
+	left := min(middle, int32(math.Ceil(float64(topR*scale))))
+	for y := int32(0); y < topRows; y++ {
+		left = leftAt(y, left)
+		appendBand(left, y, y+1)
+	}
+	left = leftAt(height/2, min(middle, int32(math.Ceil(float64(ear*scale)))))
+	if topRows < bottomStart {
+		appendBand(left, topRows, bottomStart)
+	}
+	for y := max(topRows, bottomStart); y < height; y++ {
+		left = leftAt(y, left)
+		appendBand(left, y, y+1)
 	}
 	return bands
 }

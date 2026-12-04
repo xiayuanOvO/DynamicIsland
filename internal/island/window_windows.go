@@ -2,6 +2,7 @@ package island
 
 import (
 	"encoding/binary"
+	"slices"
 	"syscall"
 	"unsafe"
 
@@ -109,6 +110,8 @@ func configureWindowGlass(win *mygo.Window, radius int, notchProgress func() flo
 		notch                   float32
 	}
 	var lastWindowShape windowShape
+	var lastBands, bands [][4]int32
+	var regionData []byte
 	update := func() {
 		hwnd := win.NativeHandle()
 		if hwnd == 0 {
@@ -138,22 +141,27 @@ func configureWindowGlass(win *mygo.Window, radius int, notchProgress func() flo
 		}
 		var region uintptr
 		if notch > 0 {
-			bands := notchPixelBands(width, height, float32(dpi)/96, notch)
+			bands = notchPixelBands(bands, width, height, float32(dpi)/96, notch)
+			// Fractional progress can leave the device-pixel region unchanged.
+			if slices.Equal(lastBands, bands) {
+				lastWindowShape = shape
+				return
+			}
 			left := width / 2
 			for _, band := range bands {
 				left = min(left, band[0])
 			}
 			const headerSize, rectSize, rectangles = 32, 16, 1 // RGNDATAHEADER, RECT, RDH_RECTANGLES
-			data := make([]byte, 0, headerSize+rectSize*len(bands))
+			regionData = slices.Grow(regionData[:0], headerSize+rectSize*len(bands))
 			for _, value := range [...]uint32{headerSize, rectangles, uint32(len(bands)), uint32(rectSize * len(bands)), uint32(left), 0, uint32(width - left), uint32(height)} {
-				data = binary.LittleEndian.AppendUint32(data, value)
+				regionData = binary.LittleEndian.AppendUint32(regionData, value)
 			}
 			for _, band := range bands {
 				for _, value := range band {
-					data = binary.LittleEndian.AppendUint32(data, uint32(value))
+					regionData = binary.LittleEndian.AppendUint32(regionData, uint32(value))
 				}
 			}
-			region, _, _ = extCreateRegion.Call(0, uintptr(len(data)), uintptr(unsafe.Pointer(&data[0])))
+			region, _, _ = extCreateRegion.Call(0, uintptr(len(regionData)), uintptr(unsafe.Pointer(&regionData[0])))
 		} else {
 			// Leave two device pixels for the composition visual's antialiasing.
 			const outset = 2
@@ -167,10 +175,15 @@ func configureWindowGlass(win *mygo.Window, radius int, notchProgress func() flo
 		// avoid applying the same region again from a nested resize event.
 		previous := lastWindowShape
 		lastWindowShape = shape
+		lastBands = lastBands[:0]
+		if notch > 0 {
+			lastBands = append(lastBands, bands...)
+		}
 		// On success Windows owns the region; on failure we must release it.
 		if ok, _, _ := setWindowRgn.Call(hwnd, region, 1); ok == 0 {
 			deleteObject.Call(region)
 			lastWindowShape = windowShape{}
+			lastBands = lastBands[:0]
 			return
 		}
 		if resizeBackdrop != nil && (width != previous.width || height != previous.height || diameter != previous.diameter) {

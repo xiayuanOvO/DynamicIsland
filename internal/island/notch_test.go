@@ -1,6 +1,8 @@
 package island
 
 import (
+	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -9,33 +11,52 @@ import (
 )
 
 func TestNotchPixelBandsFollowOutlineAcrossDPIAndMorph(t *testing.T) {
-	for _, scale := range []float32{1, 1.25, 1.5, 2} {
-		width, height := int32(200*scale), int32(idleCapsuleHeight*scale)
-		for _, progress := range []float32{0.1, notchFlattenPhase, 0.65, 1} {
-			bands := notchPixelBands(width, height, scale, progress)
-			path := notchOutlinePath(ui.Rect{W: 200, H: idleCapsuleHeight}, 0, progress, true)
-			var nextY int32
-			for _, band := range bands {
-				left, top, right, bottom := band[0], band[1], band[2], band[3]
-				if top != nextY || bottom <= top || right != width-left || left < 0 || right <= left {
-					t.Fatalf("scale=%g progress=%g: invalid band %v after row %d", scale, progress, band, nextY)
-				}
-				for y := top; y < bottom; y++ {
-					py := (float32(y) + 0.5) / scale
-					if !path.Contains((float32(left)+0.5)/scale, py) ||
-						(left > 0 && path.Contains((float32(left)-0.5)/scale, py)) {
-						t.Fatalf("scale=%g progress=%g: band %v diverges from the outline at row %d", scale, progress, band, y)
+	var bands [][4]int32
+	for _, size := range [][2]float32{{compactHeight, compactHeight}, {210, idleCapsuleHeight}, {panelWidth + 2*notchEar, 300}} {
+		for _, scale := range []float32{1, 1.25, 1.5, 2, 3} {
+			width, height := int32(math.Round(float64(size[0]*scale))), int32(math.Round(float64(size[1]*scale)))
+			for _, progress := range []float32{0.002, 0.1, 0.25, 0.349, notchFlattenPhase, 0.351, 0.65, 0.95, 1} {
+				bands = notchPixelBands(bands, width, height, scale, progress)
+				path := notchOutlinePath(ui.Rect{W: float32(width) / scale, H: float32(height) / scale}, 0, progress, true)
+				var nextY int32
+				previousLeft := int32(-1)
+				for _, band := range bands {
+					left, top, right, bottom := band[0], band[1], band[2], band[3]
+					if top != nextY || bottom <= top || right != width-left || left < 0 || right <= left || left == previousLeft {
+						t.Fatalf("size=%v scale=%g progress=%g: invalid band %v after row %d", size, scale, progress, band, nextY)
 					}
+					for y := top; y < bottom; y++ {
+						py := (float32(y) + 0.5) / scale
+						if !path.Contains((float32(left)+0.5)/scale, py) ||
+							(left > 0 && path.Contains((float32(left)-0.5)/scale, py)) {
+							t.Fatalf("size=%v scale=%g progress=%g: band %v diverges from the outline at row %d", size, scale, progress, band, y)
+						}
+					}
+					nextY, previousLeft = bottom, left
 				}
-				nextY = bottom
-			}
-			if nextY != height {
-				t.Fatalf("scale=%g progress=%g: last row %d, want %d", scale, progress, nextY, height)
-			}
-			if progress == 1 && (bands[0][0] >= int32(notchEar*scale) || bands[len(bands)-1][0] <= int32(notchEar*scale)) {
-				t.Fatalf("scale=%g: expected ears to reach the top with rounded bottom corners, bands %v", scale, bands)
+				if nextY != height {
+					t.Fatalf("size=%v scale=%g progress=%g: last row %d, want %d", size, scale, progress, nextY, height)
+				}
+				if progress == 1 && (bands[0][0] >= int32(notchEar*scale) || bands[len(bands)-1][0] <= int32(notchEar*scale)) {
+					t.Fatalf("size=%v scale=%g: expected ears to reach the top with rounded bottom corners, bands %v", size, scale, bands)
+				}
 			}
 		}
+	}
+}
+
+func TestNotchPixelBandsIdentifyChangesAtDevicePixelResolution(t *testing.T) {
+	const width, height, scale, progress = 250, 50, 1.25, 0.65
+	previous := notchPixelBands(nil, width, height, scale, progress)
+	current := notchPixelBands(nil, width, height, scale, math.Nextafter32(progress, 1))
+	if !slices.Equal(previous, current) {
+		t.Fatal("a subpixel change in notch progress should leave the window region unchanged")
+	}
+	if current = notchPixelBands(current, width, height, scale, 1); slices.Equal(previous, current) {
+		t.Fatal("a change in the pixel silhouette should require a new window region")
+	}
+	if current = notchPixelBands(current, width, height+1, scale, progress); slices.Equal(previous, current) {
+		t.Fatal("a change in window height should require a new window region")
 	}
 }
 
