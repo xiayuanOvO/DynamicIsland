@@ -175,7 +175,7 @@ func (a *island) paintPlaybackRimGlow(c *ui.Context, root ui.Element, notch floa
 	if animate && visible {
 		c.AnimationFrame()
 	}
-	if !show || a.canvas.restore != nil {
+	if !show {
 		return
 	}
 
@@ -194,6 +194,9 @@ func (a *island) paintPlaybackRimGlow(c *ui.Context, root ui.Element, notch floa
 		root.Draw(func(p *ui.Painter, r ui.Rect) {
 			paintBottomGradientWave(p, r, notch, topNotch, dark, intensity, pulse, phase, palette, wave)
 		})
+		return
+	}
+	if a.canvas.restore != nil {
 		return
 	}
 

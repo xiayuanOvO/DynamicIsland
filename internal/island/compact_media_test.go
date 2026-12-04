@@ -253,3 +253,80 @@ func TestCompactLyricWaveStyle(t *testing.T) {
 		t.Fatalf("expected wavePeaks to track live wave, got %f", a.media.wavePeaks[2])
 	}
 }
+
+func TestCompactLyricNoTitleFlashDuringExpandAndCollapse(t *testing.T) {
+	now := time.Now()
+	track := nowplaying.Track{
+		Title:    "晴天",
+		Artist:   "周杰伦",
+		Playing:  true,
+		Duration: 269,
+		Position: 10,
+		Rate:     1,
+		Sampled:  now,
+	}
+	song := songForTrack(track)
+	a := island{
+		settings: appSettings{
+			Color:             accent,
+			CompactMediaStyle: compactMediaLyric,
+			RimGlow:           rimGlowLyricWave,
+		},
+		media: islandMedia{track: track},
+		lyrics: lyricOverlay{
+			cache: map[lyrics.Song]lyricCacheEntry{
+				song: {lines: lyrics.Lines{
+					{At: 5, Text: "故事的小黄花"},
+					{At: 20, Text: "从出生那年就飘着"},
+				}},
+			},
+		},
+	}
+
+	w, h := compactMediaLyricWidth, idleCapsuleHeight
+	frame := islandFrame{width: float32(w), height: float32(h), open: 0}
+	showWave := false
+	view := ui.NewTester(func(c *ui.Context) {
+		a.updateLyrics(c, frame, w, h)
+		showWave = a.header(c, frame.open)
+	}, w, h)
+
+	// 1. Settled collapsed state shows lyric line and desktop overlay anchor.
+	if !view.HasText("故事的小黄花") || view.HasText("晴天") {
+		t.Fatalf("collapsed state should show lyric instead of title, texts=%v", view.Texts())
+	}
+	if a.lyrics.anchor == (mygo.Rectangle{}) {
+		t.Fatal("expected desktop lyric overlay anchor while settled collapsed")
+	}
+
+	// 2. Clicking to expand begins transition (expanded=true, open=0.2):
+	// capsule must keep showing lyric (no flash back to track title) and keep wave active,
+	// while desktop lyric overlay hides immediately.
+	a.expanded = true
+	frame.open = 0.2
+	view.Frame()
+	if !view.HasText("故事的小黄花") || view.HasText("晴天") {
+		t.Fatalf("expanding transition flashed back to title, texts=%v", view.Texts())
+	}
+	if !showWave {
+		t.Fatal("expected compact lyric wave to stay active while expanding")
+	}
+	if a.lyrics.anchor != (mygo.Rectangle{}) {
+		t.Fatalf("expected desktop lyric overlay anchor cleared while expanding, got %+v", a.lyrics.anchor)
+	}
+
+	// 3. Collapsing back (expanded=false, open=0.35):
+	// capsule must fade in directly with lyric (no title flash) and keep wave active.
+	a.expanded = false
+	frame.open = 0.35
+	view.Frame()
+	if !view.HasText("故事的小黄花") || view.HasText("晴天") {
+		t.Fatalf("collapsing transition flashed title before lyric, texts=%v", view.Texts())
+	}
+	if !showWave {
+		t.Fatal("expected compact lyric wave to stay active while collapsing")
+	}
+	if a.lyrics.anchor != (mygo.Rectangle{}) {
+		t.Fatalf("expected desktop lyric overlay anchor to wait until open==0, got %+v", a.lyrics.anchor)
+	}
+}

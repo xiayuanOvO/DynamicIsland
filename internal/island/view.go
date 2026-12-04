@@ -95,7 +95,7 @@ func (a *island) view(c *ui.Context) {
 			showWave = showWave || bodyWave
 		}
 	})
-	needWave := showWave || (a.mode() == islandModePlayback && (a.settings.RimGlow == rimGlowReactive || a.settings.RimGlow == rimGlowGradientWave) && !c.Preferences().ReduceMotion)
+	needWave := showWave || (a.mode() == islandModePlayback && (a.settings.RimGlow == rimGlowReactive || a.settings.RimGlow == rimGlowGradientWave || a.usesCompactLyricWave()) && !c.Preferences().ReduceMotion)
 	a.updateWave(c, needWave && a.win != nil && a.win.IsVisible())
 	a.paintPlaybackRimGlow(c, root, notch)
 	a.shortcuts(c)

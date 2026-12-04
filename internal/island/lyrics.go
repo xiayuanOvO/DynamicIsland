@@ -215,7 +215,9 @@ func (a *island) updateLyrics(c *ui.Context, frame islandFrame, width, height in
 				}
 			}()
 		}
-		if !a.expanded && frame.open == 0 && (track.Rate > 0 || previewing) {
+		showOverlay := !a.expanded && frame.open == 0
+		keepCompact := a.usesCompactLyrics() && (!a.expanded || frame.open < 0.6)
+		if (showOverlay || keepCompact) && (track.Rate > 0 || previewing) {
 			offset := a.lyricOffset(song)
 			position := track.Elapsed(now) + offset
 			var next float64
@@ -246,7 +248,7 @@ func (a *island) updateLyrics(c *ui.Context, frame islandFrame, width, height in
 					// Anchor to the player sample so repainting alone does not change the deadline.
 					lineEndsAt = track.Sampled.Add(time.Duration((end - (track.Position + offset)) / track.Rate * float64(time.Second)))
 				}
-				if !a.settings.HideLyricOverlay {
+				if showOverlay && !a.settings.HideLyricOverlay {
 					anchor = a.windowBounds(width, height)
 					if a.dock.side.isSide() {
 						side = a.dock.side
