@@ -25,6 +25,12 @@ const (
 )
 
 const (
+	rimGlowReactive = iota
+	rimGlowFlow
+	rimGlowOff
+)
+
+const (
 	coverStyleSquare = iota
 	coverStyleVinyl
 )
@@ -48,6 +54,7 @@ type appSettings struct {
 	Theme            int              `json:"theme,omitempty"`
 	Mode             int              `json:"waveColorMode"`
 	WaveEffect       int              `json:"waveEffect,omitempty"`
+	RimGlow          int              `json:"rimGlow,omitempty"`
 	CoverStyle       int              `json:"coverStyle,omitempty"`
 	Color            ui.Color         `json:"waveColor"`
 	HideLyricOverlay     bool                `json:"hideLyrics,omitempty"`
@@ -141,6 +148,9 @@ func loadSettings(path string) (appSettings, error) {
 	}
 	if settings.WaveEffect < waveEffectDefault || settings.WaveEffect > waveEffectFluid {
 		settings.WaveEffect = waveEffectDefault
+	}
+	if settings.RimGlow < rimGlowReactive || settings.RimGlow > rimGlowOff {
+		settings.RimGlow = rimGlowReactive
 	}
 	if settings.CoverStyle != coverStyleVinyl {
 		settings.CoverStyle = coverStyleSquare

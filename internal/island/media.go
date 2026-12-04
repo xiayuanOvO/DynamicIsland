@@ -56,6 +56,7 @@ type islandMedia struct {
 	vinylAngle      float32
 	vinylSpeed      float32
 	vinylFrameAt    time.Time
+	rimGlow         playbackRimGlowState
 	activateSource  func(context.Context, string) error
 }
 

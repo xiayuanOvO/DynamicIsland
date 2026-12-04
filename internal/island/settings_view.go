@@ -411,6 +411,14 @@ func (a *island) mediaSettings(c *ui.Context) bool {
 			}
 		})
 		settingsDivider(c)
+		settingsRow(c.Key("rim-glow-settings")).Children(func() {
+			ui.Text(c, "边框流光").Grow(1).FontSize(13).TextColor(c.Theme().Text)
+			if ui.Segmented(c.Key("rim-glow"), &a.settings.RimGlow, "律动", "流光", "关闭").
+				FillEqually().Width(settingsControlWidth).Height(30).FontSize(12).Label("边框流光").Changed() {
+				changed = true
+			}
+		})
+		settingsDivider(c)
 		settingsRow(c.Key("wave-settings")).Children(func() {
 			ui.Row(c).Grow(1).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, "颜色").FontSize(13).SingleLine().Shrink(0).TextColor(c.Theme().Text)
