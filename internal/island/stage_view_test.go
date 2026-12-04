@@ -96,37 +96,39 @@ func TestStageFixedHeightIconRailAndHotspot(t *testing.T) {
 
 func TestWaveEffectSettingPersistsAndRendersAllModes(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
-	for _, effect := range []int{waveEffectDefault, waveEffectVinyl, waveEffectPeak, waveEffectFluid} {
-		s := appSettings{WaveEffect: effect}
-		if err := s.save(path); err != nil {
-			t.Fatalf("save waveEffect %d: %v", effect, err)
-		}
-		loaded, err := loadSettings(path)
-		if err != nil {
-			t.Fatalf("load waveEffect %d: %v", effect, err)
-		}
-		if loaded.WaveEffect != effect {
-			t.Fatalf("loaded WaveEffect = %d, want %d", loaded.WaveEffect, effect)
-		}
-		a := &island{
-			expanded: true,
-			settings: loaded,
-			media: islandMedia{
-				track:        nowplaying.Track{Title: "测试曲目", Artist: "测试艺人", Position: 60, Duration: 200, Playing: true, Toggle: true},
-				artworkColor: ui.RGB(255, 92, 57),
-			},
-		}
-		frame := islandFrame{width: panelWidth, height: float32(a.overviewHeight()), open: 1, content: 1}
-		a.shownFrame = frame
-		view := ui.NewTester(func(c *ui.Context) {
-			c.SetTheme(islandThemes[themeDark])
-			ui.Column(c).Fill().Children(func() {
-				a.header(c, 1)
-				a.body(c, frame)
-			})
-		}, panelWidth, int(frame.height))
-		if !view.HasText("测试曲目") {
-			t.Fatalf("waveEffect %d did not render media stage: %v", effect, view.Texts())
+	for _, cover := range []int{coverStyleSquare, coverStyleVinyl} {
+		for _, effect := range []int{waveEffectDefault, waveEffectPeak, waveEffectFluid} {
+			s := appSettings{CoverStyle: cover, WaveEffect: effect}
+			if err := s.save(path); err != nil {
+				t.Fatalf("save cover=%d waveEffect=%d: %v", cover, effect, err)
+			}
+			loaded, err := loadSettings(path)
+			if err != nil {
+				t.Fatalf("load cover=%d waveEffect=%d: %v", cover, effect, err)
+			}
+			if loaded.CoverStyle != cover || loaded.WaveEffect != effect {
+				t.Fatalf("loaded = (cover=%d, effect=%d), want (%d, %d)", loaded.CoverStyle, loaded.WaveEffect, cover, effect)
+			}
+			a := &island{
+				expanded: true,
+				settings: loaded,
+				media: islandMedia{
+					track:        nowplaying.Track{Title: "测试曲目", Artist: "测试艺人", Position: 60, Duration: 200, Playing: true, Toggle: true},
+					artworkColor: ui.RGB(255, 92, 57),
+				},
+			}
+			frame := islandFrame{width: panelWidth, height: float32(a.overviewHeight()), open: 1, content: 1}
+			a.shownFrame = frame
+			view := ui.NewTester(func(c *ui.Context) {
+				c.SetTheme(islandThemes[themeDark])
+				ui.Column(c).Fill().Children(func() {
+					a.header(c, 1)
+					a.body(c, frame)
+				})
+			}, panelWidth, int(frame.height))
+			if !view.HasText("测试曲目") {
+				t.Fatalf("cover=%d waveEffect=%d did not render media stage: %v", cover, effect, view.Texts())
+			}
 		}
 	}
 }

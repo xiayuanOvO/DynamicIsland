@@ -20,9 +20,13 @@ const (
 
 const (
 	waveEffectDefault = iota
-	waveEffectVinyl
 	waveEffectPeak
 	waveEffectFluid
+)
+
+const (
+	coverStyleSquare = iota
+	coverStyleVinyl
 )
 
 const (
@@ -44,6 +48,7 @@ type appSettings struct {
 	Theme            int              `json:"theme,omitempty"`
 	Mode             int              `json:"waveColorMode"`
 	WaveEffect       int              `json:"waveEffect,omitempty"`
+	CoverStyle       int              `json:"coverStyle,omitempty"`
 	Color            ui.Color         `json:"waveColor"`
 	HideLyricOverlay     bool                `json:"hideLyrics,omitempty"`
 	ShowLyricTranslation bool                `json:"showLyricTranslation,omitempty"`
@@ -136,6 +141,9 @@ func loadSettings(path string) (appSettings, error) {
 	}
 	if settings.WaveEffect < waveEffectDefault || settings.WaveEffect > waveEffectFluid {
 		settings.WaveEffect = waveEffectDefault
+	}
+	if settings.CoverStyle != coverStyleVinyl {
+		settings.CoverStyle = coverStyleSquare
 	}
 	if settings.Theme < themeLight || settings.Theme > themeSystem {
 		settings.Theme = themeLight

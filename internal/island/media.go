@@ -608,7 +608,11 @@ func (s appSettings) renderLargeMediaCard(c *ui.Context, m *islandMedia, expande
 		Padding(14, 18).Gap(8).AlignItems(ui.Center).Justify(ui.SpaceBetween)).Label("媒体卡片")
 	paintMediaAmbientGlow(c, card, m.artworkColor, ui.Point{X: 0.50, Y: 0.28})
 	card.Children(func() {
-		m.coverButton(c.Key("cover"), coverSize, onOpen)
+		if s.CoverStyle == coverStyleVinyl {
+			paintVinylPreview(c, m, coverSize)
+		} else {
+			m.coverButton(c.Key("cover"), coverSize, onOpen)
+		}
 		ui.Column(c.Key("metadata")).FillWidth().MinWidth(0).Gap(2).AlignItems(ui.Center).Clip().Children(func() {
 			ui.Text(c, track.Title).FillWidth().SingleLine().Ellipsis("…").TextAlign(ui.Center).
 				FontSize(15.5).FontWeight(650).TextColor(c.Theme().Text)
@@ -805,7 +809,11 @@ func (s appSettings) renderMediaCardWithHeight(c *ui.Context, m *islandMedia, ex
 		coverSize = min(float32(largeMediaCoverSize), height-22)
 	}
 	card.Children(func() {
-		m.coverButton(c.Key("cover"), coverSize, onOpen)
+		if s.CoverStyle == coverStyleVinyl {
+			paintVinylPreview(c, m, coverSize)
+		} else {
+			m.coverButton(c.Key("cover"), coverSize, onOpen)
+		}
 		if large {
 			ui.Column(c.Key("large-details")).Grow(1).MinWidth(0).Height(coverSize).
 				Gap(7).Justify(ui.Center).Children(func() {

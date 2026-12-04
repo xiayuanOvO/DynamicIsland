@@ -236,8 +236,8 @@ func (a *island) stageMediaPanel(c *ui.Context, visible bool) bool {
 	if duration > 0 {
 		fraction = float32(position / duration)
 	}
-	large := s.MediaCardStyle == mediaCardLargeCover
 	effect := s.WaveEffect
+	vinyl := s.CoverStyle == coverStyleVinyl
 
 	var bass float32
 	if effect == waveEffectPeak && track.Playing && !c.Preferences().ReduceMotion {
@@ -269,10 +269,13 @@ func (a *island) stageMediaPanel(c *ui.Context, visible bool) bool {
 	panel := ui.Column(c.Key("media")).Fill().Padding(6, 4, 4).Justify(ui.SpaceBetween).Label("媒体卡片")
 	panel.Children(func() {
 		ui.Row(c.Key("track")).FillWidth().Height(76).Shrink(0).Gap(12).AlignItems(ui.Center).Children(func() {
-			switch effect {
-			case waveEffectVinyl:
-				a.stageVinylDisc(c, 76, track.Playing, onOpen)
-			case waveEffectPeak:
+			renderCover := func() ui.Element {
+				if vinyl {
+					return a.stageVinylDisc(c, 74, track.Playing, onOpen)
+				}
+				return m.coverButton(c.Key("cover"), 70, onOpen)
+			}
+			if effect == waveEffectPeak {
 				coverWrap := ui.Box(c.Key("beat-cover-wrap")).Size(76, 76).Shrink(0).Center()
 				if bass > 0.02 {
 					haloAlpha := 0.16 + 0.34*bass
@@ -289,14 +292,14 @@ func (a *island) stageMediaPanel(c *ui.Context, visible bool) bool {
 					})
 				}
 				coverWrap.Children(func() {
-					cover := m.coverButton(c.Key("cover"), 70, onOpen)
+					cover := renderCover()
 					if bass > 0.02 {
 						scale := 1 + 0.035*bass
 						cover.Scale(scale, scale)
 					}
 				})
-			default:
-				m.coverButton(c.Key("cover"), 72, onOpen)
+			} else {
+				renderCover()
 			}
 			ui.Column(c.Key("metadata")).Grow(1).MinWidth(0).Height(72).Justify(ui.SpaceBetween).Clip().Children(func() {
 				ui.Column(c).FillWidth().Gap(2).Children(func() {
@@ -357,22 +360,12 @@ func (a *island) stageMediaPanel(c *ui.Context, visible bool) bool {
 			} else if effect == waveEffectFluid {
 				waveH = 32
 			}
-			if large {
-				waveH = 14
-			}
 			phase := float64(c.Now().UnixNano()) / 1e9
 			if !track.Playing || c.Preferences().ReduceMotion {
 				phase = 0
 			}
 			wave.FillWidth().Height(waveH).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
 				color := s.waveColor(m.artworkColor, c.Theme().Dark)
-				if large {
-					bar := ui.Rect{X: r.X, Y: r.Y + (r.H-4)/2, W: r.W, H: 4}
-					p.Fill(bar, p.Theme().Text.Alpha(0.14), 2)
-					bar.W *= min(1, max(0, fraction))
-					p.Fill(bar, color.Alpha(0.94), min(2, bar.W/2))
-					return
-				}
 				switch effect {
 				case waveEffectPeak:
 					paintPeakSpectrum(p, r, m.wave[:], m.wavePeaks[:], fraction, color)
@@ -391,10 +384,45 @@ func (a *island) stageMediaPanel(c *ui.Context, visible bool) bool {
 			})
 		})
 	})
-	return !large && visible
+	return visible
 }
 
-func (a *island) stageVinylDisc(c *ui.Context, size float32, playing bool, onOpen func()) {
+func paintVinylPreview(c *ui.Context, m *islandMedia, size float32) {
+	disc := ui.Box(c.Key("cover")).Size(size, size).Shrink(0).Radius(size / 2).Clip().Center().Label("专辑封面")
+	disc.Draw(func(p *ui.Painter, r ui.Rect) {
+		cx, cy := r.X+r.W/2, r.Y+r.H/2
+		outerR := r.W / 2
+		p.FillRadialGradient(r, ui.RadialGradient{
+			Center: ui.Point{X: 0.35, Y: 0.28},
+			Radius: outerR * 1.1,
+			Stops: []ui.GradientStop{
+				{Color: ui.Hex("#2b2d36"), At: 0},
+				{Color: ui.Hex("#14151a"), At: 0.55},
+				{Color: ui.Hex("#0a0b0e"), At: 1},
+			},
+		}, outerR)
+		for _, frac := range []float32{0.94, 0.85, 0.76} {
+			var groove ui.Path
+			groove.Circle(cx, cy, outerR*frac)
+			p.StrokePath(&groove, 0.75, white.Alpha(0.085))
+		}
+		var rim ui.Path
+		rim.Circle(cx, cy, outerR-0.5)
+		p.StrokePath(&rim, 1, white.Alpha(0.18))
+	})
+	disc.Children(func() {
+		artSize := size * 0.64
+		art := ui.Box(c.Key("vinyl-art")).Size(artSize, artSize).Radius(artSize / 2).Clip().Center().IgnoreInput(true)
+		m.populateCover(c, art, artSize)
+		ui.Box(c.Key("vinyl-spindle")).Absolute().
+			Left((size-11)/2).Top((size-11)/2).Size(11, 11).Radius(5.5).Center().
+			Background(ui.Hex("#121318").Alpha(0.92)).Border(1.25, white.Alpha(0.55)).IgnoreInput(true).Children(func() {
+			ui.Box(c).Size(4, 4).Radius(2).Background(white.Alpha(0.25))
+		})
+	})
+}
+
+func (a *island) stageVinylDisc(c *ui.Context, size float32, playing bool, onOpen func()) ui.Element {
 	m := &a.media
 	now := c.Now()
 	if !c.Preferences().ReduceMotion && a.expanded {
@@ -461,6 +489,7 @@ func (a *island) stageVinylDisc(c *ui.Context, size float32, playing bool, onOpe
 	if onOpen != nil && disc.Clicked() {
 		onOpen()
 	}
+	return disc
 }
 
 func paintPeakSpectrum(p *ui.Painter, r ui.Rect, levels, peaks []float32, fraction float32, color ui.Color) {

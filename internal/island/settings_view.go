@@ -266,10 +266,10 @@ func (a *island) mediaSettings(c *ui.Context) bool {
 			}
 		})
 		settingsDivider(c)
-		settingsRow(c.Key("card-style")).Children(func() {
-			ui.Text(c, "风格").Grow(1).FontSize(13).TextColor(c.Theme().Text)
-			if ui.Segmented(c.Key("card-mode"), &a.settings.MediaCardStyle, "默认风格", "大封面").
-				FillEqually().Width(settingsControlWidth).Height(30).FontSize(12).Label("音乐卡片选项").Changed() {
+		settingsRow(c.Key("cover-style")).Children(func() {
+			ui.Text(c, "封面样式").Grow(1).FontSize(13).TextColor(c.Theme().Text)
+			if ui.Segmented(c.Key("cover-mode"), &a.settings.CoverStyle, "方形", "黑胶").
+				FillEqually().Width(settingsControlWidth).Height(30).FontSize(12).Label("封面样式").Changed() {
 				changed = true
 			}
 		})
@@ -405,7 +405,7 @@ func (a *island) mediaSettings(c *ui.Context) bool {
 	settingsSection(c.Key("wave-color-settings"), "律动效果", func() {
 		settingsRow(c.Key("wave-effect-settings")).Children(func() {
 			ui.Text(c, "样式").Grow(1).FontSize(13).TextColor(c.Theme().Text)
-			if ui.Segmented(c.Key("wave-effect"), &a.settings.WaveEffect, "默认", "黑胶", "峰值", "流体").
+			if ui.Segmented(c.Key("wave-effect"), &a.settings.WaveEffect, "默认", "峰值", "流体").
 				FillEqually().Width(settingsControlWidth).Height(30).FontSize(12).Label("律动效果").Changed() {
 				changed = true
 			}

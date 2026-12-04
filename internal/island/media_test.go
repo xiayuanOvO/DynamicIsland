@@ -33,7 +33,6 @@ func TestWaveVisibilityFollowsRenderedMedia(t *testing.T) {
 		{name: "lyrics capsule", lyrics: true},
 		{name: "lyrics setting with side dock", lyrics: true, dock: dockRight, wantWave: true},
 		{name: "default medium media card", expanded: true, lyrics: true, wantWave: true},
-		{name: "medium media card with large cover", expanded: true, largeCover: true},
 		{name: "todo stage hides media wave", expanded: true, hideMedia: true},
 		{name: "todo detail covers media widget", expanded: true, detail: true},
 	} {

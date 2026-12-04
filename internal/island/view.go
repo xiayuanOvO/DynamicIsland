@@ -52,7 +52,7 @@ func (a *island) view(c *ui.Context) {
 	} else {
 		glassSurface(c, root, a.hasWindowBackdrop || c.Vibrancy(), a.canvas.restore != nil)
 	}
-	if a.expanded && frame.content > 0.05 && a.settings.WaveEffect == waveEffectVinyl && a.resolvedStage() == widgetMedia && a.media.artworkColor.A > 0 && !a.todos.open && !a.clipboard.open && !a.idle.weatherOpen {
+	if a.expanded && frame.content > 0.05 && a.settings.CoverStyle == coverStyleVinyl && a.resolvedStage() == widgetMedia && a.media.artworkColor.A > 0 && !a.todos.open && !a.clipboard.open && !a.idle.weatherOpen {
 		auraAlpha := float32(0.18) * frame.content
 		if c.Theme().Dark {
 			auraAlpha = 0.28 * frame.content
