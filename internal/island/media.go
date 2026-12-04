@@ -15,6 +15,7 @@ import (
 	"dynamicisland/internal/audiolevel"
 	"dynamicisland/internal/lyrics"
 	"dynamicisland/internal/nowplaying"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	_ "golang.org/x/image/webp"
 )
@@ -42,6 +43,7 @@ type islandMedia struct {
 	artworkHash     [32]byte
 	artworkCacheDir string
 	artworkLoading  bool
+	artworkFailed   bool
 	action          nowplaying.Action
 	pending         nowplaying.Command
 	scrubbing       bool
@@ -100,30 +102,35 @@ func (a *island) watchMedia() {
 }
 
 func (a *island) updateMedia(c *ui.Context) {
-	a.maybeLoadArtwork()
+	a.maybeLoadArtwork((*mygo.Window).Update)
 }
 
-func (a *island) maybeLoadArtwork() {
+func (a *island) maybeLoadArtwork(update func(*mygo.Window, func())) {
 	m := &a.media
 	track := m.track
 	load := track.ArtworkLoader
-	if load == nil || !(a.expanded || track.Playing) || m.artwork != nil || m.artworkLoading {
+	if load == nil || !(a.expanded || track.Playing) || m.artwork != nil || m.artworkLoading || m.artworkFailed {
 		return
 	}
 	m.artworkLoading = true
-	cacheDir := m.artworkCacheDir
+	key, cacheDir := track.ArtworkKey(), m.artworkCacheDir
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		data := load(ctx)
 		cover, color := decodeArtwork(data)
 		if cover != nil {
-			saveArtwork(cacheDir, track.ArtworkKey(), data)
+			saveArtwork(cacheDir, key, data)
 		}
 		hash := sha256.Sum256(data)
-		a.win.Update(func() {
+		update(a.win, func() {
 			m.artworkLoading = false
-			if cover != nil && m.artwork == nil && m.track.ArtworkKey() == track.ArtworkKey() {
+			if m.track.ArtworkKey() != key {
+				return
+			}
+			if cover == nil {
+				m.artworkFailed = true
+			} else if m.artwork == nil {
 				a.setArtwork(cover, color, hash)
 			}
 		})
@@ -156,6 +163,9 @@ func (a *island) applyMediaTrack(track nowplaying.Track, cover ui.ImageSource, c
 			}()
 		}
 	}
+	if oldSong.ArtworkKey() != track.ArtworkKey() {
+		m.artworkFailed = false
+	}
 	m.track = track
 	if a.settingsWindow != nil && oldSong.Playing != track.Playing {
 		a.settingsWindow.Invalidate()
@@ -165,7 +175,7 @@ func (a *island) applyMediaTrack(track nowplaying.Track, cover ui.ImageSource, c
 	} else if !keepCover && m.artwork != nil {
 		a.setArtwork(nil, ui.Transparent, [32]byte{})
 	}
-	a.maybeLoadArtwork()
+	a.maybeLoadArtwork((*mygo.Window).Update)
 	return trackChanged
 }
 

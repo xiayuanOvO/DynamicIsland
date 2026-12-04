@@ -8,11 +8,86 @@ import (
 	"image/png"
 	"os"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"dynamicisland/internal/nowplaying"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
+
+func TestArtworkFallbackSkipsRetriesUntilTrackChanges(t *testing.T) {
+	var pngData bytes.Buffer
+	img := image.NewRGBA(image.Rect(0, 0, 1, 1))
+	if err := png.Encode(&pngData, img); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		data []byte
+	}{
+		{"missing artwork", nil},
+		{"invalid artwork", []byte("invalid image")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				cacheDir := t.TempDir()
+				a := island{media: islandMedia{artworkCacheDir: cacheDir}}
+				track := nowplaying.Track{
+					Source: "com.apple.Music", ID: "content-id", Title: "示例曲目",
+					ArtworkLoader: func(context.Context) []byte { return tc.data },
+				}
+				var complete func()
+				dispatch := func(_ *mygo.Window, fn func()) { complete = fn }
+				a.applyMediaTrack(track, nil, ui.Transparent, [32]byte{}, false)
+				a.expanded = true
+				a.maybeLoadArtwork(dispatch)
+				synctest.Wait()
+				if complete == nil {
+					t.Fatal("expected the first artwork attempt to complete")
+				}
+				complete()
+				complete = nil
+
+				a.expanded = false
+				track.Source, track.ID, track.Position = "applescript:com.apple.Music", "persistent-id", 42
+				track.ArtworkLoader = func(context.Context) []byte { return pngData.Bytes() }
+				a.applyMediaTrack(track, nil, ui.Transparent, [32]byte{}, true)
+				a.expanded = true
+				for range 10 {
+					a.maybeLoadArtwork(dispatch)
+				}
+				synctest.Wait()
+				if complete != nil || a.media.artwork != nil {
+					t.Fatal("repeated frames and new metadata for the same artwork key should not retry the fallback")
+				}
+
+				cover := ui.NewBitmap(img)
+				a.applyMediaTrack(track, cover, ui.Transparent, [32]byte{}, true)
+				if a.media.artwork != cover {
+					t.Fatal("a cover supplied by the player should still be displayed")
+				}
+
+				a.expanded = false
+				track.ID, track.Title = "next-id", "下一首曲目"
+				a.applyMediaTrack(track, nil, ui.Transparent, [32]byte{}, false)
+				a.expanded = true
+				a.maybeLoadArtwork(dispatch)
+				synctest.Wait()
+				if complete == nil {
+					t.Fatal("switching tracks should allow a new artwork attempt")
+				}
+				complete()
+				if a.media.artwork == nil {
+					t.Fatal("the next track's cover should be displayed")
+				}
+				if data, err := os.ReadFile(artworkCachePath(cacheDir, track.ArtworkKey())); err != nil || !bytes.Equal(data, pngData.Bytes()) {
+					t.Fatalf("the next track's artwork cache has %d bytes, err = %v", len(data), err)
+				}
+			})
+		})
+	}
+}
 
 func TestArtworkSurvivesResumingAppleMusic(t *testing.T) {
 	cacheDir := t.TempDir()
