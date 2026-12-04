@@ -260,7 +260,7 @@ func (a *island) mediaSettings(c *ui.Context) bool {
 	settingsSection(c.Key("music-card-settings"), "音乐卡片", func() {
 		settingsRow(c.Key("compact-media-style")).Children(func() {
 			ui.Text(c, "收起样式").Grow(1).FontSize(13).TextColor(c.Theme().Text)
-			if ui.Segmented(c.Key("compact-media-mode"), &a.settings.CompactMediaStyle, "律动", "歌词", "歌词律动").
+			if ui.Segmented(c.Key("compact-media-mode"), &a.settings.CompactMediaStyle, "律动", "歌词").
 				FillEqually().Width(settingsControlWidth).Height(30).FontSize(12).Label("播放收起样式").Changed() {
 				changed = true
 			}
@@ -412,9 +412,9 @@ func (a *island) mediaSettings(c *ui.Context) bool {
 		})
 		settingsDivider(c)
 		settingsRow(c.Key("rim-glow-settings")).Children(func() {
-			ui.Text(c, "边框流光").Grow(1).FontSize(13).TextColor(c.Theme().Text)
-			if ui.Segmented(c.Key("rim-glow"), &a.settings.RimGlow, "律动", "流光", "关闭").
-				FillEqually().Width(settingsControlWidth).Height(30).FontSize(12).Label("边框流光").Changed() {
+			ui.Text(c, "边框").Grow(1).FontSize(13).TextColor(c.Theme().Text)
+			if ui.Segmented(c.Key("rim-glow"), &a.settings.RimGlow, "律动", "流光", "歌词律动", "关闭").
+				Width(settingsControlWidth).Height(30).FontSize(12).Label("边框").Changed() {
 				changed = true
 			}
 		})

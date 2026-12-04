@@ -109,16 +109,18 @@ func TestRimGlowPaletteAndSettingsNormalization(t *testing.T) {
 	}
 
 	path := filepath.Join(t.TempDir(), "settings.json")
-	saved := appSettings{Color: accent, RimGlow: rimGlowFlow}
-	if err := saved.save(path); err != nil {
-		t.Fatalf("save settings: %v", err)
-	}
-	loaded, err := loadSettings(path)
-	if err != nil {
-		t.Fatalf("load settings: %v", err)
-	}
-	if loaded.RimGlow != rimGlowFlow {
-		t.Fatalf("expected RimGlow=%d, got %d", rimGlowFlow, loaded.RimGlow)
+	for _, want := range []int{rimGlowFlow, rimGlowLyricWave, rimGlowOff} {
+		saved := appSettings{Color: accent, RimGlow: want}
+		if err := saved.save(path); err != nil {
+			t.Fatalf("save settings (%d): %v", want, err)
+		}
+		loaded, err := loadSettings(path)
+		if err != nil {
+			t.Fatalf("load settings (%d): %v", want, err)
+		}
+		if loaded.RimGlow != want {
+			t.Fatalf("expected RimGlow=%d, got %d", want, loaded.RimGlow)
+		}
 	}
 
 	invalid := appSettings{Color: accent, RimGlow: 99}

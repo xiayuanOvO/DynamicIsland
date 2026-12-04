@@ -206,7 +206,7 @@ func TestCompactMediaLyricStyle(t *testing.T) {
 
 func TestCompactLyricWaveStyle(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "settings.json")
-	s := appSettings{Color: accent, CompactMediaStyle: compactMediaLyricWave, HideLyricOverlay: true}
+	s := appSettings{Color: accent, CompactMediaStyle: compactMediaLyric, RimGlow: rimGlowLyricWave, HideLyricOverlay: true}
 	if err := s.save(path); err != nil {
 		t.Fatal(err)
 	}
@@ -214,8 +214,8 @@ func TestCompactLyricWaveStyle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if loaded.CompactMediaStyle != compactMediaLyricWave {
-		t.Fatalf("CompactMediaStyle = %d, want %d", loaded.CompactMediaStyle, compactMediaLyricWave)
+	if loaded.CompactMediaStyle != compactMediaLyric || loaded.RimGlow != rimGlowLyricWave {
+		t.Fatalf("loaded = (CompactMediaStyle=%d, RimGlow=%d), want (%d, %d)", loaded.CompactMediaStyle, loaded.RimGlow, compactMediaLyric, rimGlowLyricWave)
 	}
 
 	a := island{settings: loaded}
@@ -241,13 +241,13 @@ func TestCompactLyricWaveStyle(t *testing.T) {
 	showWave := false
 	view := ui.NewTester(func(c *ui.Context) { showWave = a.header(c, 0) }, int(frame.width), int(frame.height))
 	if !showWave {
-		t.Fatal("expected compactMediaLyricWave to request live audio wave")
+		t.Fatal("expected rimGlowLyricWave in compact lyric mode to request live audio wave")
 	}
 	if !view.HasText("刮风这天我试过握着你手") {
-		t.Fatalf("expected lyric text in compactMediaLyricWave mode, texts=%v", view.Texts())
+		t.Fatalf("expected lyric text in compact lyric mode, texts=%v", view.Texts())
 	}
 	if _, ok := view.Find("歌词律动"); !ok {
-		t.Fatal("expected blurred peak spectrum backdrop in compactMediaLyricWave mode")
+		t.Fatal("expected blurred peak spectrum backdrop when RimGlow is rimGlowLyricWave")
 	}
 	if a.media.wavePeaks[2] < 0.72 {
 		t.Fatalf("expected wavePeaks to track live wave, got %f", a.media.wavePeaks[2])

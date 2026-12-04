@@ -27,6 +27,7 @@ const (
 const (
 	rimGlowReactive = iota
 	rimGlowFlow
+	rimGlowLyricWave
 	rimGlowOff
 )
 
@@ -43,7 +44,6 @@ const (
 const (
 	compactMediaWave = iota
 	compactMediaLyric
-	compactMediaLyricWave
 )
 
 const (
@@ -170,7 +170,7 @@ func loadSettings(path string) (appSettings, error) {
 	if settings.MediaCardStyle != mediaCardLargeCover {
 		settings.MediaCardStyle = mediaCardDefault
 	}
-	if settings.CompactMediaStyle < compactMediaWave || settings.CompactMediaStyle > compactMediaLyricWave {
+	if settings.CompactMediaStyle != compactMediaLyric {
 		settings.CompactMediaStyle = compactMediaWave
 	}
 	if settings.LyricTransition < lyricTransitionSlide || settings.LyricTransition > lyricTransitionNone {

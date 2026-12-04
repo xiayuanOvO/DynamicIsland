@@ -157,7 +157,7 @@ func rimGlowPalette(base ui.Color, dark bool) [3]ui.Color {
 
 func (a *island) paintPlaybackRimGlow(c *ui.Context, root ui.Element, notch float32) {
 	visible := a.win != nil && a.win.IsVisible()
-	active := a.mode() == islandModePlayback && a.settings.RimGlow != rimGlowOff
+	active := a.mode() == islandModePlayback && (a.settings.RimGlow == rimGlowReactive || a.settings.RimGlow == rimGlowFlow)
 	reactive := a.settings.RimGlow == rimGlowReactive
 	reduceMotion := c.Preferences().ReduceMotion
 	dark := c.Theme().Dark
