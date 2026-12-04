@@ -53,6 +53,7 @@ type screenRecordComponent struct {
 	shortcutProblem    string
 
 	overlayWin *mygo.Window
+	toolbarWin *mygo.Window
 	barWin     *mygo.Window
 
 	display mygo.Display
@@ -117,6 +118,9 @@ func (a *island) refreshRecordAudioSources() {
 			}
 			if a.recording.overlayWin != nil {
 				a.recording.overlayWin.Invalidate()
+			}
+			if a.recording.toolbarWin != nil {
+				a.recording.toolbarWin.Invalidate()
 			}
 			if a.settingsWindow != nil {
 				a.settingsWindow.Invalidate()
@@ -324,13 +328,53 @@ func (a *island) openScreenRecordPrepare() {
 	configureFloatingWindow(r.overlayWin)
 	r.overlayWin.OnClosed(func() {
 		r.overlayWin = nil
+		a.closeRecordToolbar()
 		if r.phase == recordPhasePrepare {
 			r.phase = recordPhaseIdle
 			r.dragging = false
 			r.selection = screenrec.Rect{}
 		}
 	})
+	a.openRecordToolbar()
 	r.overlayWin.Focus()
+}
+
+func (a *island) openRecordToolbar() {
+	if a.win == nil {
+		return
+	}
+	a.closeRecordToolbar()
+	r := &a.recording
+	const toolbarW, toolbarH = 446, 50
+	bottom := int(a.recordToolbarBottomInset())
+	pos := mygo.Point{
+		X: r.display.Bounds.X + (r.display.Bounds.Width-toolbarW)/2,
+		Y: r.display.Bounds.Y + r.display.Bounds.Height - toolbarH - bottom,
+	}
+	r.toolbarWin = mygo.NewWindow(mygo.WindowOptions{
+		Title: "录屏工具条", Parent: r.overlayWin, Content: ui.View(a.recordToolbarView),
+		Position: &pos, Width: toolbarW, Height: toolbarH,
+		Frameless: true, Transparent: true, Panel: true, AlwaysOnTop: true,
+		SkipTaskbar: true, DisableResize: true, DisableMove: true,
+		DisableMaximize: true, DisableMinimize: true, DisableFullScreen: true,
+		CornerRadius: 14, BackgroundColor: "#00000000", Vibrancy: mygo.VibrancyHUD,
+	})
+	makeIslandWindowBorderless(r.toolbarWin)
+	excludeWindowFromCapture(r.toolbarWin)
+	configureFloatingWindow(r.toolbarWin)
+	r.toolbarWin.SetActiveAppearance(true)
+	r.toolbarWin.OnClosed(func() {
+		r.toolbarWin = nil
+	})
+	r.toolbarWin.ShowInactive()
+}
+
+func (a *island) closeRecordToolbar() {
+	if a.recording.toolbarWin != nil {
+		w := a.recording.toolbarWin
+		a.recording.toolbarWin = nil
+		w.Close()
+	}
 }
 
 func (a *island) cancelScreenRecordPrepare() {
@@ -355,12 +399,16 @@ func (a *island) handleRecordPrepareRightClick() {
 		r.hoverMode = recordDragNone
 		r.selection = screenrec.Rect{}
 		r.errMsg = ""
+		if r.toolbarWin != nil {
+			r.toolbarWin.Invalidate()
+		}
 		return
 	}
 	a.cancelScreenRecordPrepare()
 }
 
 func (a *island) closeRecordOverlay() {
+	a.closeRecordToolbar()
 	if a.recording.overlayWin != nil {
 		w := a.recording.overlayWin
 		a.recording.overlayWin = nil
@@ -399,7 +447,6 @@ func (a *island) canStartRecording() bool {
 }
 
 func (a *island) recordPrepareView(c *ui.Context) {
-	dark := a.resolvedTheme() == themeDark
 	c.SetTheme(settingsThemes[a.resolvedTheme()])
 	c.Root().Background(ui.Transparent)
 	r := &a.recording
@@ -488,6 +535,9 @@ func (a *island) recordPrepareView(c *ui.Context) {
 					r.selection = rect
 				}
 				r.hoverMode = hitTestSelectionEdge(r.selection, x, y)
+				if r.toolbarWin != nil {
+					r.toolbarWin.Invalidate()
+				}
 				return true
 			}
 			return false
@@ -579,62 +629,155 @@ func (a *island) recordPrepareView(c *ui.Context) {
 				})
 			}
 		}
+	})
+}
 
-		// Bottom-center floating control toolbar.
-		bottom := a.recordToolbarBottomInset()
-		viewW, viewH := c.Size()
-		const toolbarWidth = float32(448)
-		const toolbarHeight = float32(44)
-		left := max(float32(12), (viewW-toolbarWidth)/2)
-		top := max(float32(16), viewH-toolbarHeight-bottom)
-		barBg := ui.RGBA(248, 250, 252, 0.95)
-		barBorder := ui.RGBA(15, 23, 42, 0.12)
-		if dark {
-			barBg = ui.RGBA(28, 31, 38, 0.95)
-			barBorder = ui.RGBA(255, 255, 255, 0.12)
+var (
+	recordCloseIcon = svg(`<circle cx="12" cy="12" r="9" fill="currentColor" stroke="none"/><path d="M9 9l6 6m0-6l-6 6" stroke="#c8ccd2" stroke-width="2"/>`)
+	recordFullIcon  = svg(`<rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M3 9h18M8 15h8"/>`)
+	recordAreaIcon  = svg(`<rect x="3.5" y="5.5" width="17" height="13" rx="2" stroke-dasharray="3 2.2"/>`)
+)
+
+func recordHUDColors(dark, vibrant bool) (bg, border, text, muted, activeBg, hoverBg, divider ui.Color) {
+	if dark {
+		if vibrant {
+			bg = ui.RGBA(44, 46, 52, 0.56)
+		} else {
+			bg = ui.RGBA(44, 46, 52, 0.94)
 		}
-		ui.Column(c.Key("record-toolbar-wrap")).Absolute().Left(left).Top(top).Gap(6).AlignItems(ui.Center).Children(func() {
-			if r.errMsg != "" {
-				ui.Box(c.Key("record-error")).Padding(6, 10).Radius(8).
-					Background(ui.RGBA(185, 28, 28, 0.90)).Children(func() {
-					ui.Text(c, r.errMsg).FontSize(12).TextColor(ui.RGB(255, 255, 255))
-				})
-			}
-			ui.Row(c.Key("record-toolbar")).Padding(6, 10).Gap(8).AlignItems(ui.Center).
-				Radius(12).Background(barBg).Border(1, barBorder).Children(func() {
-				if ui.Segmented(c.Key("record-scope"), &r.scope, "全屏", "范围").
-					FillEqually().Width(112).Height(30).FontSize(12).Label("录屏范围").Changed() {
-					r.dragging = false
-					r.dragMode = recordDragNone
-					r.hoverMode = recordDragNone
-					r.errMsg = ""
-					if r.scope == recordScopeFull {
-						r.selection = screenrec.Rect{}
-					}
-				}
-				sources := a.ensureRecordAudioSources()
-				selectedAudio := screenrec.ResolveAudioSource(sources, a.settings.RecordAudioID).Name
-				if ui.Select(c.Key("record-audio"), &selectedAudio, audioOptionNames(sources)).
-					Width(156).Height(30).FontSize(12).Label("录制音频").Changed() {
-					if src, ok := findAudioSourceByName(sources, selectedAudio); ok {
-						a.settings.RecordAudioID = src.ID
-						a.settingsSaveAt = time.Now()
-						a.saveSettings()
-					}
-				}
-				startLabel := "开始录制"
-				if r.phase == recordPhaseStarting {
-					startLabel = "启动中…"
-				}
-				if ui.Button(c.Key("record-start"), startLabel).Height(30).FontSize(12).
-					Disabled(!a.canStartRecording()).Clicked() {
-					a.startScreenRecording()
-				}
-				if ui.Button(c.Key("record-cancel"), "取消").Height(30).FontSize(12).Clicked() {
-					a.cancelScreenRecordPrepare()
-				}
-			})
+		border = ui.RGBA(255, 255, 255, 0.16)
+		text = ui.RGB(242, 244, 248)
+		muted = ui.RGBA(242, 244, 248, 0.45)
+		activeBg = ui.RGBA(255, 255, 255, 0.18)
+		hoverBg = ui.RGBA(255, 255, 255, 0.10)
+		divider = ui.RGBA(255, 255, 255, 0.16)
+		return
+	}
+	if vibrant {
+		bg = ui.RGBA(224, 226, 230, 0.58)
+	} else {
+		bg = ui.RGBA(218, 220, 224, 0.95)
+	}
+	border = ui.RGBA(255, 255, 255, 0.42)
+	text = ui.RGB(20, 22, 26)
+	muted = ui.RGBA(20, 22, 26, 0.38)
+	activeBg = ui.RGBA(0, 0, 0, 0.13)
+	hoverBg = ui.RGBA(0, 0, 0, 0.07)
+	divider = ui.RGBA(0, 0, 0, 0.14)
+	return
+}
+
+func (a *island) recordToolbarView(c *ui.Context) {
+	dark := a.resolvedTheme() == themeDark
+	c.SetTheme(islandThemes[a.resolvedTheme()])
+	c.Root().Background(ui.Transparent)
+	r := &a.recording
+
+	if c.Shortcut(0, ui.KeyEscape) {
+		a.cancelScreenRecordPrepare()
+		return
+	}
+	if c.Shortcut(0, ui.KeyEnter) && a.canStartRecording() {
+		a.startScreenRecording()
+		return
+	}
+
+	bg, border, text, muted, activeBg, hoverBg, divider := recordHUDColors(dark, c.Vibrancy())
+
+	ui.Row(c.Key("record-toolbar")).Fill().Radius(14).Clip().
+		Background(bg).Border(1, border).AlignItems(ui.Center).Children(func() {
+		// Left close button (circle x).
+		closeBtn := ui.ButtonBase(c.Key("record-cancel")).Row().Size(36, 36).MarginLeft(6).
+			Justify(ui.Center).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Label("取消")
+		if closeBtn.Hovered() {
+			closeBtn.Background(hoverBg)
+		}
+		closeBtn.Children(func() {
+			ui.Icon(c, recordCloseIcon).Size(17, 17).TextColor(text)
 		})
+		if closeBtn.Clicked() {
+			a.cancelScreenRecordPrepare()
+			return
+		}
+
+		// Scope mode buttons: full screen / area selection.
+		scopeBtn := func(key, label string, icon *ui.SVG, target int) {
+			selected := r.scope == target
+			btn := ui.ButtonBase(c.Key(key)).Row().Height(36).Padding(0, 10).Gap(5).
+				Justify(ui.Center).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Label(label)
+			if selected {
+				btn.Background(activeBg)
+			} else if btn.Hovered() {
+				btn.Background(hoverBg)
+			}
+			btn.Children(func() {
+				ui.Icon(c, icon).Size(18, 18).TextColor(text)
+				ui.Text(c, label).FontSize(12).FontWeight(520).TextColor(text).SingleLine()
+			})
+			if btn.Clicked() && r.scope != target {
+				r.scope = target
+				r.dragging = false
+				r.dragMode = recordDragNone
+				r.hoverMode = recordDragNone
+				r.errMsg = ""
+				if target == recordScopeFull {
+					r.selection = screenrec.Rect{}
+				}
+				if r.overlayWin != nil {
+					r.overlayWin.Invalidate()
+				}
+			}
+		}
+
+		ui.Row(c).Gap(2).Padding(0, 4).AlignItems(ui.Center).Children(func() {
+			scopeBtn("record-scope-full", "全屏", recordFullIcon, recordScopeFull)
+			scopeBtn("record-scope-area", "范围", recordAreaIcon, recordScopeArea)
+		})
+
+		// Vertical separator.
+		ui.Box(c).Width(1).Height(26).Shrink(0).Background(divider)
+
+		// Audio selector.
+		ui.Box(c).Grow(1).MinWidth(0).Padding(0, 8).AlignItems(ui.Center).Children(func() {
+			sources := a.ensureRecordAudioSources()
+			selectedAudio := screenrec.ResolveAudioSource(sources, a.settings.RecordAudioID).Name
+			if ui.Select(c.Key("record-audio"), &selectedAudio, audioOptionNames(sources)).
+				FillWidth().Height(32).FontSize(12).Label("录制音频").Changed() {
+				if src, ok := findAudioSourceByName(sources, selectedAudio); ok {
+					a.settings.RecordAudioID = src.ID
+					a.settingsSaveAt = time.Now()
+					a.saveSettings()
+				}
+			}
+		})
+
+		// Vertical separator before action button.
+		ui.Box(c).Width(1).FillHeight().Shrink(0).Background(divider)
+
+		// Right-side primary record action area matching macOS screenshot bar.
+		canStart := a.canStartRecording()
+		startLabel := "录制"
+		if r.phase == recordPhaseStarting {
+			startLabel = "启动中…"
+		}
+		startBtn := ui.ButtonBase(c.Key("record-start")).Row().Width(76).FillHeight().
+			Justify(ui.Center).AlignItems(ui.Center).Label("开始录制")
+		if canStart {
+			startBtn.Cursor(ui.CursorPointer)
+			if startBtn.Hovered() {
+				startBtn.Background(hoverBg)
+			}
+		}
+		startColor := text
+		if !canStart {
+			startColor = muted
+		}
+		startBtn.Children(func() {
+			ui.Text(c, startLabel).FontSize(13).FontWeight(560).TextColor(startColor).SingleLine()
+		})
+		if canStart && startBtn.Clicked() {
+			a.startScreenRecording()
+		}
 	})
 }
 
@@ -861,11 +1004,12 @@ func (a *island) openRecordBar() {
 		Frameless: true, Transparent: true, Panel: true, AlwaysOnTop: true,
 		SkipTaskbar: true, DisableResize: true,
 		DisableMaximize: true, DisableMinimize: true, DisableFullScreen: true,
-		CornerRadius: 19, BackgroundColor: "#00000000",
+		CornerRadius: 14, BackgroundColor: "#00000000", Vibrancy: mygo.VibrancyHUD,
 	})
 	makeIslandWindowBorderless(r.barWin)
 	excludeWindowFromCapture(r.barWin)
 	configureFloatingWindow(r.barWin)
+	r.barWin.SetActiveAppearance(true)
 	r.barWin.OnClosed(func() {
 		r.barWin = nil
 	})
@@ -873,7 +1017,8 @@ func (a *island) openRecordBar() {
 }
 
 func (a *island) recordBarView(c *ui.Context) {
-	c.SetTheme(settingsThemes[themeDark])
+	dark := a.resolvedTheme() == themeDark
+	c.SetTheme(islandThemes[a.resolvedTheme()])
 	c.Root().Background(ui.Transparent)
 	r := &a.recording
 	elapsed := time.Since(r.startedAt)
@@ -886,11 +1031,24 @@ func (a *island) recordBarView(c *ui.Context) {
 	secs := int(elapsed.Seconds()) % 60
 	clock := fmt.Sprintf("%02d:%02d", mins, secs)
 
-	ui.Row(c.Key("record-bar")).Fill().Padding(0, 10, 0, 12).Gap(8).AlignItems(ui.Center).
-		Radius(19).Background(ui.RGBA(24, 26, 32, 0.92)).Border(1, ui.RGBA(255, 255, 255, 0.12)).Children(func() {
-		ui.Box(c.Key("record-dot")).Size(8, 8).Radius(4).Background(ui.RGB(239, 68, 68))
-		ui.Text(c, clock).Grow(1).FontSize(13).FontWeight(600).TextColor(ui.RGB(248, 250, 252)).SingleLine()
-		if ui.Button(c.Key("record-stop"), "停止").Height(26).FontSize(12).Clicked() {
+	bg, border, text, _, _, hoverBg, divider := recordHUDColors(dark, c.Vibrancy())
+
+	ui.Row(c.Key("record-bar")).Fill().Radius(14).Clip().
+		Background(bg).Border(1, border).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Grow(1).Padding(0, 10, 0, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Box(c.Key("record-dot")).Size(8, 8).Radius(4).Background(ui.RGB(239, 68, 68))
+			ui.Text(c, clock).FontSize(13).FontWeight(600).TextColor(text).SingleLine()
+		})
+		ui.Box(c).Width(1).FillHeight().Shrink(0).Background(divider)
+		stopBtn := ui.ButtonBase(c.Key("record-stop")).Row().Width(58).FillHeight().
+			Justify(ui.Center).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("停止")
+		if stopBtn.Hovered() {
+			stopBtn.Background(hoverBg)
+		}
+		stopBtn.Children(func() {
+			ui.Text(c, "停止").FontSize(12).FontWeight(560).TextColor(text).SingleLine()
+		})
+		if stopBtn.Clicked() {
 			a.stopScreenRecording()
 		}
 	})

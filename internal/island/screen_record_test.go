@@ -105,13 +105,14 @@ func TestScreenRecordPrepareFullAndAreaSelection(t *testing.T) {
 		t.Fatal("fullscreen mode should allow starting immediately")
 	}
 
+	toolbar := ui.NewTester(a.recordToolbarView, 446, 50)
 	view := ui.NewTester(a.recordPrepareView, 1280, 800)
-	if !view.HasText("全屏") || !view.HasText("范围") || !view.HasText("开始录制") {
-		t.Fatalf("prepare toolbar missing controls: %v", view.Texts())
+	if !toolbar.HasText("全屏") || !toolbar.HasText("范围") || !toolbar.HasText("录制") {
+		t.Fatalf("prepare toolbar missing controls: %v", toolbar.Texts())
 	}
 
 	// Switch to area mode.
-	if err := view.Click("范围"); err != nil {
+	if err := toolbar.Click("范围"); err != nil {
 		t.Fatal(err)
 	}
 	if a.recording.scope != recordScopeArea {
@@ -136,7 +137,7 @@ func TestScreenRecordPrepareFullAndAreaSelection(t *testing.T) {
 	}
 
 	// Start recording.
-	if err := view.Click("开始录制"); err != nil {
+	if err := toolbar.Click("开始录制"); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -195,8 +196,9 @@ func TestScreenRecordResizeSelectionByEdgesAndCorners(t *testing.T) {
 	}
 
 	a.triggerScreenRecord()
+	toolbar := ui.NewTester(a.recordToolbarView, 446, 50)
 	view := ui.NewTester(a.recordPrepareView, 1280, 800)
-	if err := view.Click("范围"); err != nil {
+	if err := toolbar.Click("范围"); err != nil {
 		t.Fatal(err)
 	}
 
