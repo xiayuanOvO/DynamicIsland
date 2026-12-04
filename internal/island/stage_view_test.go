@@ -1,6 +1,7 @@
 package island
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -89,6 +90,43 @@ func TestStageFixedHeightIconRailAndHotspot(t *testing.T) {
 		}
 		if !view.HasText(tc.want) {
 			t.Fatalf("stage %s missing %q: %v", tc.button, tc.want, view.Texts())
+		}
+	}
+}
+
+func TestWaveEffectSettingPersistsAndRendersAllModes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	for _, effect := range []int{waveEffectDefault, waveEffectVinyl, waveEffectPeak, waveEffectFluid} {
+		s := appSettings{WaveEffect: effect}
+		if err := s.save(path); err != nil {
+			t.Fatalf("save waveEffect %d: %v", effect, err)
+		}
+		loaded, err := loadSettings(path)
+		if err != nil {
+			t.Fatalf("load waveEffect %d: %v", effect, err)
+		}
+		if loaded.WaveEffect != effect {
+			t.Fatalf("loaded WaveEffect = %d, want %d", loaded.WaveEffect, effect)
+		}
+		a := &island{
+			expanded: true,
+			settings: loaded,
+			media: islandMedia{
+				track:        nowplaying.Track{Title: "测试曲目", Artist: "测试艺人", Position: 60, Duration: 200, Playing: true, Toggle: true},
+				artworkColor: ui.RGB(255, 92, 57),
+			},
+		}
+		frame := islandFrame{width: panelWidth, height: float32(a.overviewHeight()), open: 1, content: 1}
+		a.shownFrame = frame
+		view := ui.NewTester(func(c *ui.Context) {
+			c.SetTheme(islandThemes[themeDark])
+			ui.Column(c).Fill().Children(func() {
+				a.header(c, 1)
+				a.body(c, frame)
+			})
+		}, panelWidth, int(frame.height))
+		if !view.HasText("测试曲目") {
+			t.Fatalf("waveEffect %d did not render media stage: %v", effect, view.Texts())
 		}
 	}
 }

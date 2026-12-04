@@ -51,6 +51,11 @@ type islandMedia struct {
 	capture         *audiolevel.Capture
 	wave            audiolevel.Bars
 	waveFrameAt     time.Time
+	wavePeaks       audiolevel.Bars
+	peakFrameAt     time.Time
+	vinylAngle      float32
+	vinylSpeed      float32
+	vinylFrameAt    time.Time
 	activateSource  func(context.Context, string) error
 }
 
@@ -772,7 +777,14 @@ func (s appSettings) renderMediaCardWithHeight(c *ui.Context, m *islandMedia, ex
 				bar.W *= min(1, max(0, fraction))
 				p.Fill(bar, color.Alpha(0.94), min(2, bar.W/2))
 			} else {
-				paintMediaBars(p, r, m.wave[:], 1, fraction, color)
+				switch s.WaveEffect {
+				case waveEffectPeak:
+					paintPeakSpectrum(p, r, m.wave[:], m.wave[:], fraction, color)
+				case waveEffectFluid:
+					paintFluidAuroraWave(p, r, m.wave[:], fraction, 0.8, color)
+				default:
+					paintMediaBars(p, r, m.wave[:], 1, fraction, color)
+				}
 			}
 		})
 		ui.Row(c.Key("times")).FillWidth().Height(14).Shrink(0).AlignItems(ui.Center).Children(func() {

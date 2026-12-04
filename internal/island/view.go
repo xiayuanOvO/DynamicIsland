@@ -52,6 +52,26 @@ func (a *island) view(c *ui.Context) {
 	} else {
 		glassSurface(c, root, a.hasWindowBackdrop || c.Vibrancy(), a.canvas.restore != nil)
 	}
+	if a.expanded && frame.content > 0.05 && a.settings.WaveEffect == waveEffectVinyl && a.resolvedStage() == widgetMedia && a.media.artworkColor.A > 0 && !a.todos.open && !a.clipboard.open && !a.idle.weatherOpen {
+		auraAlpha := float32(0.18) * frame.content
+		if c.Theme().Dark {
+			auraAlpha = 0.28 * frame.content
+		}
+		auraColor := a.media.artworkColor.Alpha(auraAlpha)
+		root.Draw(func(p *ui.Painter, r ui.Rect) {
+			rad := islandCornerRadius(r.H)
+			p.Clip(r, rad, func() {
+				p.FillRadialGradient(r, ui.RadialGradient{
+					Center: ui.Point{X: 0.14, Y: 0.36},
+					Radius: r.W * 0.68,
+					Stops: []ui.GradientStop{
+						{Color: auraColor, At: 0},
+						{Color: ui.Transparent, At: 1},
+					},
+				}, rad)
+			})
+		})
+	}
 	a.finishMove(c)
 	if !a.moving {
 		clipboardFocused := a.clipboard.open && c.WindowActive() && (a.clipboard.openedByShortcut || root.FocusWithin())

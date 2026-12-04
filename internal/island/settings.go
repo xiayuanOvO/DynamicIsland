@@ -19,6 +19,13 @@ const (
 )
 
 const (
+	waveEffectDefault = iota
+	waveEffectVinyl
+	waveEffectPeak
+	waveEffectFluid
+)
+
+const (
 	mediaCardDefault = iota
 	mediaCardLargeCover
 )
@@ -36,6 +43,7 @@ const (
 type appSettings struct {
 	Theme            int              `json:"theme,omitempty"`
 	Mode             int              `json:"waveColorMode"`
+	WaveEffect       int              `json:"waveEffect,omitempty"`
 	Color            ui.Color         `json:"waveColor"`
 	HideLyricOverlay     bool                `json:"hideLyrics,omitempty"`
 	ShowLyricTranslation bool                `json:"showLyricTranslation,omitempty"`
@@ -125,6 +133,9 @@ func loadSettings(path string) (appSettings, error) {
 	}
 	if settings.Mode < waveDefault || settings.Mode > waveArtwork {
 		return defaults, fmt.Errorf("未知的律动配色模式 %d", settings.Mode)
+	}
+	if settings.WaveEffect < waveEffectDefault || settings.WaveEffect > waveEffectFluid {
+		settings.WaveEffect = waveEffectDefault
 	}
 	if settings.Theme < themeLight || settings.Theme > themeSystem {
 		settings.Theme = themeLight
