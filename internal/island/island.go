@@ -14,10 +14,10 @@ const (
 	compactMediaWidth      = 200
 	compactMediaLyricWidth = 276
 	compactHeight          = 52
-	panelHeaderHeight      = 14
+	panelHeaderHeight      = 12
 	panelBodyBottomPadding = 0
-	panelWidth             = 520
-	windowRadius           = 22
+	panelWidth             = 548
+	windowRadius           = 24
 	hotkey            = "CmdOrCtrl+Alt+Space"
 	recordHotkey      = "Alt+Shift+R"
 )
