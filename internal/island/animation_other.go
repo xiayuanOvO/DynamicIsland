@@ -8,8 +8,6 @@ func startWindowDisplayLink(*island) func() { return nil }
 
 func makeIslandWindowBorderless(*mygo.Window) {}
 
-func excludeWindowFromCapture(*mygo.Window) {}
-
 func raiseWindowAbove(*mygo.Window, *mygo.Window) {}
 
 func setIslandWindowBounds(win *mygo.Window, bounds mygo.Rectangle, _ bool) { win.SetBounds(bounds) }

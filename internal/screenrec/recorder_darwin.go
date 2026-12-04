@@ -3,28 +3,18 @@
 package screenrec
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
-	"strings"
-	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
 )
-
-type helperEvent struct {
-	Event   string `json:"event"`
-	Message string `json:"message"`
-	Path    string `json:"path"`
-}
 
 func helperPath() (string, error) {
 	var candidates []string
@@ -112,162 +102,9 @@ func startRecording(ctx context.Context, opts Options) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	dir := opts.OutputDir
-	if dir == "" {
-		dir = DefaultOutputDir()
-	}
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return nil, fmt.Errorf("无法创建保存目录：%w", err)
-	}
-	outputPath := BuildOutputPath(dir, time.Now())
-	args := buildDarwinRecordArgs(opts, outputPath)
-
-	cmd := exec.Command(path, args...)
-	stdin, err := cmd.StdinPipe()
+	outputPath, err := prepareRecordingOutput(opts.OutputDir)
 	if err != nil {
 		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		stdin.Close()
-		return nil, err
-	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		stdin.Close()
-		stdout.Close()
-		return nil, err
-	}
-	if err := cmd.Start(); err != nil {
-		stdin.Close()
-		stdout.Close()
-		stderr.Close()
-		return nil, err
-	}
-
-	var stderrBuf strings.Builder
-	stderrDone := make(chan struct{})
-	go func() {
-		defer close(stderrDone)
-		data, _ := io.ReadAll(io.LimitReader(stderr, 4096))
-		stderrBuf.Write(data)
-	}()
-
-	scanner := bufio.NewScanner(stdout)
-	startedCh := make(chan error, 1)
-	doneCh := make(chan Result, 1)
-	// Stop waits independently so the Done listener can still read the result.
-	completed := make(chan struct{})
-	var finalResult Result
-
-	go func() {
-		started := false
-		hasFinal := false
-		defer func() {
-			doneCh <- finalResult
-			close(doneCh)
-			close(completed)
-		}()
-
-		for scanner.Scan() {
-			line := strings.TrimSpace(scanner.Text())
-			if line == "" {
-				continue
-			}
-			var ev helperEvent
-			if err := json.Unmarshal([]byte(line), &ev); err != nil {
-				continue
-			}
-			switch ev.Event {
-			case "started":
-				if !started {
-					started = true
-					startedCh <- nil
-				}
-			case "stopped":
-				p := ev.Path
-				if p == "" {
-					p = outputPath
-				}
-				finalResult = Result{Path: p}
-				hasFinal = true
-			case "error":
-				msg := ev.Message
-				if msg == "" {
-					msg = "录屏失败"
-				}
-				err := errors.New(msg)
-				if !started {
-					started = true
-					startedCh <- err
-				}
-				finalResult = Result{Err: err}
-				hasFinal = true
-			}
-		}
-
-		waitErr := cmd.Wait()
-		<-stderrDone
-		if !started {
-			msg := strings.TrimSpace(stderrBuf.String())
-			if msg == "" && waitErr != nil {
-				msg = waitErr.Error()
-			}
-			if msg == "" {
-				msg = "无法启动录屏"
-			}
-			startedCh <- errors.New(msg)
-			finalResult = Result{Err: errors.New(msg)}
-			return
-		}
-		if !hasFinal {
-			if waitErr != nil {
-				finalResult = Result{Err: waitErr}
-			} else {
-				finalResult = Result{Path: outputPath}
-			}
-		}
-	}()
-
-	startTimeout := time.NewTimer(8 * time.Second)
-	defer startTimeout.Stop()
-
-	select {
-	case err := <-startedCh:
-		if err != nil {
-			_ = stdin.Close()
-			return nil, err
-		}
-	case <-ctx.Done():
-		_ = stdin.Close()
-		_ = cmd.Process.Kill()
-		return nil, ctx.Err()
-	case <-startTimeout.C:
-		_ = stdin.Close()
-		_ = cmd.Process.Kill()
-		return nil, errors.New("启动录屏超时")
-	}
-
-	var stopOnce sync.Once
-	var stopResult Result
-	stopFn := func() (string, error) {
-		stopOnce.Do(func() {
-			_, _ = io.WriteString(stdin, "stop\n")
-			_ = stdin.Close()
-			select {
-			case <-completed:
-				stopResult = finalResult
-			case <-time.After(10 * time.Second):
-				_ = cmd.Process.Kill()
-				stopResult = Result{Err: errors.New("停止录屏超时")}
-			}
-		})
-		return stopResult.Path, stopResult.Err
-	}
-
-	return &Session{
-		outputPath: outputPath,
-		stopFn:     stopFn,
-		done:       doneCh,
-	}, nil
+	return runRecordHelper(ctx, exec.Command(path, buildDarwinRecordArgs(opts, outputPath)...), outputPath)
 }

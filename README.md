@@ -31,11 +31,13 @@ go run .
 
 开发时可运行 `go tool mygo dev`，修改 Go 代码后自动重新构建并启动。在 macOS 上首次开发前运行 `./scripts/build-macos.sh --prepare-media`，开发版与发布版会打包同一份媒体适配器。
 
-运行脚本可构建带应用图标的 Windows 程序，输出为 `dist\DynamicIsland.exe`。
+在 Windows 上，用装有「使用 C++ 的桌面开发」工作负载和 Windows SDK 的 Visual Studio Build Tools 运行脚本。构建会将 `DynamicIsland.exe` 和原生录屏组件 `screen-recorder.exe` 一起放入 `dist/`。
 
 ```powershell
 .\scripts\build.ps1
 ```
+
+Windows 录屏支持全屏、框选区域、系统内录和麦克风，并直接保存为 MP4。安装包和应用内更新包都带有录屏组件。
 
 MyGo 使用 `resources/icon.png` 生成 macOS 应用图标、Windows 可执行文件图标和 Linux 桌面图标。
 

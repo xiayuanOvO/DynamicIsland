@@ -2,6 +2,7 @@ package screenrec
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -46,5 +47,38 @@ func TestResolveAudioSource(t *testing.T) {
 	}
 	if got := ResolveAudioSource(sources, "missing"); got.ID != AudioNone {
 		t.Fatalf("expected fallback to first source, got %+v", got)
+	}
+}
+
+func TestBuildWindowsRecordArgs(t *testing.T) {
+	physicalDisplay := Rect{X: -2560, Y: -150, Width: 2561, Height: 1441}
+	opts := Options{DisplayWidth: 2049, DisplayHeight: 1153}
+	const output = `D:\录屏\测试.mp4`
+
+	got, err := buildWindowsRecordArgs(opts, output, physicalDisplay)
+	want := []string{"record", "--output", output, "--display-rect", "-2560,-150,2561,1441", "--audio", "none"}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("full-screen args = %q, %v, want %q", got, err, want)
+	}
+
+	opts.Area = &Rect{X: 4, Y: 8, Width: 101, Height: 201}
+	opts.Audio = AudioSource{Kind: AudioMic, DeviceID: "设备 {mic}"}
+	got, err = buildWindowsRecordArgs(opts, output, physicalDisplay)
+	want = []string{"record", "--output", output, "--display-rect", "-2560,-150,2561,1441",
+		"--rect", "5,10,126,250", "--audio", "mic", "--mic-id", "设备 {mic}"}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("area args = %q, %v, want %q", got, err, want)
+	}
+
+	got, err = buildWindowsRecordArgs(Options{Area: &Rect{X: 7, Y: 9, Width: 21, Height: 51},
+		Audio: AudioSource{Kind: AudioSystem}}, output, Rect{})
+	want = []string{"record", "--output", output, "--rect", "7,9,20,50", "--audio", "system"}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("primary display args = %q, %v, want %q", got, err, want)
+	}
+
+	opts.Area.X = opts.DisplayWidth
+	if _, err := buildWindowsRecordArgs(opts, output, physicalDisplay); err == nil {
+		t.Fatal("out-of-bounds selection was accepted")
 	}
 }

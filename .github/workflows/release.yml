@@ -55,13 +55,25 @@ jobs:
             ./scripts/build-macos.sh
             installer="dynamicisland-$version.dmg"
           else
-            go tool mygo build -platform "$PLATFORM"
+            pwsh -NoProfile -File ./scripts/build.ps1 -Installer
             installer="dynamicisland-setup-$version-amd64.exe"
+            tar -tzf "dist/$TARGET/dynamicisland-$version-$TARGET.tar.gz" | grep -Fx 'screen-recorder.exe'
           fi
 
           mkdir release
           cp "dist/$TARGET/$installer" "dist/$TARGET/dynamicisland-$version-$TARGET.tar.gz" \
             "dist/$TARGET/update-$TARGET.json" release/
+      - name: Check the Windows screen recorder CLI
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+          $sources = .\dist\screen-recorder.exe list-audio | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or
+              $sources[0].id -ne 'none' -or $sources[0].name -ne '不录音' -or
+              $sources[1].id -ne 'system' -or $sources[1].name -ne '系统内录') {
+            throw 'Invalid screen recorder audio-source list.'
+          }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ matrix.target }}

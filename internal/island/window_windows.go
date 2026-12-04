@@ -39,6 +39,13 @@ var (
 	deleteObject          = gdi32.NewProc("DeleteObject")
 )
 
+var setWindowDisplayAffinity = user32.NewProc("SetWindowDisplayAffinity")
+
+func excludeWindowFromCapture(win *mygo.Window) {
+	const excludeFromCapture = 0x11 // WDA_EXCLUDEFROMCAPTURE
+	setWindowDisplayAffinity.Call(win.NativeHandle(), excludeFromCapture)
+}
+
 func configureFloatingWindow(win *mygo.Window) {
 	hwnd := win.NativeHandle()
 	// MyGo's frameless panels keep WS_CAPTION. Give these desktop overlays

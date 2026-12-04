@@ -122,6 +122,22 @@ func ResolveAudioSource(sources []AudioSource, id string) AudioSource {
 			return src
 		}
 	}
+	if runtime.GOOS == "windows" {
+		// Older settings stored the DirectShow display name as the microphone ID.
+		var match AudioSource
+		for _, src := range sources {
+			if src.Kind == AudioMic && id == "mic:"+src.Name {
+				if match.ID != "" {
+					match = AudioSource{}
+					break
+				}
+				match = src
+			}
+		}
+		if match.ID != "" {
+			return match
+		}
+	}
 	if len(sources) > 0 {
 		return sources[0]
 	}
