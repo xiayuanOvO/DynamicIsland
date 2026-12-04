@@ -338,8 +338,8 @@ func (a *island) openScreenRecordPrepare() {
 			r.selection = screenrec.Rect{}
 		}
 	})
-	a.openRecordToolbar()
 	r.overlayWin.Focus()
+	a.openRecordToolbar()
 }
 
 func (a *island) openRecordToolbar() {
@@ -355,7 +355,7 @@ func (a *island) openRecordToolbar() {
 		Y: r.display.Bounds.Y + r.display.Bounds.Height - toolbarH - bottom,
 	}
 	r.toolbarWin = mygo.NewWindow(mygo.WindowOptions{
-		Title: "录屏工具条", Parent: r.overlayWin, Content: ui.View(a.recordToolbarView),
+		Title: "录屏工具条", Content: ui.View(a.recordToolbarView),
 		Position: &pos, Width: toolbarW, Height: toolbarH,
 		Frameless: true, Transparent: true, Panel: true, AlwaysOnTop: true,
 		SkipTaskbar: true, DisableResize: true,
@@ -370,6 +370,7 @@ func (a *island) openRecordToolbar() {
 		r.toolbarWin = nil
 	})
 	r.toolbarWin.ShowInactive()
+	raiseWindowAbove(r.toolbarWin, r.overlayWin)
 }
 
 func (a *island) closeRecordToolbar() {
@@ -819,6 +820,7 @@ func (a *island) recordToolbarView(c *ui.Context) {
 				if r.overlayWin != nil {
 					r.overlayWin.Invalidate()
 					r.overlayWin.Focus()
+					raiseWindowAbove(r.toolbarWin, r.overlayWin)
 				}
 			}
 		}
@@ -1183,6 +1185,7 @@ func (a *island) openRecordBar() {
 		r.barWin = nil
 	})
 	r.barWin.ShowInactive()
+	raiseWindowAbove(r.barWin, r.frameWin)
 }
 
 func (a *island) recordBarView(c *ui.Context) {

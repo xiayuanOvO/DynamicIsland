@@ -81,6 +81,20 @@ func excludeWindowFromCapture(win *mygo.Window) {
 	objc.Send[objc.ID](window, objc.RegisterName("setSharingType:"), nsWindowSharingNone)
 }
 
+func raiseWindowAbove(win, below *mygo.Window) {
+	if win == nil || below == nil {
+		return
+	}
+	topWin := objc.ID(win.NativeHandle())
+	belowWin := objc.ID(below.NativeHandle())
+	if topWin == 0 || belowWin == 0 {
+		return
+	}
+	level := objc.Send[int](belowWin, objc.RegisterName("level"))
+	objc.Send[objc.ID](topWin, objc.RegisterName("setLevel:"), level+1)
+	objc.Send[objc.ID](topWin, objc.RegisterName("orderFrontRegardless"))
+}
+
 func setIslandWindowBounds(win *mygo.Window, bounds mygo.Rectangle, animated bool) {
 	window := objc.ID(win.NativeHandle())
 	content := objc.Send[objc.ID](window, cocoaContentView)
