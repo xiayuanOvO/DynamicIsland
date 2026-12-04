@@ -311,9 +311,9 @@ func dominantArtworkColor(img image.Image) ui.Color {
 	return ui.RGB(uint8(dominant.red/dominant.weight), uint8(dominant.green/dominant.weight), uint8(dominant.blue/dominant.weight))
 }
 
-func (a *island) updateWave(c *ui.Context) {
+func (a *island) updateWave(c *ui.Context, showWave bool) {
 	m := &a.media
-	if !a.win.IsVisible() || m.track.Title == "" {
+	if !showWave {
 		m.stopWave()
 		return
 	}
@@ -414,7 +414,7 @@ func (a *island) mediaCard(c *ui.Context) {
 	a.mediaWidget(c, widgetSizeMedium, panelBodyWidth, widgetRowSpanPx(2))
 }
 
-func (a *island) mediaWidget(c *ui.Context, size widgetSize, width, height float32) {
+func (a *island) mediaWidget(c *ui.Context, size widgetSize, width, height float32) bool {
 	source := a.media.track.Source
 	var control func(nowplaying.Action, float64)
 	var onOpen func()
@@ -429,10 +429,12 @@ func (a *island) mediaWidget(c *ui.Context, size widgetSize, width, height float
 	switch size {
 	case widgetSizeSmall:
 		a.settings.renderSmallMediaCard(c, &a.media, a.expanded, width, height, control, onOpen)
+		return false
 	case widgetSizeLarge:
 		a.settings.renderLargeMediaCard(c, &a.media, a.expanded, width, height, control, onOpen)
+		return true
 	default:
-		a.settings.renderMediaCardWithHeight(c, &a.media, a.expanded, height, control, onOpen)
+		return a.settings.renderMediaCardWithHeight(c, &a.media, a.expanded, height, control, onOpen)
 	}
 }
 
@@ -644,7 +646,7 @@ func (s appSettings) renderMediaCard(c *ui.Context, m *islandMedia, expanded boo
 	s.renderMediaCardWithHeight(c, m, expanded, float32(s.cardHeight()), control, nil)
 }
 
-func (s appSettings) renderMediaCardWithHeight(c *ui.Context, m *islandMedia, expanded bool, height float32, control func(nowplaying.Action, float64), onOpen func()) {
+func (s appSettings) renderMediaCardWithHeight(c *ui.Context, m *islandMedia, expanded bool, height float32, control func(nowplaying.Action, float64), onOpen func()) bool {
 	track := m.track
 	large := s.MediaCardStyle == mediaCardLargeCover
 	var position float64
@@ -775,6 +777,7 @@ func (s appSettings) renderMediaCardWithHeight(c *ui.Context, m *islandMedia, ex
 			progress()
 		}
 	})
+	return !large
 }
 
 func paintMediaBars(p *ui.Painter, r ui.Rect, levels []float32, bandsPerBar int, fraction float32, color ui.Color) {

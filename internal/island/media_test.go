@@ -11,10 +11,77 @@ import (
 	"testing/synctest"
 	"time"
 
+	"dynamicisland/internal/audiolevel"
 	"dynamicisland/internal/nowplaying"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
+
+func TestWaveVisibilityFollowsRenderedMedia(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		lyrics     bool
+		dock       dockSide
+		expanded   bool
+		size       widgetSize
+		largeCover bool
+		hideMedia  bool
+		detail     bool
+		wantWave   bool
+	}{
+		{name: "wave capsule", wantWave: true},
+		{name: "lyrics capsule", lyrics: true},
+		{name: "lyrics setting with side dock", lyrics: true, dock: dockRight, wantWave: true},
+		{name: "default medium media card", expanded: true, lyrics: true, wantWave: true},
+		{name: "medium media card with large cover", expanded: true, largeCover: true},
+		{name: "small media card", expanded: true, size: widgetSizeSmall},
+		{name: "large media card", expanded: true, size: widgetSizeLarge, largeCover: true, wantWave: true},
+		{name: "hidden media widget", expanded: true, hideMedia: true},
+		{name: "todo detail covers media widget", expanded: true, detail: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := island{expanded: tc.expanded}
+			a.media.track = nowplaying.Track{Title: "测试曲目", Playing: true}
+			a.dock.side = tc.dock
+			a.todos.open = tc.detail
+			a.settings.PanelWidgets = panelWidgetSettings{{ID: widgetMedia, Size: tc.size, Hidden: tc.hideMedia}}
+			if tc.lyrics {
+				a.settings.CompactMediaStyle = compactMediaLyric
+			}
+			if tc.largeCover {
+				a.settings.MediaCardStyle = mediaCardLargeCover
+			}
+			frame := a.targetFrame()
+			var showWave bool
+			ui.NewTester(func(c *ui.Context) {
+				showWave = a.header(c, frame.open)
+				if a.expanded {
+					bodyWave := a.body(c, frame)
+					showWave = showWave || bodyWave
+				}
+			}, int(frame.width), int(frame.height))
+			if showWave != tc.wantWave {
+				t.Fatalf("rendered wave visibility = %t, want %t", showWave, tc.wantWave)
+			}
+		})
+	}
+}
+
+func TestUpdateWaveStopsAnimationWhenSpectrumIsHidden(t *testing.T) {
+	a := island{media: islandMedia{track: nowplaying.Track{Title: "测试曲目"}}}
+	a.media.wave[0] = 1
+	showWave := true
+	view := ui.NewTester(func(c *ui.Context) { a.updateWave(c, showWave) }, 1, 1)
+	if !view.FramePending() || a.media.wave == (audiolevel.Bars{}) {
+		t.Fatal("visible bars should animate while settling after pause")
+	}
+
+	showWave = false
+	view.Frame()
+	if view.FramePending() || a.media.wave != (audiolevel.Bars{}) || !a.media.waveFrameAt.IsZero() {
+		t.Fatal("hiding the spectrum should clear its bars and stop requesting animation frames")
+	}
+}
 
 func TestArtworkFallbackSkipsRetriesUntilTrackChanges(t *testing.T) {
 	var pngData bytes.Buffer

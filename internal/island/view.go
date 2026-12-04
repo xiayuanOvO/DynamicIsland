@@ -59,7 +59,6 @@ func (a *island) view(c *ui.Context) {
 	}
 
 	a.updateMedia(c)
-	a.updateWave(c)
 	a.updateBattery(c)
 	a.updateIdleWeather(c)
 	if !a.moving {
@@ -68,12 +67,15 @@ func (a *island) view(c *ui.Context) {
 	}
 	a.updateLyrics(c, frame, w, h)
 	root.ContextMenu(a.menu)
+	showWave := false
 	root.Children(func() {
-		a.header(c, frame.open)
+		showWave = a.header(c, frame.open)
 		if a.expanded || h > compactHeight+1 {
-			a.body(c, frame)
+			bodyWave := a.body(c, frame)
+			showWave = showWave || bodyWave
 		}
 	})
+	a.updateWave(c, showWave && a.win != nil && a.win.IsVisible())
 	a.shortcuts(c)
 }
 
@@ -97,7 +99,7 @@ func (a *island) hover(c *ui.Context, hovered bool) {
 	}
 }
 
-func (a *island) header(c *ui.Context, open float32) {
+func (a *island) header(c *ui.Context, open float32) bool {
 	docked := a.dock.side.isSide()
 	mode := a.mode()
 	track := a.media.track
@@ -143,6 +145,7 @@ func (a *island) header(c *ui.Context, open float32) {
 			}
 		}
 	}
+	showWave := false
 	header.Children(func() {
 		if compactAlpha > 0 && alertActive {
 			if !c.Preferences().ReduceMotion {
@@ -194,6 +197,7 @@ func (a *island) header(c *ui.Context, open float32) {
 					})
 					return
 				}
+				showWave = true
 				ui.Box(c).Size(mediaWidth, mediaHeight).Shrink(0).Children(func() {
 					ui.Box(c.Key("compact-wave")).Absolute().Left(waveInset).Right(waveInset).
 						Top((mediaHeight - waveHeight) / 2).Height(waveHeight).Label("播放律动").
@@ -233,9 +237,10 @@ func (a *island) header(c *ui.Context, open float32) {
 			})
 		}
 	})
+	return showWave
 }
 
-func (a *island) body(c *ui.Context, frame islandFrame) {
+func (a *island) body(c *ui.Context, frame islandFrame) bool {
 	opacity := frame.content
 	todo, clipboard, weather := frame.todo, frame.clipboard, frame.weather
 	if c.Preferences().ReduceMotion {
@@ -260,6 +265,7 @@ func (a *island) body(c *ui.Context, frame islandFrame) {
 
 	body := ui.Column(c.Key("body")).Width(panelWidth-2).Shrink(0).Padding(0, panelBodyPadding, 20).
 		Opacity(opacity).Translate(0, 10*(1-opacity)).IgnoreInput(!a.expanded || opacity < 0.80)
+	showWave := false
 	body.Children(func() {
 		containerHeight := grid.height
 		if todo > 0 {
@@ -352,7 +358,7 @@ func (a *island) body(c *ui.Context, frame islandFrame) {
 						if slot.id == widgetBattery {
 							a.batteryWidget(c, slot.size, rect.W, rect.H)
 						} else {
-							a.mediaWidget(c, slot.size, rect.W, rect.H)
+							showWave = a.mediaWidget(c, slot.size, rect.W, rect.H) && opacity > 0
 						}
 					})
 
@@ -469,6 +475,7 @@ func (a *island) body(c *ui.Context, frame islandFrame) {
 		}
 	})
 	a.widgetDrag.suppressClick = false
+	return showWave
 }
 
 func (a *island) overviewFooter(c *ui.Context) {
