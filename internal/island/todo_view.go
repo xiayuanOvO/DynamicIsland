@@ -160,24 +160,22 @@ func (a *island) todoPreviewWithSize(c *ui.Context, height, opacity float32, siz
 	}
 
 	if size == widgetSizeSmall {
-		card.Padding(10, 12).Gap(5).Children(func() {
-			ui.Row(c.Key("todo-preview-heading")).FillWidth().Height(22).Shrink(0).
+		card.Padding(14, 22, 12).Gap(7).Children(func() {
+			ui.Row(c.Key("todo-preview-heading")).FillWidth().Height(20).Shrink(0).
 				Gap(6).AlignItems(ui.Center).Children(func() {
-				widgetHeaderBadge(c, todoIcon, 12)
-				ui.Text(c, "待办事项").SingleLine().FontSize(11.5).FontWeight(650).TextColor(c.Theme().Text)
+				widgetHeaderBadge(c, todoIcon, 13)
+				ui.Text(c, "待办事项").SingleLine().FontSize(11.5).FontWeight(650).TextColor(c.Theme().TextMuted)
 				if pendingCount > 0 {
-					ui.Text(c, fmt.Sprintf("%d", pendingCount)).Shrink(0).Padding(1, 6).Radius(8).
-						Background(c.Theme().Accent.Alpha(0.14)).FontSize(10).FontWeight(650).FontFeatures("tnum").
+					ui.Text(c, fmt.Sprintf("%d", pendingCount)).Shrink(0).FontSize(11).FontWeight(700).FontFeatures("tnum").
 						TextColor(c.Theme().Accent)
 				}
 				ui.Box(c).Grow(1)
-				if iconButton(c.Key("quick-add-todo"), plusIcon, "新建待办").Size(20, 20).Radius(10).
+				if iconButton(c.Key("quick-add-todo"), plusIcon, "新建待办").Size(20, 20).Radius(6).
 					Disabled(a.todos.loadFailed || dragging).Clicked() && !a.widgetDrag.suppressClick {
 					quickAdded = true
 					a.openNewTodo(c.Now())
 				}
 			})
-			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(colors.hairline)
 			if pendingCount == 0 {
 				ui.Box(c).FillWidth().Grow(1).Center().Children(func() {
 					ui.Text(c, "暂无待办").FontSize(11.5).TextColor(c.Theme().TextMuted)
@@ -216,24 +214,22 @@ func (a *island) todoPreviewWithSize(c *ui.Context, height, opacity float32, siz
 			})
 		})
 	} else {
-		card.Padding(10, 12).Gap(5).Children(func() {
-			ui.Row(c.Key("todo-preview-heading")).FillWidth().Height(22).Shrink(0).
-				Gap(7).AlignItems(ui.Center).Children(func() {
-				widgetHeaderBadge(c, todoIcon, 12)
-				ui.Text(c, "待办事项").SingleLine().FontSize(11.5).FontWeight(650).TextColor(c.Theme().Text)
+		card.Padding(14, 22, 12).Gap(7).Children(func() {
+			ui.Row(c.Key("todo-preview-heading")).FillWidth().Height(20).Shrink(0).
+				Gap(6).AlignItems(ui.Center).Children(func() {
+				widgetHeaderBadge(c, todoIcon, 13)
+				ui.Text(c, "待办事项").SingleLine().FontSize(11.5).FontWeight(650).TextColor(c.Theme().TextMuted)
 				if pendingCount > 0 {
-					ui.Text(c, fmt.Sprintf("%d", pendingCount)).Shrink(0).Padding(1, 6).Radius(8).
-						Background(c.Theme().Accent.Alpha(0.14)).FontSize(10).FontWeight(650).FontFeatures("tnum").
+					ui.Text(c, fmt.Sprintf("%d", pendingCount)).Shrink(0).FontSize(11).FontWeight(700).FontFeatures("tnum").
 						TextColor(c.Theme().Accent)
 				}
 				ui.Box(c).Grow(1)
-				if iconButton(c.Key("quick-add-todo"), plusIcon, "新建待办").Size(22, 22).Radius(11).
+				if iconButton(c.Key("quick-add-todo"), plusIcon, "新建待办").Size(22, 22).Radius(6).
 					Disabled(a.todos.loadFailed || dragging).Clicked() && !a.widgetDrag.suppressClick {
 					quickAdded = true
 					a.openNewTodo(c.Now())
 				}
 			})
-			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(colors.hairline)
 			if pendingCount == 0 {
 				ui.Box(c).FillWidth().Grow(1).Center().Children(func() {
 					ui.Text(c, "暂无待办").FontSize(12).TextColor(c.Theme().TextMuted)
@@ -311,7 +307,7 @@ func (a *island) todoView(c *ui.Context, frame islandFrame) {
 	if t.problem != "" {
 		footer = todoEditorStatus + todoEditorGap
 	}
-	ui.Themed(c.Key("todos"), panelTheme(c)).Fill().MinHeight(0).Background(ui.Transparent).Children(func() {
+	ui.Themed(c.Key("todos"), panelTheme(c)).Fill().MinHeight(0).Padding(14, 22).Background(ui.Transparent).Children(func() {
 		if editor < 1 {
 			ui.Column(c.Key("todo-list-page")).Absolute().Top(0).Left(0).Right(0).Bottom(footer).
 				Gap(todoEditorGap).Opacity(1-editor).Translate(0, -6*editor).

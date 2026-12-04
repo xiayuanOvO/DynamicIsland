@@ -146,29 +146,28 @@ func (a *island) clipboardPreviewCardWithSize(c *ui.Context, height, opacity flo
 	} else if size == widgetSizeMedium {
 		showTime = true
 	}
-	padV, padH := float32(10), float32(12)
-	headH := float32(22)
+	padV, padH := float32(14), float32(22)
+	headH := float32(20)
 	rowH := float32(todoPreviewRowHeight)
 	if small {
-		rowH = 29
+		rowH = 28
 	}
 	card := ui.Column(c.Key("clipboard-card")).Absolute().Top(0).Left(0).Right(0).
-		Height(height).Padding(padV, padH).Gap(5).Radius(widgetCardRadius).
+		Height(height).Padding(padV, padH, 12).Gap(7).
 		Opacity(opacity).IgnoreInput(history.open || dragging)
 	if card.Hovered() && !dragging {
 		card.Background(colors.cardHover)
 	}
 	card.Children(func() {
 		heading := ui.ButtonBase(c.Key("clipboard-preview-heading")).Row().FillWidth().Height(headH).Shrink(0).
-			Gap(7).AlignItems(ui.Center).Justify(ui.Start).Radius(6).Cursor(ui.CursorPointer).Label("查看剪贴板历史")
+			Gap(6).AlignItems(ui.Center).Justify(ui.Start).Cursor(ui.CursorPointer).Label("查看剪贴板历史")
 		heading.Children(func() {
-			widgetHeaderBadge(c, clipboardIcon, 12)
-			ui.Text(c, "剪贴板历史").SingleLine().FontSize(11.5).FontWeight(650).TextColor(c.Theme().Text)
+			widgetHeaderBadge(c, clipboardIcon, 13)
+			ui.Text(c, "剪贴板历史").SingleLine().FontSize(11.5).FontWeight(650).TextColor(c.Theme().TextMuted)
 		})
 		if heading.Clicked() && !a.widgetDrag.suppressClick && !dragging {
 			a.openClipboard(false)
 		}
-		ui.Box(c).FillWidth().Height(1).Shrink(0).Background(colors.hairline)
 		if len(history.preview) == 0 {
 			empty := ui.ButtonBase(c.Key("clipboard-preview-empty")).FillWidth().Grow(1).Center().
 				Cursor(ui.CursorPointer).Label("查看剪贴板历史")
@@ -267,7 +266,7 @@ func (a *island) clipboardPreviewCardWithSize(c *ui.Context, height, opacity flo
 func (a *island) clipboardView(c *ui.Context, interactive bool, write func(transfer.Data) error) {
 	history := &a.clipboard
 	ui.Themed(c.Key("clipboard-history"), panelTheme(c)).FillWidth().Height(clipboardPanelHeight).
-		Shrink(0).Gap(8).Background(ui.Transparent).Children(func() {
+		Shrink(0).Padding(12, 14).Gap(8).Background(ui.Transparent).Children(func() {
 		var search ui.Element
 		if !history.confirmClear {
 			ui.Row(c.Key("toolbar")).FillWidth().Height(40).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {

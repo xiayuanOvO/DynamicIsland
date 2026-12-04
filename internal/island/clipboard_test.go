@@ -752,7 +752,7 @@ func TestClipboardImageRowShowsLargePreview(t *testing.T) {
 	if !ok {
 		t.Fatal("expected image entry to be visible")
 	}
-	if imgBtn.W < panelBodyWidth-10 || imgBtn.H < clipboardImagePreviewMaxHeight {
+	if imgBtn.W < panelBodyWidth-32 || imgBtn.H < clipboardImagePreviewMaxHeight {
 		t.Fatalf("expected large image preview area, got %+v", imgBtn)
 	}
 	if !view.HasText("带说明的截图") {

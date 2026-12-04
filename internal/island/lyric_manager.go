@@ -339,10 +339,9 @@ func (a *island) lyricManagerView(c *ui.Context) {
 	}
 
 	ui.Column(c.Key("lyric-manager")).Fill().Children(func() {
-		ui.Column(c.Key("lyric-manager-body")).FillWidth().Grow(1).MinHeight(0).Padding(18, 20, 14).Gap(12).Children(func() {
-			// Search & provider filter card.
-			ui.Column(c.Key("search-card")).FillWidth().Shrink(0).Padding(14).Gap(10).Radius(14).
-				Background(colors.settingsCard).Border(1, c.Theme().Border).Children(func() {
+		ui.Column(c.Key("lyric-manager-body")).FillWidth().Grow(1).MinHeight(0).Padding(18, 22, 12).Gap(12).Children(func() {
+			// Search & provider filter header (cardless).
+			ui.Column(c.Key("search-card")).FillWidth().Shrink(0).Gap(10).Children(func() {
 				ui.Row(c.Key("search-row")).FillWidth().Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
 					titleField := ui.SearchField(c.Key("title-input"), &m.title).Grow(1).MinWidth(0).Height(34).
 						Label("关键词").Placeholder("关键词")
@@ -364,9 +363,10 @@ func (a *island) lyricManagerView(c *ui.Context) {
 				}
 			})
 
-			// Results card.
-			ui.Column(c.Key("results-card")).FillWidth().Grow(1).MinHeight(0).Radius(14).
-				Background(colors.settingsCard).Border(1, c.Theme().Border).Clip().Children(func() {
+			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(colors.hairline)
+
+			// Results list (cardless).
+			ui.Column(c.Key("results-card")).FillWidth().Grow(1).MinHeight(0).Clip().Children(func() {
 				switch {
 				case m.loading:
 					ui.Row(c).Fill().Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {

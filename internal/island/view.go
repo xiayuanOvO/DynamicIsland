@@ -9,9 +9,9 @@ import (
 )
 
 const (
-	panelBodyPadding      = 16
+	panelBodyPadding      = 0
 	panelBodyWidth        = panelWidth - 2 - 2*panelBodyPadding
-	overviewCardGap       = 12
+	overviewCardGap       = 1
 	overviewToolCardWidth = (panelBodyWidth - overviewCardGap) / 2
 	panelCardPreviewEnd   = 0.45
 	panelCardDetailEnd    = 0.9
@@ -153,9 +153,12 @@ func (a *island) header(c *ui.Context, open float32) bool {
 			weekdays := [...]string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
 			dateText := now.Format("1月2日") + " " + weekdays[now.Weekday()]
 			ui.Box(c.Key("expanded-header-bar")).Absolute().Left(0).Right(0).Top(0).Height(panelHeaderHeight).
-				IgnoreInput(true).Opacity(handleAlpha).Children(func() {
-				ui.Row(c.Key("header-clock")).Absolute().Left(20).Top(0).Bottom(0).
-					Gap(7).AlignItems(ui.Center).Children(func() {
+				IgnoreInput(true).Opacity(handleAlpha).
+				DrawOver(func(p *ui.Painter, r ui.Rect) {
+					p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, colorsFor(p.Theme().Dark).hairline, 0)
+				}).Children(func() {
+				ui.Row(c.Key("header-clock")).Absolute().Left(22).Top(0).Bottom(0).
+					Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, now.Format("15:04")).FontSize(13).FontWeight(700).FontFeatures("tnum").
 						SingleLine().TextColor(c.Theme().Text)
 					ui.Text(c, dateText).FontSize(11.5).FontWeight(500).FontFeatures("tnum").
@@ -163,7 +166,7 @@ func (a *island) header(c *ui.Context, open float32) bool {
 				})
 				ui.Box(c.Key("drag-handle-wrap")).Absolute().Left(0).Right(0).Top(0).Bottom(0).
 					Center().Children(func() {
-					ui.Box(c.Key("drag-handle")).Size(38, 3.5).Radius(2).Background(c.Theme().Text.Alpha(0.20))
+					ui.Box(c.Key("drag-handle")).Size(34, 3).Radius(1.5).Background(c.Theme().Text.Alpha(0.18))
 				})
 				ledColor := c.Theme().Text.Alpha(0.18)
 				if track.Playing || a.editingWidgets {
@@ -341,6 +344,23 @@ func (a *island) body(c *ui.Context, frame islandFrame) bool {
 			gridBox.Cursor(ui.CursorGrab)
 		}
 
+		if progress < panelCardPreviewEnd && len(grid.slots) > 1 {
+			slotsSnap := grid.slots
+			lineColor := fadeColor(colorsFor(c.Theme().Dark).hairline, overviewOpacity)
+			gridBox.DrawOver(func(p *ui.Painter, r ui.Rect) {
+				for _, s := range slotsSnap {
+					if s.col+s.cols < widgetGridCols {
+						x := r.X + s.rect.X + s.rect.W
+						p.Fill(ui.Rect{X: x, Y: r.Y + s.rect.Y, W: 1, H: s.rect.H}, lineColor, 0)
+					}
+					if s.rect.Y+s.rect.H+1 < r.H {
+						y := r.Y + s.rect.Y + s.rect.H
+						p.Fill(ui.Rect{X: r.X + s.rect.X, Y: y, W: s.rect.W, H: 1}, lineColor, 0)
+					}
+				}
+			})
+		}
+
 		gridBox.Children(func() {
 			if dragging {
 				if target, ok := grid.slot(a.widgetDrag.id); ok {
@@ -471,18 +491,17 @@ func (a *island) body(c *ui.Context, frame islandFrame) bool {
 					id := slot.id
 					name := widgetDisplayName(id)
 					colors := colorsFor(c.Theme().Dark)
-					closeBg := colors.popup.Alpha(0.96)
 					closeBtn := ui.ButtonBase(c.Key("close-widget-"+string(id))).
-						Absolute().Left(slot.rect.X+slot.rect.W-14).Top(slot.rect.Y-6).
-						Size(22, 22).Radius(11).ZIndex(15).Center().
-						Background(closeBg).Border(0.75, c.Theme().Text.Alpha(0.20)).
-						TextColor(c.Theme().Text).Cursor(ui.CursorPointer).
+						Absolute().Left(slot.rect.X+slot.rect.W-28).Top(slot.rect.Y+8).
+						Size(20, 20).Radius(10).ZIndex(15).Center().
+						Background(colors.pillBg).Border(0.75, colors.hairline).
+						TextColor(c.Theme().TextMuted).Cursor(ui.CursorPointer).
 						Label("关闭" + name)
 					if closeBtn.Hovered() {
 						closeBtn.Background(colors.problem).Border(0.75, colors.problem).TextColor(white)
 					}
 					closeBtn.Children(func() {
-						ui.Icon(c, minusIcon).Size(11, 11)
+						ui.Icon(c, minusIcon).Size(10, 10)
 					})
 					if closeBtn.Clicked() {
 						a.setWidgetHidden(id, true)
@@ -510,19 +529,21 @@ func (a *island) overviewFooter(c *ui.Context) {
 	if a.editingWidgets {
 		if hidden := a.hiddenWidgets(); len(hidden) > 0 {
 			ui.Row(c.Key("hidden-widgets-bar")).FillWidth().Height(widgetAddBarHeight).Shrink(0).
-				Margin(0, 0, panelFooterGap).Justify(ui.Center).AlignItems(ui.Center).Gap(6).Children(func() {
+				Justify(ui.Center).AlignItems(ui.Center).Gap(10).
+				DrawOver(func(p *ui.Painter, r ui.Rect) {
+					p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 1}, colors.hairline, 0)
+				}).Children(func() {
 				for _, id := range hidden {
 					name := widgetDisplayName(id)
-					addBtn := ui.ButtonBase(c.Key("add-widget-"+string(id))).Row().Height(26).Shrink(0).
-						Padding(0, 11).Gap(5).Radius(13).AlignItems(ui.Center).
-						Background(c.Theme().Accent.Alpha(0.12)).Border(0.75, c.Theme().Accent.Alpha(0.32)).
-						TextColor(c.Theme().Text).Cursor(ui.CursorPointer).Label("添加" + name)
+					addBtn := ui.ButtonBase(c.Key("add-widget-"+string(id))).Row().Height(24).Shrink(0).
+						Padding(0, 8).Gap(4).Radius(6).AlignItems(ui.Center).
+						TextColor(c.Theme().Accent).Cursor(ui.CursorPointer).Label("添加" + name)
 					if addBtn.Hovered() {
-						addBtn.Background(c.Theme().Accent.Alpha(0.22)).Border(0.75, c.Theme().Accent.Alpha(0.50))
+						addBtn.Background(c.Theme().Accent.Alpha(0.12))
 					}
 					addBtn.Children(func() {
 						ui.Icon(c, plusIcon).Size(11, 11).TextColor(c.Theme().Accent)
-						ui.Text(c, name).FontSize(11).FontWeight(550).SingleLine()
+						ui.Text(c, name).FontSize(11).FontWeight(600).SingleLine()
 					})
 					if addBtn.Clicked() {
 						a.setWidgetHidden(id, false)
@@ -533,25 +554,26 @@ func (a *island) overviewFooter(c *ui.Context) {
 	}
 
 	ui.Row(c.Key("overview-footer")).FillWidth().Height(panelFooterHeight).Shrink(0).
-		Justify(ui.Center).AlignItems(ui.Center).Gap(8).Children(func() {
+		Justify(ui.Center).AlignItems(ui.Center).Gap(12).
+		DrawOver(func(p *ui.Painter, r ui.Rect) {
+			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 1}, colors.hairline, 0)
+		}).Children(func() {
 		editLabel := "编辑组件"
 		if a.editingWidgets {
 			editLabel = "完成"
 		}
-		editBtn := ui.ButtonBase(c.Key("edit-widgets")).Height(28).Shrink(0).
-			Padding(0, 15).Radius(14).Center().
+		editBtn := ui.ButtonBase(c.Key("edit-widgets")).Height(24).Shrink(0).
+			Padding(0, 10).Radius(6).Center().
 			Cursor(ui.CursorPointer).Label(editLabel)
 		if a.editingWidgets {
-			editBtn.Background(c.Theme().Accent).Border(0.75, c.Theme().Accent).
-				TextColor(c.Theme().AccentText)
+			editBtn.Background(c.Theme().Accent).TextColor(c.Theme().AccentText)
 			if editBtn.Hovered() {
-				editBtn.Background(c.Theme().AccentHover).Border(0.75, c.Theme().AccentHover)
+				editBtn.Background(c.Theme().AccentHover)
 			}
 		} else {
-			editBtn.Background(colors.pillBg).Border(0.75, colors.pillBorder).
-				TextColor(c.Theme().Text)
+			editBtn.TextColor(c.Theme().TextMuted)
 			if editBtn.Hovered() {
-				editBtn.Background(colors.pillHover)
+				editBtn.Background(colors.cardHover).TextColor(c.Theme().Text)
 			}
 		}
 		editBtn.Children(func() {
@@ -564,12 +586,13 @@ func (a *island) overviewFooter(c *ui.Context) {
 			a.animation.retarget(a.targetFrame(), now)
 		}
 
-		settingsBtn := ui.ButtonBase(c.Key("open-settings")).Size(28, 28).Shrink(0).
-			Radius(14).Center().
-			Background(colors.pillBg).Border(0.75, colors.pillBorder).
+		ui.Box(c).Size(1, 12).Shrink(0).Background(colors.hairline)
+
+		settingsBtn := ui.ButtonBase(c.Key("open-settings")).Size(26, 24).Shrink(0).
+			Radius(6).Center().
 			TextColor(c.Theme().TextMuted).Cursor(ui.CursorPointer).Label("设置")
 		if settingsBtn.Hovered() {
-			settingsBtn.Background(colors.pillHover).TextColor(c.Theme().Text)
+			settingsBtn.Background(colors.cardHover).TextColor(c.Theme().Text)
 		}
 		settingsBtn.Children(func() {
 			ui.Icon(c, settingsIcon).Size(14, 14)
@@ -581,24 +604,11 @@ func (a *island) overviewFooter(c *ui.Context) {
 }
 
 func widgetHeaderBadge(c *ui.Context, icon *ui.SVG, size float32) {
-	badge := size + 8
-	ui.Box(c).Size(badge, badge).Shrink(0).Radius(6).Center().
-		Background(c.Theme().Accent.Alpha(0.14)).Children(func() {
-		ui.Icon(c, icon).Size(size, size).TextColor(c.Theme().Accent)
-	})
+	ui.Icon(c, icon).Size(size, size).Shrink(0).TextColor(c.Theme().Accent)
 }
 
 func panelCardSurface(c *ui.Context, progress, previewWidth, height float32) ui.Element {
-	surface := ui.Box(c).Size(previewWidth+(panelBodyWidth-previewWidth)*progress, height).Shrink(0)
-	if progress < 1 {
-		colors := colorsFor(c.Theme().Dark)
-		fade := 1 - progress
-		surface.Radius(widgetCardRadius).Clip().
-			Gradient(fadeColor(colors.cardTop, fade), fadeColor(colors.cardBottom, fade), 165).
-			Border(0.75, fadeColor(colors.cardBorder, fade)).
-			InsetShadow(0, 1, 0, 0, fadeColor(colors.cardHighlight, fade))
-	}
-	return surface
+	return ui.Box(c).Size(previewWidth+(panelBodyWidth-previewWidth)*progress, height).Shrink(0).Clip()
 }
 
 func (a *island) menu(m *ui.Menu) {

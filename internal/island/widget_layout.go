@@ -29,10 +29,10 @@ const (
 	widgetGridCols            = 4
 	widgetGridGap             = overviewCardGap
 	widgetGridColWidth        = float32(panelBodyWidth-(widgetGridCols-1)*widgetGridGap) / widgetGridCols
-	widgetGridRowHeight       = float32(64)
-	panelFooterHeight         = 30
-	panelFooterGap            = 12
-	widgetAddBarHeight        = 28
+	widgetGridRowHeight       = float32(68)
+	panelFooterHeight         = 36
+	panelFooterGap            = 0
+	widgetAddBarHeight        = 34
 	widgetLongPressDelay      = 350 * time.Millisecond
 	widgetLongPressMoveLimit  = 6
 	widgetEditDragThreshold   = 4
@@ -436,8 +436,8 @@ func (d *widgetDragState) beginPress(a *island, grid panelWidgetGrid, x, y float
 	}
 	if a.editingWidgets {
 		for _, slot := range grid.slots {
-			if x >= slot.rect.X+slot.rect.W-14 && x <= slot.rect.X+slot.rect.W+6 &&
-				y >= slot.rect.Y-6 && y <= slot.rect.Y+14 {
+			if x >= slot.rect.X+slot.rect.W-28 && x <= slot.rect.X+slot.rect.W-8 &&
+				y >= slot.rect.Y+8 && y <= slot.rect.Y+28 {
 				return
 			}
 		}

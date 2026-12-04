@@ -259,7 +259,7 @@ func batteryMediumCell(c *ui.Context, reading battery.Reading) {
 
 func (a *island) batterySmallCard(c *ui.Context, width, height float32) {
 	card := styleWidgetCard(c, ui.Column(c.Key("battery-small")).Size(width, height).Shrink(0).
-		Padding(10, 12).Justify(ui.Center)).Label("设备电量")
+		Padding(12, 18).Justify(ui.Center)).Label("设备电量")
 	card.Children(func() {
 		count := min(len(a.battery.readings), 4)
 		if count <= 3 {
@@ -340,13 +340,12 @@ func batteryMiniTile(c *ui.Context, reading battery.Reading) {
 		value = display
 	}
 	text := c.Theme().Text
-	colors := colorsFor(c.Theme().Dark)
 	color := batteryRingColor(reading, known, c.Theme().Dark, text.Alpha(0.32))
 	if reading.Charging {
 		value += " · 充电中"
 	}
-	tile := ui.Column(c.Key(reading.ID)).Grow(1).MinWidth(0).Height(52).Padding(8, 10).Radius(12).
-		Background(text.Alpha(0.045)).Border(0.75, colors.hairline).Gap(5).Justify(ui.Center).
+	tile := ui.Column(c.Key(reading.ID)).Grow(1).MinWidth(0).Height(50).Padding(4, 2).
+		Gap(5).Justify(ui.Center).
 		Label(name).Value(value)
 	if known {
 		tile.Role(ui.RoleMeter).Range(0, 100, float64(reading.Percent))

@@ -38,27 +38,26 @@ var settingsPages = [...]struct {
 
 func settingsCard(c *ui.Context, children func()) {
 	colors := colorsFor(c.Theme().Dark)
-	shine := white.Alpha(0.90)
-	if c.Theme().Dark {
-		shine = white.Alpha(0.06)
-	}
-	ui.Column(c).FillWidth().Shrink(0).Radius(16).Background(colors.settingsCard).
-		Border(1, c.Theme().Border).InsetShadow(0, 1, 0, 0, shine).Children(children)
+	ui.Column(c).FillWidth().Shrink(0).
+		DrawOver(func(p *ui.Painter, r ui.Rect) {
+			p.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: 1}, colors.hairline, 0)
+			p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 1, W: r.W, H: 1}, colors.hairline, 0)
+		}).Children(children)
 }
 
 func settingsSection(c *ui.Context, label string, children func()) {
-	ui.Column(c).FillWidth().Shrink(0).Gap(7).Children(func() {
-		ui.Text(c, label).Padding(0, 4).FontSize(11.5).FontWeight(650).TextColor(c.Theme().TextMuted).Role(ui.RoleHeading).Level(2)
+	ui.Column(c).FillWidth().Shrink(0).Gap(8).Children(func() {
+		ui.Text(c, label).FontSize(11.5).FontWeight(650).TextColor(c.Theme().TextMuted).Role(ui.RoleHeading).Level(2)
 		settingsCard(c, children)
 	})
 }
 
 func settingsRow(c *ui.Context) ui.Element {
-	return ui.Row(c).FillWidth().Height(settingsRowHeight).Shrink(0).Padding(0, 16).Gap(12).AlignItems(ui.Center)
+	return ui.Row(c).FillWidth().Height(settingsRowHeight).Shrink(0).Gap(12).AlignItems(ui.Center)
 }
 
 func settingsDivider(c *ui.Context) {
-	ui.Box(c).AlignSelf(ui.Stretch).Height(1).Shrink(0).Margin(0, 16).Background(colorsFor(c.Theme().Dark).hairline)
+	ui.Box(c).AlignSelf(ui.Stretch).Height(1).Shrink(0).Background(colorsFor(c.Theme().Dark).hairline)
 }
 
 func (a *island) settingsView(c *ui.Context) {
@@ -274,10 +273,10 @@ func (a *island) mediaSettings(c *ui.Context) bool {
 				changed = true
 			}
 		})
-		ui.Column(c.Key("card-preview-area")).FillWidth().Padding(0, 16, cardPreviewGap).Children(func() {
-			ui.Column(c.Key("card-preview")).FillWidth().Padding(cardPreviewInset).
-				Radius(16).Background(colorsFor(c.Theme().Dark).mediaPreview).
-				Border(0.75, colorsFor(c.Theme().Dark).hairline).Label("音乐卡片预览").
+		ui.Column(c.Key("card-preview-area")).FillWidth().Padding(8, 0, cardPreviewGap).Children(func() {
+			ui.Column(c.Key("card-preview")).FillWidth().
+				Radius(12).Background(colorsFor(c.Theme().Dark).mediaPreview).
+				Border(1, colorsFor(c.Theme().Dark).hairline).Clip().Label("音乐卡片预览").
 				Children(func() { a.mediaCardPreview(c) })
 		})
 	})

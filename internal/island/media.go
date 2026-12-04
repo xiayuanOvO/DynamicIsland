@@ -397,21 +397,21 @@ func paintMediaAmbientGlow(c *ui.Context, el ui.Element, artworkColor ui.Color, 
 	if artworkColor.A == 0 {
 		return
 	}
-	alpha := float32(0.13)
+	alpha := float32(0.055)
 	if c.Theme().Dark {
-		alpha = 0.22
+		alpha = 0.095
 	}
 	glow := artworkColor.Alpha(alpha)
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
-		p.Clip(r, widgetCardRadius, func() {
+		p.Clip(r, 0, func() {
 			p.FillRadialGradient(r, ui.RadialGradient{
 				Center: center,
-				Radius: max(r.W, r.H) * 0.85,
+				Radius: max(r.W, r.H) * 0.72,
 				Stops: []ui.GradientStop{
 					{Color: glow, At: 0},
 					{Color: ui.Transparent, At: 1},
 				},
-			}, widgetCardRadius)
+			}, 0)
 		})
 	})
 }
@@ -717,13 +717,11 @@ func (s appSettings) renderMediaCardWithHeight(c *ui.Context, m *islandMedia, ex
 	}
 	compactPreview := control == nil && !large
 	controls := func() {
-		colors := colorsFor(c.Theme().Dark)
-		btnSize, playSize, pillPadV, pillPadH := float32(28), float32(34), float32(3), float32(6)
+		btnSize, playSize := float32(30), float32(36)
 		if compactPreview {
-			btnSize, playSize, pillPadV, pillPadH = 24, 28, 2, 4
+			btnSize, playSize = 26, 30
 		}
-		ui.Row(c.Key("transport-pill")).Shrink(0).Padding(pillPadV, pillPadH).Gap(4).Radius(20).
-			Background(colors.pillBg).Border(0.75, colors.pillBorder).AlignItems(ui.Center).Children(func() {
+		ui.Row(c.Key("transport-pill")).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
 			if iconButton(c.Key("previous"), previousIcon, "上一首").Size(btnSize, btnSize).Radius(btnSize/2).Disabled(!track.Previous || m.action != "").Clicked() && control != nil {
 				control(nowplaying.Previous, 0)
 			}
@@ -786,9 +784,9 @@ func (s appSettings) renderMediaCardWithHeight(c *ui.Context, m *islandMedia, ex
 		})
 	}
 	card := styleWidgetCard(c, ui.Row(c.Key("media")).FillWidth().Height(height).Shrink(0).IgnoreInput(control == nil).
-		Padding(14, 16).Gap(16).AlignItems(ui.Center)).Label("媒体卡片")
+		Padding(16, 22).Gap(18).AlignItems(ui.Center)).Label("媒体卡片")
 	paintMediaAmbientGlow(c, card, m.artworkColor, ui.Point{X: 0.14, Y: 0.50})
-	coverSize := min(float32(104), height-28)
+	coverSize := min(float32(98), height-32)
 	if compactPreview {
 		coverSize = 68
 	} else if large {

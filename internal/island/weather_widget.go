@@ -30,27 +30,31 @@ func (a *island) openWeather() {
 	a.showPanel()
 }
 
+func weatherSurfaceIcon(c *ui.Context, icon *ui.SVG) *ui.SVG {
+	if c.Theme().Dark {
+		return weatherCardIcon(icon)
+	}
+	return icon
+}
+
 func (a *island) weatherCardInSlot(c *ui.Context, slot panelWidgetSlot, progress, opacity float32) ui.Element {
 	previewW, previewH := slot.rect.W, slot.rect.H
 	width := previewW + (panelBodyWidth-previewW)*progress
 	height := previewH + (weatherDetailHeight-previewH)*progress
-	topColor, bottomColor := weatherCardColors(a.idle.weather.icon, c.Theme().Dark)
+	colors := colorsFor(c.Theme().Dark)
 
-	surface := ui.Box(c.Key("weather-surface")).Size(width, height).Shrink(0).Radius(widgetCardRadius).Clip().
-		Gradient(topColor, bottomColor, 165).Border(0.75, white.Alpha(0.24)).
-		InsetShadow(0, 1, 0, 0, white.Alpha(0.30)).
+	surface := ui.Box(c.Key("weather-surface")).Size(width, height).Shrink(0).Clip().
 		Label("天气卡片").Opacity(opacity).
 		IgnoreInput(a.todos.open || a.clipboard.open || opacity < panelCardInputStart)
-	paintWeatherAtmosphere(surface, a.idle.weather.icon)
 	surface.Children(func() {
 		if progress < panelCardPreviewEnd {
 			dragging := a.widgetDrag.active() || a.editingWidgets
 			previewOpacity := 1 - animationPhase(progress, 0, panelCardPreviewEnd)
 			trigger := ui.ButtonBase(c.Key("weather-card")).Absolute().Top(0).Left(0).Size(previewW, previewH).
-				Radius(widgetCardRadius).Cursor(ui.CursorPointer).Label("查看天气详情").
+				Cursor(ui.CursorPointer).Label("查看天气详情").
 				Opacity(previewOpacity).IgnoreInput(a.idle.weatherOpen || dragging)
 			if trigger.Hovered() && !dragging {
-				trigger.Background(white.Alpha(0.08))
+				trigger.Background(colors.cardHover)
 			}
 			trigger.Children(func() {
 				a.weatherPreviewContent(c, slot.size, previewW, previewH)
@@ -102,13 +106,8 @@ func paintWeatherAtmosphere(el ui.Element, icon *ui.SVG) {
 }
 
 func (a *island) weatherWidget(c *ui.Context, size widgetSize, width, height float32) {
-	topColor, bottomColor := weatherCardColors(a.idle.weather.icon, c.Theme().Dark)
-	card := ui.Box(c.Key("weather-card")).Size(width, height).Shrink(0).Radius(widgetCardRadius).Clip().
-		Gradient(topColor, bottomColor, 165).Border(0.75, white.Alpha(0.24)).
-		InsetShadow(0, 1, 0, 0, white.Alpha(0.30)).
-		Label("天气卡片")
-	paintWeatherAtmosphere(card, a.idle.weather.icon)
-	card.Children(func() {
+	ui.Box(c.Key("weather-card")).Size(width, height).Shrink(0).Clip().
+		Label("天气卡片").Children(func() {
 		a.weatherPreviewContent(c, size, width, height)
 	})
 }
@@ -329,46 +328,51 @@ func (a *island) weatherSmallContent(c *ui.Context, width, height float32) {
 	cityName, located := a.weatherLocationLabel()
 	high, low, hasRange := a.weatherTodayRange(now)
 	slots := a.weatherHourlySlots(now, 4)
+	text := c.Theme().Text
+	mutedText := c.Theme().TextMuted
+	colors := colorsFor(c.Theme().Dark)
 
 	card := ui.Column(c.Key("weather-small")).Size(width, height).Shrink(0).
-		Padding(11, 14).Justify(ui.SpaceBetween)
+		Padding(14, 22, 12).Justify(ui.SpaceBetween)
 	card.Children(func() {
 		ui.Row(c.Key("weather-small-top")).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Column(c.Key("weather-left")).Gap(1).Children(func() {
+			ui.Column(c.Key("weather-left")).Gap(2).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-					ui.Text(c, cityName).SingleLine().Ellipsis("…").FontSize(12.5).FontWeight(650).TextColor(white)
+					ui.Text(c, cityName).SingleLine().Ellipsis("…").FontSize(12).FontWeight(650).TextColor(mutedText)
 					if located {
-						ui.Icon(c, locationArrowIcon).Size(10, 10).Shrink(0).TextColor(white.Alpha(0.90))
+						ui.Icon(c, locationArrowIcon).Size(9.5, 9.5).Shrink(0).TextColor(c.Theme().Accent)
 					}
 				})
 				ui.Text(c, fmt.Sprintf("%d°", w.temperature)).FontSize(34).FontWeight(300).FontFeatures("tnum").
-					SingleLine().TextColor(white)
+					SingleLine().TextColor(text)
 			})
 			ui.Box(c).Grow(1)
-			ui.Column(c.Key("weather-right")).AlignItems(ui.End).Gap(3).Children(func() {
+			ui.Column(c.Key("weather-right")).AlignItems(ui.End).Gap(4).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
 					if w.icon != nil {
-						ui.Image(c, weatherCardIcon(w.icon)).Size(19, 19).Shrink(0).Fit(ui.Contain)
+						ui.Image(c, weatherSurfaceIcon(c, w.icon)).Size(20, 20).Shrink(0).Fit(ui.Contain)
 					}
-					ui.Text(c, w.condition).SingleLine().FontSize(12).FontWeight(600).TextColor(white.Alpha(0.96))
+					ui.Text(c, w.condition).SingleLine().FontSize(12.5).FontWeight(600).TextColor(text)
 				})
 				if hasRange {
 					ui.Text(c, fmt.Sprintf("最高%d° 最低%d°", high, low)).SingleLine().
-						FontSize(10.5).FontWeight(500).FontFeatures("tnum").TextColor(white.Alpha(0.86))
+						FontSize(10.5).FontWeight(500).FontFeatures("tnum").TextColor(mutedText)
 				}
 			})
 		})
 		if len(slots) > 0 {
-			ui.Row(c.Key("weather-small-hourly")).FillWidth().Height(46).Shrink(0).Padding(0, 8).Radius(11).
-				Background(white.Alpha(0.11)).Border(0.75, white.Alpha(0.14)).
+			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(colors.hairline)
+			ui.Row(c.Key("weather-small-hourly")).FillWidth().Height(40).Shrink(0).
 				Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
 				for i, slot := range slots {
-					ui.Column(c.Key(i)).Width(52).Shrink(0).Gap(2).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						ui.Text(c, slot.label).SingleLine().FontSize(9.5).FontWeight(550).FontFeatures("tnum").TextColor(white.Alpha(0.80))
-						if slot.icon != nil {
-							ui.Image(c, weatherCardIcon(slot.icon)).Size(14, 14).Shrink(0).Fit(ui.Contain)
-						}
-						ui.Text(c, slot.temp).SingleLine().FontSize(10.5).FontWeight(650).FontFeatures("tnum").TextColor(white)
+					ui.Column(c.Key(i)).Width(54).Shrink(0).Gap(2).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+						ui.Text(c, slot.label).SingleLine().FontSize(9.5).FontWeight(500).FontFeatures("tnum").TextColor(mutedText)
+						ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
+							if slot.icon != nil {
+								ui.Image(c, weatherSurfaceIcon(c, slot.icon)).Size(13, 13).Shrink(0).Fit(ui.Contain)
+							}
+							ui.Text(c, slot.temp).SingleLine().FontSize(11).FontWeight(650).FontFeatures("tnum").TextColor(text)
+						})
 					})
 				}
 			})
@@ -380,29 +384,31 @@ func (a *island) weatherHeader(c *ui.Context) {
 	w := a.idle.weather
 	cityName, located := a.weatherLocationLabel()
 	high, low, hasRange := a.weatherTodayRange(c.Now())
+	text := c.Theme().Text
+	mutedText := c.Theme().TextMuted
 
 	ui.Row(c.Key("weather-header")).FillWidth().Height(52).Shrink(0).AlignItems(ui.Center).Children(func() {
 		ui.Column(c.Key("weather-left")).Gap(1).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-				ui.Text(c, cityName).SingleLine().Ellipsis("…").FontSize(13).FontWeight(650).TextColor(white)
+				ui.Text(c, cityName).SingleLine().Ellipsis("…").FontSize(12.5).FontWeight(650).TextColor(mutedText)
 				if located {
-					ui.Icon(c, locationArrowIcon).Size(11, 11).Shrink(0).TextColor(white.Alpha(0.92))
+					ui.Icon(c, locationArrowIcon).Size(10, 10).Shrink(0).TextColor(c.Theme().Accent)
 				}
 			})
-			ui.Text(c, fmt.Sprintf("%d°", w.temperature)).FontSize(30).FontWeight(350).FontFeatures("tnum").
-				SingleLine().TextColor(white)
+			ui.Text(c, fmt.Sprintf("%d°", w.temperature)).FontSize(32).FontWeight(300).FontFeatures("tnum").
+				SingleLine().TextColor(text)
 		})
 		ui.Box(c).Grow(1)
 		ui.Column(c.Key("weather-right")).AlignItems(ui.End).Gap(2).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
 				if w.icon != nil {
-					ui.Image(c, weatherCardIcon(w.icon)).Size(18, 18).Shrink(0).Fit(ui.Contain)
+					ui.Image(c, weatherSurfaceIcon(c, w.icon)).Size(19, 19).Shrink(0).Fit(ui.Contain)
 				}
-				ui.Text(c, w.condition).SingleLine().FontSize(12).FontWeight(550).TextColor(white.Alpha(0.95))
+				ui.Text(c, w.condition).SingleLine().FontSize(12.5).FontWeight(600).TextColor(text)
 			})
 			if hasRange {
 				ui.Text(c, fmt.Sprintf("最高%d° 最低%d°", high, low)).SingleLine().
-					FontSize(11.5).FontWeight(500).FontFeatures("tnum").TextColor(white.Alpha(0.9))
+					FontSize(11).FontWeight(500).FontFeatures("tnum").TextColor(mutedText)
 			}
 		})
 	})
@@ -412,14 +418,16 @@ func (a *island) weatherHourlyRow(c *ui.Context, slots []weatherSlotItem) {
 	if len(slots) == 0 {
 		return
 	}
+	text := c.Theme().Text
+	mutedText := c.Theme().TextMuted
 	ui.Row(c.Key("weather-hourly")).FillWidth().Height(46).Shrink(0).Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
 		for i, slot := range slots {
-			ui.Column(c.Key(i)).Width(52).Shrink(0).Gap(3).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				ui.Text(c, slot.label).SingleLine().FontSize(10.5).FontWeight(550).FontFeatures("tnum").TextColor(white.Alpha(0.8))
+			ui.Column(c.Key(i)).Width(54).Shrink(0).Gap(3).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+				ui.Text(c, slot.label).SingleLine().FontSize(10.5).FontWeight(500).FontFeatures("tnum").TextColor(mutedText)
 				if slot.icon != nil {
-					ui.Image(c, weatherCardIcon(slot.icon)).Size(17, 17).Shrink(0).Fit(ui.Contain)
+					ui.Image(c, weatherSurfaceIcon(c, slot.icon)).Size(16, 16).Shrink(0).Fit(ui.Contain)
 				}
-				ui.Text(c, slot.temp).SingleLine().FontSize(11.5).FontWeight(600).FontFeatures("tnum").TextColor(white)
+				ui.Text(c, slot.temp).SingleLine().FontSize(11.5).FontWeight(650).FontFeatures("tnum").TextColor(text)
 			})
 		}
 	})
@@ -429,10 +437,11 @@ func (a *island) weatherMediumContent(c *ui.Context, width, height float32) {
 	slots := a.weatherHourlySlots(c.Now(), 6)
 
 	card := ui.Column(c.Key("weather-medium")).Size(width, height).Shrink(0).
-		Padding(9, 14).Justify(ui.SpaceBetween)
+		Padding(12, 22).Justify(ui.SpaceBetween)
 	card.Children(func() {
 		a.weatherHeader(c)
 		if len(slots) > 0 {
+			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(colorsFor(c.Theme().Dark).hairline)
 			a.weatherHourlyRow(c, slots)
 		}
 	})
@@ -447,6 +456,8 @@ func (a *island) weatherDailyRow(c *ui.Context, day weatherCacheDay, now time.Ti
 	startFrac := float32(lo-minAll) / float32(tempSpan)
 	endFrac := float32(hi-minAll) / float32(tempSpan)
 	icon := weatherIconForSource(a.idle.cache.Source, day.Code, day.Condition)
+	text := c.Theme().Text
+	mutedText := c.Theme().TextMuted
 	rowH := float32(24)
 	gap := float32(10)
 	if showDate {
@@ -455,18 +466,18 @@ func (a *island) weatherDailyRow(c *ui.Context, day weatherCacheDay, now time.Ti
 	}
 	ui.Row(c.Key(day.Date)).FillWidth().Height(rowH).Shrink(0).Gap(gap).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, weatherWeekdayLabel(day.Date, now)).Width(34).Shrink(0).SingleLine().
-			FontSize(12).FontWeight(600).TextColor(white)
+			FontSize(12).FontWeight(600).TextColor(text)
 		if showDate {
 			ui.Text(c, weatherShortDate(day.Date, now.Location())).Width(36).Shrink(0).SingleLine().
-				FontSize(10.5).FontWeight(500).FontFeatures("tnum").TextColor(white.Alpha(0.72))
+				FontSize(10.5).FontWeight(500).FontFeatures("tnum").TextColor(mutedText)
 		}
 		if icon != nil {
-			ui.Image(c, weatherCardIcon(icon)).Size(17, 17).Shrink(0).Fit(ui.Contain)
+			ui.Image(c, weatherSurfaceIcon(c, icon)).Size(16, 16).Shrink(0).Fit(ui.Contain)
 		}
 		ui.Text(c, fmt.Sprintf("%d°", lo)).Width(28).Shrink(0).TextAlign(ui.End).SingleLine().
-			FontSize(11.5).FontWeight(550).FontFeatures("tnum").TextColor(white.Alpha(0.76))
-		ui.Box(c).Grow(1).Height(5).Draw(func(p *ui.Painter, r ui.Rect) {
-			p.Fill(r, white.Alpha(0.18), 2.5)
+			FontSize(11.5).FontWeight(550).FontFeatures("tnum").TextColor(mutedText)
+		ui.Box(c).Grow(1).Height(4).Draw(func(p *ui.Painter, r ui.Rect) {
+			p.Fill(r, text.Alpha(0.12), 2)
 			bx := r.X + r.W*startFrac
 			bw := max(7, r.W*(endFrac-startFrac))
 			if bx+bw > r.X+r.W {
@@ -476,14 +487,14 @@ func (a *island) weatherDailyRow(c *ui.Context, day weatherCacheDay, now time.Ti
 			p.FillGradient(barRect, ui.LinearGradient{
 				Angle: 90,
 				Stops: []ui.GradientStop{
-					{Color: ui.RGB(110, 198, 255), At: 0},
-					{Color: ui.RGB(255, 212, 102), At: 0.55},
-					{Color: ui.RGB(255, 142, 92), At: 1},
+					{Color: ui.RGB(90, 182, 245), At: 0},
+					{Color: ui.RGB(245, 196, 78), At: 0.55},
+					{Color: ui.RGB(240, 114, 72), At: 1},
 				},
-			}, 2.5)
+			}, 2)
 		})
 		ui.Text(c, fmt.Sprintf("%d°", hi)).Width(28).Shrink(0).TextAlign(ui.End).SingleLine().
-			FontSize(11.5).FontWeight(600).FontFeatures("tnum").TextColor(white)
+			FontSize(11.5).FontWeight(650).FontFeatures("tnum").TextColor(text)
 	})
 }
 
@@ -494,14 +505,15 @@ func (a *island) weatherLargeContent(c *ui.Context, width, height float32) {
 	minAll, tempSpan := weatherDaysTempBounds(days)
 
 	card := ui.Column(c.Key("weather-large")).Size(width, height).Shrink(0).
-		Padding(10, 14).Gap(6)
+		Padding(14, 22).Gap(8)
 	card.Children(func() {
 		a.weatherHeader(c)
 		if len(slots) > 0 {
+			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(colorsFor(c.Theme().Dark).hairline)
 			a.weatherHourlyRow(c, slots)
 		}
 		if len(days) > 0 {
-			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(white.Alpha(0.18))
+			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(colorsFor(c.Theme().Dark).hairline)
 			ui.Column(c.Key("weather-daily")).FillWidth().Grow(1).Justify(ui.SpaceAround).Children(func() {
 				for _, day := range days {
 					a.weatherDailyRow(c, day, now, minAll, tempSpan, false)
@@ -521,6 +533,9 @@ func (a *island) weatherDetailView(c *ui.Context) {
 	slots := a.weatherHourlySlots(now, 26)
 	days := a.weatherUpcomingDays(now, 14)
 	minAll, tempSpan := weatherDaysTempBounds(days)
+	text := c.Theme().Text
+	mutedText := c.Theme().TextMuted
+	colors := colorsFor(c.Theme().Dark)
 
 	var metrics []string
 	if cur.HasFeelsLike {
@@ -533,54 +548,46 @@ func (a *island) weatherDetailView(c *ui.Context) {
 		metrics = append(metrics, fmt.Sprintf("风速 %d km/h", cur.WindSpeed))
 	}
 
-	ui.Column(c.Key("weather-detail-body")).Fill().Padding(12, 14).Gap(8).Children(func() {
+	ui.Column(c.Key("weather-detail-body")).Fill().Padding(16, 22).Gap(10).Children(func() {
 		ui.Row(c.Key("weather-detail-bar")).FillWidth().Height(26).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
-			backBtn := ui.ButtonBase(c.Key("back")).Size(26, 26).Shrink(0).Radius(8).Center().
-				TextColor(white.Alpha(0.9)).Cursor(ui.CursorPointer).Label("返回岛面板")
-			if backBtn.Hovered() {
-				backBtn.Background(white.Alpha(0.16)).TextColor(white)
-			}
-			backBtn.Children(func() {
-				ui.Icon(c, backIcon).Size(15, 15)
-			})
-			if backBtn.Clicked() {
+			if iconButton(c.Key("back"), backIcon, "返回岛面板").Clicked() {
 				a.idle.weatherOpen = false
 			}
 			ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-				ui.Text(c, cityName).SingleLine().Ellipsis("…").FontSize(14).FontWeight(650).TextColor(white)
+				ui.Text(c, cityName).SingleLine().Ellipsis("…").FontSize(14).FontWeight(650).TextColor(text)
 				if located {
-					ui.Icon(c, locationArrowIcon).Size(11, 11).Shrink(0).TextColor(white.Alpha(0.92))
+					ui.Icon(c, locationArrowIcon).Size(10.5, 10.5).Shrink(0).TextColor(c.Theme().Accent)
 				}
 			})
 			ui.Box(c).Grow(1)
 			if hasRange {
 				ui.Text(c, fmt.Sprintf("最高%d° 最低%d°", high, low)).SingleLine().
-					FontSize(11.5).FontWeight(500).FontFeatures("tnum").TextColor(white.Alpha(0.88))
+					FontSize(11.5).FontWeight(500).FontFeatures("tnum").TextColor(mutedText)
 			}
 		})
 
-		ui.Row(c.Key("weather-detail-hero")).FillWidth().Height(42).Shrink(0).AlignItems(ui.Center).Gap(10).Children(func() {
-			ui.Text(c, fmt.Sprintf("%d°", w.temperature)).FontSize(36).FontWeight(350).FontFeatures("tnum").
-				SingleLine().TextColor(white)
-			ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
+		ui.Row(c.Key("weather-detail-hero")).FillWidth().Height(44).Shrink(0).AlignItems(ui.Center).Gap(12).Children(func() {
+			ui.Text(c, fmt.Sprintf("%d°", w.temperature)).FontSize(38).FontWeight(300).FontFeatures("tnum").
+				SingleLine().TextColor(text)
+			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 				if w.icon != nil {
-					ui.Image(c, weatherCardIcon(w.icon)).Size(22, 22).Shrink(0).Fit(ui.Contain)
+					ui.Image(c, weatherSurfaceIcon(c, w.icon)).Size(22, 22).Shrink(0).Fit(ui.Contain)
 				}
-				ui.Text(c, w.condition).SingleLine().FontSize(13).FontWeight(550).TextColor(white.Alpha(0.95))
+				ui.Text(c, w.condition).SingleLine().FontSize(13.5).FontWeight(600).TextColor(text)
 			})
 			ui.Box(c).Grow(1)
 			if sunrise != "" || sunset != "" {
 				ui.Column(c.Key("weather-sun-times")).AlignItems(ui.End).Gap(2).Children(func() {
 					if sunrise != "" {
 						ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-							ui.Image(c, weatherCardIcon(sunriseIcon)).Size(13, 13).Shrink(0).Fit(ui.Contain)
-							ui.Text(c, sunrise).SingleLine().FontSize(11).FontWeight(500).FontFeatures("tnum").TextColor(white.Alpha(0.88))
+							ui.Image(c, weatherSurfaceIcon(c, sunriseIcon)).Size(13, 13).Shrink(0).Fit(ui.Contain)
+							ui.Text(c, sunrise).SingleLine().FontSize(11).FontWeight(500).FontFeatures("tnum").TextColor(mutedText)
 						})
 					}
 					if sunset != "" {
 						ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-							ui.Image(c, weatherCardIcon(sunsetIcon)).Size(13, 13).Shrink(0).Fit(ui.Contain)
-							ui.Text(c, sunset).SingleLine().FontSize(11).FontWeight(500).FontFeatures("tnum").TextColor(white.Alpha(0.88))
+							ui.Image(c, weatherSurfaceIcon(c, sunsetIcon)).Size(13, 13).Shrink(0).Fit(ui.Contain)
+							ui.Text(c, sunset).SingleLine().FontSize(11).FontWeight(500).FontFeatures("tnum").TextColor(mutedText)
 						})
 					}
 				})
@@ -588,43 +595,36 @@ func (a *island) weatherDetailView(c *ui.Context) {
 		})
 
 		if len(metrics) > 0 {
-			ui.Row(c.Key("weather-metrics")).FillWidth().Height(26).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
-				for i, text := range metrics {
-					ui.Row(c.Key(i)).Height(24).Shrink(0).Padding(0, 10).Radius(8).
-						Background(white.Alpha(0.13)).Border(0.75, white.Alpha(0.14)).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, text).SingleLine().FontSize(11).FontWeight(550).FontFeatures("tnum").TextColor(white.Alpha(0.95))
-					})
+			ui.Row(c.Key("weather-metrics")).FillWidth().Height(20).Shrink(0).Gap(14).AlignItems(ui.Center).Children(func() {
+				for i, metric := range metrics {
+					ui.Text(c.Key(i), metric).SingleLine().FontSize(11.5).FontWeight(500).FontFeatures("tnum").TextColor(mutedText)
 				}
 			})
 		}
 
 		if len(slots) > 0 {
-			ui.Column(c.Key("weather-detail-hourly-box")).FillWidth().Shrink(0).Padding(4, 6).Radius(12).
-				Background(white.Alpha(0.10)).Border(0.75, white.Alpha(0.14)).Children(func() {
-				ui.ScrollHorizontal(c.Key("weather-detail-hourly")).FillWidth().Height(54).Shrink(0).
-					Scrollbars(false).AlignItems(ui.Center).Gap(4).Children(func() {
-					for i, slot := range slots {
-						ui.Column(c.Key(i)).Width(48).Shrink(0).Gap(3).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-							ui.Text(c, slot.label).SingleLine().FontSize(10.5).FontWeight(550).FontFeatures("tnum").TextColor(white.Alpha(0.82))
-							if slot.icon != nil {
-								ui.Image(c, weatherCardIcon(slot.icon)).Size(18, 18).Shrink(0).Fit(ui.Contain)
-							}
-							ui.Text(c, slot.temp).SingleLine().FontSize(11.5).FontWeight(600).FontFeatures("tnum").TextColor(white)
-						})
-					}
-				})
+			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(colors.hairline)
+			ui.ScrollHorizontal(c.Key("weather-detail-hourly")).FillWidth().Height(54).Shrink(0).
+				Scrollbars(false).AlignItems(ui.Center).Gap(6).Children(func() {
+				for i, slot := range slots {
+					ui.Column(c.Key(i)).Width(50).Shrink(0).Gap(3).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+						ui.Text(c, slot.label).SingleLine().FontSize(10.5).FontWeight(500).FontFeatures("tnum").TextColor(mutedText)
+						if slot.icon != nil {
+							ui.Image(c, weatherSurfaceIcon(c, slot.icon)).Size(17, 17).Shrink(0).Fit(ui.Contain)
+						}
+						ui.Text(c, slot.temp).SingleLine().FontSize(11.5).FontWeight(650).FontFeatures("tnum").TextColor(text)
+					})
+				}
 			})
 		}
 
 		if len(days) > 0 {
-			ui.Column(c.Key("weather-detail-daily-box")).FillWidth().Grow(1).MinHeight(0).Padding(6, 10).Radius(12).
-				Background(white.Alpha(0.10)).Border(0.75, white.Alpha(0.14)).Children(func() {
-				ui.Scroll(c.Key("weather-detail-daily")).FillWidth().Grow(1).MinHeight(0).
-					Scrollbars(false).Gap(2).Children(func() {
-					for _, day := range days {
-						a.weatherDailyRow(c, day, now, minAll, tempSpan, true)
-					}
-				})
+			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(colors.hairline)
+			ui.Scroll(c.Key("weather-detail-daily")).FillWidth().Grow(1).MinHeight(0).
+				Scrollbars(false).Gap(2).Children(func() {
+				for _, day := range days {
+					a.weatherDailyRow(c, day, now, minAll, tempSpan, true)
+				}
 			})
 		}
 	})
