@@ -110,11 +110,11 @@ func (a *island) appLogSettings(c *ui.Context) {
 		if a.showLogs {
 			toggleLabel = "收起日志"
 		}
-		if ui.Button(c.Key("toggle-logs"), toggleLabel).Height(34).FontSize(12).Clicked() {
+		if ui.Button(c.Key("toggle-logs"), toggleLabel).Height(settingsControlHeight).FontSize(12).Clicked() {
 			a.showLogs = !a.showLogs
 			a.logClearErr = ""
 		}
-		if ui.Button(c.Key("clear-logs"), "清理日志").Height(34).FontSize(12).Disabled(count == 0).Clicked() {
+		if ui.Button(c.Key("clear-logs"), "清理日志").Height(settingsControlHeight).FontSize(12).Disabled(count == 0).Clicked() {
 			if err := appLogs.clear(); err != nil {
 				a.logClearErr = "清理日志失败"
 			} else {
@@ -129,8 +129,12 @@ func (a *island) appLogSettings(c *ui.Context) {
 		if content == "" {
 			content = "暂无日志"
 		}
-		ui.Scroll(c.Key("app-log-scroll")).FillWidth().Height(160).Padding(10, 14).Children(func() {
-			ui.Text(c, content).FillWidth().FontSize(11).TextColor(c.Theme().TextMuted)
+		colors := colorsFor(c.Theme().Dark)
+		ui.Column(c).FillWidth().Padding(10, settingsCardPadX, 12).Children(func() {
+			ui.Scroll(c.Key("app-log-scroll")).FillWidth().Height(156).Radius(8).
+				Background(colors.mediaPreview).Border(1, colors.hairline).Padding(10, 12).Children(func() {
+				ui.Text(c, content).FillWidth().FontSize(11).TextColor(c.Theme().TextMuted)
+			})
 		})
 	}
 }

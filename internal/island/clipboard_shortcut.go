@@ -213,8 +213,11 @@ func shortcutSettingsRow(c *ui.Context, rowKey, title, buttonKey, ariaPrefix, cu
 		if *editing {
 			label = "按下快捷键…"
 		}
-		button := ui.Button(c.Key(buttonKey), label).Height(36).FontSize(12).
+		button := ui.Button(c.Key(buttonKey), label).Height(settingsControlHeight).FontSize(12).
 			Label(ariaPrefix + " " + label)
+		if *editing {
+			button.Border(1.5, c.Theme().Accent)
+		}
 		if button.FocusLeft() {
 			*editing, *problem = false, ""
 		}

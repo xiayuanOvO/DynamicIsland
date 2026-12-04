@@ -251,7 +251,7 @@ func (a *island) updateControl(c *ui.Context) {
 			label = "正在安装更新"
 		}
 		rotating := checking && !c.Preferences().ReduceMotion
-		ui.Box(c.Key("update-progress")).Size(80, 40).Shrink(0).Role(ui.RoleProgress).
+		ui.Box(c.Key("update-progress")).Size(76, settingsControlHeight).Shrink(0).Role(ui.RoleProgress).
 			Label(label).Range(0, 100, value).Draw(func(p *ui.Painter, r ui.Rect) {
 			const radius, stroke = 8.5, 2.5
 			cx, cy := r.X+r.W/2, r.Y+r.H/2
@@ -280,11 +280,11 @@ func (a *island) updateControl(c *ui.Context) {
 	case u.phase == updateLatest:
 		ui.Text(c, "已是最新版本").FontSize(12).TextColor(c.Theme().Text)
 	case u.phase == updateReady:
-		if ui.Button(c.Key("restart-for-update"), "重启应用").Height(40).FontSize(12).Clicked() {
+		if ui.Button(c.Key("restart-for-update"), "重启应用").Height(settingsControlHeight).FontSize(12).Clicked() {
 			mygo.App.Relaunch()
 		}
 	default:
-		if ui.Button(c.Key("check-for-updates"), "检查更新").Height(40).FontSize(12).Clicked() {
+		if ui.Button(c.Key("check-for-updates"), "检查更新").Height(settingsControlHeight).FontSize(12).Clicked() {
 			a.checkForUpdates(true)
 		}
 	}

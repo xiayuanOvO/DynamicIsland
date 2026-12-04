@@ -12,25 +12,25 @@ const (
 )
 
 const (
-	settingsBackgroundLight = "#f6f5f1"
-	settingsBackgroundDark  = "#0d0e11"
+	settingsBackgroundLight = "#f5f6f8"
+	settingsBackgroundDark  = "#111317"
 )
 
 var (
-	ink    = ui.Hex("#141518")
-	muted  = ui.Hex("#71747d")
-	accent = ui.Hex("#e04a2b")
+	ink    = ui.Hex("#111318")
+	muted  = ui.Hex("#64748b")
+	accent = ui.Hex("#0071e3")
 	white  = ui.RGB(255, 255, 255)
 )
 
 func islandTheme(dark bool) *ui.Theme {
 	if dark {
 		t := ui.DarkTheme()
-		t.Text, t.TextMuted, t.Accent = ui.Hex("#f3f4f6"), ui.Hex("#7d8290"), ui.Hex("#ff5c39")
-		t.AccentHover, t.AccentPressed, t.AccentText = ui.Hex("#ff7456"), ui.Hex("#e54624"), white
+		t.Text, t.TextMuted, t.Accent = ui.Hex("#f1f5f9"), ui.Hex("#8b95a7"), ui.Hex("#3b82f6")
+		t.AccentHover, t.AccentPressed, t.AccentText = ui.Hex("#60a5fa"), ui.Hex("#2563eb"), white
 		t.InactiveAccent = t.Accent
-		t.Surface, t.SurfaceHover, t.SurfacePressed = ui.Hex("#17191f"), ui.Hex("#20232b"), ui.Hex("#2a2e39")
-		t.Border, t.Focus, t.Selection = ui.Hex("#252831"), t.Accent.Alpha(0.55), t.Accent.Alpha(0.24)
+		t.Surface, t.SurfaceHover, t.SurfacePressed = ui.Hex("#191c23"), ui.Hex("#232732"), ui.Hex("#2e3443")
+		t.Border, t.Focus, t.Selection = ui.Hex("#262b36"), t.Accent.Alpha(0.55), t.Accent.Alpha(0.24)
 		t.Background = ui.Transparent
 		t.Scrollbar = white.Alpha(0.16)
 		t.FontSize, t.Radius = 13, 8
@@ -38,7 +38,7 @@ func islandTheme(dark bool) *ui.Theme {
 	}
 	t := ui.LightTheme()
 	t.Text, t.TextMuted, t.Accent = ink, muted, accent
-	t.AccentHover, t.AccentPressed = ui.Hex("#c93d20"), ui.Hex("#b23318")
+	t.AccentHover, t.AccentPressed = ui.Hex("#0062c8"), ui.Hex("#0052a8")
 	t.InactiveAccent = accent
 	t.AccentText = white
 	t.Background = ui.Transparent
@@ -54,55 +54,58 @@ func islandTheme(dark bool) *ui.Theme {
 }
 
 type appearanceColors struct {
-	glass, eyes, problem, lowBattery, charging, amber ui.Color
-	sidebar, settingsCard, mediaPreview, popup        ui.Color
-	cardTop, cardBottom, cardBorder, cardHighlight    ui.Color
-	cardHover, pillBg, pillBorder, pillHover          ui.Color
-	hairline                                          ui.Color
+	glass, eyes, problem, lowBattery, charging, amber     ui.Color
+	sidebar, settingsCard, settingsCardBorder             ui.Color
+	mediaPreview, popup                                   ui.Color
+	cardTop, cardBottom, cardBorder, cardHighlight        ui.Color
+	cardHover, pillBg, pillBorder, pillHover              ui.Color
+	hairline                                              ui.Color
 }
 
 var lightColors = appearanceColors{
-	glass:         white,
-	eyes:          ui.RGB(48, 48, 48),
-	problem:       ui.Hex("#cf3a2f"),
-	lowBattery:    ui.Hex("#d92d3f"),
-	charging:      ui.Hex("#128f55"),
-	amber:         ui.Hex("#c97610"),
-	sidebar:       ui.Hex("#eeede8"),
-	settingsCard:  ui.Transparent,
-	mediaPreview:  ui.Hex("#efeee9"),
-	popup:         ui.Hex("#f6f5f1"),
-	cardTop:       ui.Transparent,
-	cardBottom:    ui.Transparent,
-	cardBorder:    ui.Transparent,
-	cardHighlight: ui.Transparent,
-	cardHover:     ink.Alpha(0.035),
-	pillBg:        ink.Alpha(0.05),
-	pillBorder:    ink.Alpha(0.09),
-	pillHover:     ink.Alpha(0.09),
-	hairline:      ink.Alpha(0.095),
+	glass:              white,
+	eyes:               ui.RGB(48, 48, 48),
+	problem:            ui.Hex("#dc2626"),
+	lowBattery:         ui.Hex("#e11d48"),
+	charging:           ui.Hex("#10b981"),
+	amber:              ui.Hex("#d97706"),
+	sidebar:            ui.Hex("#eaedf2"),
+	settingsCard:       white,
+	settingsCardBorder: ui.Hex("#0f172a").Alpha(0.08),
+	mediaPreview:       ui.Hex("#f1f3f7"),
+	popup:              ui.Hex("#ffffff"),
+	cardTop:            ui.Transparent,
+	cardBottom:         ui.Transparent,
+	cardBorder:         ui.Transparent,
+	cardHighlight:      ui.Transparent,
+	cardHover:          ink.Alpha(0.035),
+	pillBg:             ink.Alpha(0.05),
+	pillBorder:         ink.Alpha(0.09),
+	pillHover:          ink.Alpha(0.09),
+	hairline:           ui.Hex("#0f172a").Alpha(0.075),
 }
 
 var darkColors = appearanceColors{
-	glass:         ui.Hex("#1c1e26"),
-	eyes:          ui.Hex("#f5f7fb"),
-	problem:       ui.Hex("#ff6464"),
-	lowBattery:    ui.Hex("#ff5470"),
-	charging:      ui.Hex("#34d399"),
-	amber:         ui.Hex("#f5b82e"),
-	sidebar:       ui.Hex("#111217"),
-	settingsCard:  ui.Transparent,
-	mediaPreview:  ui.Hex("#13151b"),
-	popup:         ui.Hex("#111318"),
-	cardTop:       ui.Transparent,
-	cardBottom:    ui.Transparent,
-	cardBorder:    ui.Transparent,
-	cardHighlight: ui.Transparent,
-	cardHover:     white.Alpha(0.04),
-	pillBg:        white.Alpha(0.06),
-	pillBorder:    white.Alpha(0.11),
-	pillHover:     white.Alpha(0.11),
-	hairline:      white.Alpha(0.095),
+	glass:              ui.Hex("#1c1e26"),
+	eyes:               ui.Hex("#f5f7fb"),
+	problem:            ui.Hex("#f87171"),
+	lowBattery:         ui.Hex("#fb7185"),
+	charging:           ui.Hex("#34d399"),
+	amber:              ui.Hex("#fbbf24"),
+	sidebar:            ui.Hex("#161920"),
+	settingsCard:       ui.Hex("#191c23"),
+	settingsCardBorder: white.Alpha(0.08),
+	mediaPreview:       ui.Hex("#13161c"),
+	popup:              ui.Hex("#191c23"),
+	cardTop:            ui.Transparent,
+	cardBottom:         ui.Transparent,
+	cardBorder:         ui.Transparent,
+	cardHighlight:      ui.Transparent,
+	cardHover:          white.Alpha(0.04),
+	pillBg:             white.Alpha(0.06),
+	pillBorder:         white.Alpha(0.11),
+	pillHover:          white.Alpha(0.11),
+	hairline:           white.Alpha(0.075),
 }
 
 func colorsFor(dark bool) *appearanceColors {
@@ -117,14 +120,14 @@ var islandThemes = [2]*ui.Theme{islandTheme(false), islandTheme(true)}
 var settingsThemes = func() [2]*ui.Theme {
 	light, dark := *islandThemes[themeLight], *islandThemes[themeDark]
 	light.Background = ui.Hex(settingsBackgroundLight)
-	light.Surface = ink.Alpha(0.045)
-	light.SurfaceHover = ink.Alpha(0.08)
-	light.SurfacePressed = ui.Hex("#e2e0d9")
-	light.Border = ink.Alpha(0.09)
+	light.Surface = ui.Hex("#0f172a").Alpha(0.05)
+	light.SurfaceHover = ui.Hex("#0f172a").Alpha(0.085)
+	light.SurfacePressed = ui.Hex("#dfe4ec")
+	light.Border = ui.Hex("#0f172a").Alpha(0.09)
 	dark.Background = ui.Hex(settingsBackgroundDark)
-	dark.Surface = ui.Hex("#1a1c24")
-	dark.SurfaceHover = ui.Hex("#262936")
-	dark.SurfacePressed = ui.Hex("#434859")
+	dark.Surface = ui.Hex("#222630")
+	dark.SurfaceHover = ui.Hex("#2c313e")
+	dark.SurfacePressed = ui.Hex("#454c5e")
 	dark.Border = white.Alpha(0.09)
 	return [2]*ui.Theme{&light, &dark}
 }()

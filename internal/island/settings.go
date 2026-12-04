@@ -48,8 +48,8 @@ const (
 )
 
 const (
-	settingsWidth  = 584
-	settingsHeight = 520
+	settingsWidth  = 660
+	settingsHeight = 560
 )
 
 type appSettings struct {
@@ -238,8 +238,9 @@ func (a *island) openSettings() {
 		a.settingsWindow = mygo.NewWindow(mygo.WindowOptions{
 			Title: "灵动岛设置", Content: ui.View(a.settingsView),
 			Width: settingsWidth, Height: min(settingsHeight, area.Height-48), UseContentSize: true,
+			TitleBarStyle: mygo.TitleBarHiddenInset,
 			DisableResize: true, DisableMaximize: true, DisableFullScreen: true,
-			BackgroundColor: "light-dark(" + settingsBackgroundLight + ", " + settingsBackgroundDark + ")",
+			Transparent: true, Vibrancy: mygo.VibrancySidebar, BackgroundColor: "#00000000",
 		})
 		a.settingsWindow.OnClose(func(*mygo.CloseEvent) { a.saveSettings() })
 		a.settingsWindow.OnClosed(func() {

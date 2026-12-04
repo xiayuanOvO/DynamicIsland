@@ -105,7 +105,14 @@ func (a *island) idleDisplaySettings(c *ui.Context) bool {
 			c, index := row.Context, row.Index
 			item := items[index]
 			label := idleItemSpecs[item.ID].label
-			settingsRow(c).Gap(8).ContextMenu(func(menu *ui.Menu) {
+			r := ui.Row(c).FillWidth().Height(settingsRowHeight).Padding(0, settingsCardPadX).Shrink(0).Gap(8).AlignItems(ui.Center)
+			if index > 0 {
+				hairline := colorsFor(c.Theme().Dark).hairline
+				r.DrawOver(func(p *ui.Painter, rect ui.Rect) {
+					p.Fill(ui.Rect{X: rect.X + settingsCardPadX, Y: rect.Y, W: rect.W - 2*settingsCardPadX, H: 1}, hairline, 0)
+				})
+			}
+			r.ContextMenu(func(menu *ui.Menu) {
 				if menu.Item("上移").Disabled(index == 0).Chosen() {
 					edited.move(index, index-1)
 				}
@@ -115,7 +122,7 @@ func (a *island) idleDisplaySettings(c *ui.Context) bool {
 			}).Children(func() {
 				ui.Row(c).Grow(1).Height(settingsRowHeight).Gap(8).AlignItems(ui.Center).
 					Cursor(ui.CursorGrab).Children(func() {
-					ui.Icon(c, idleReorderIcon).Size(16, 16).Shrink(0).TextColor(c.Theme().TextMuted).AccessHidden(true).IgnoreInput(true)
+					ui.Icon(c, idleReorderIcon).Size(15, 15).Shrink(0).TextColor(c.Theme().TextMuted.Alpha(0.75)).AccessHidden(true).IgnoreInput(true)
 					ui.Text(c, label).FontSize(13).TextColor(c.Theme().Text).AccessHidden(true).IgnoreInput(true)
 				})
 				shown := !item.Hidden

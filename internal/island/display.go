@@ -136,7 +136,7 @@ func (a *island) displaySettings(c *ui.Context) bool {
 		const label = "显示屏幕"
 		ui.Text(c, label).Grow(1).FontSize(13).TextColor(c.Theme().Text).AccessHidden(true)
 		if ui.Select(c.Key("display-select"), &selected, options).
-			Width(settingsControlWidth).Height(34).FontSize(12).Label(label).Changed() {
+			Width(settingsControlWidth).Height(settingsControlHeight).FontSize(12).Label(label).Changed() {
 			var chosenID int64
 			for i, opt := range options {
 				if opt == selected {

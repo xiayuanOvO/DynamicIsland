@@ -848,3 +848,42 @@ func TestLyricOffsetAdjustsPersistsAndResets(t *testing.T) {
 		t.Fatalf("reset should restore 0.0s offset, got %.1f", got)
 	}
 }
+
+func TestSettingsSectionGroupingAndThemeCardClick(t *testing.T) {
+	a := island{statePath: filepath.Join(t.TempDir(), "settings.json")}
+	view := ui.NewTester(a.settingsView, settingsWidth, settingsHeight)
+
+	// Idle page groups display items, weather, and battery into distinct sections.
+	for _, heading := range []string{"显示项目", "天气", "电量"} {
+		if !view.HasText(heading) {
+			t.Fatalf("idle page missing section %q: %v", heading, view.Texts())
+		}
+	}
+
+	// Theme page supports clicking the visual appearance cards directly.
+	if err := view.Click("主题"); err != nil {
+		t.Fatal(err)
+	}
+	if err := view.Click("深色"); err != nil {
+		t.Fatal(err)
+	}
+	if a.settings.Theme != themeDark {
+		t.Fatalf("clicking 深色 card should switch to themeDark, got %d", a.settings.Theme)
+	}
+	if err := view.Click("跟随系统"); err != nil {
+		t.Fatal(err)
+	}
+	if a.settings.Theme != themeSystem {
+		t.Fatalf("clicking 跟随系统 card should switch to themeSystem, got %d", a.settings.Theme)
+	}
+
+	// App page groups general settings and about/maintenance separately.
+	if err := view.Click("应用"); err != nil {
+		t.Fatal(err)
+	}
+	for _, heading := range []string{"通用", "关于与维护"} {
+		if !view.HasText(heading) {
+			t.Fatalf("app page missing section %q: %v", heading, view.Texts())
+		}
+	}
+}

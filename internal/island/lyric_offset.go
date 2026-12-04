@@ -118,20 +118,20 @@ func (a *island) lyricOffsetSettings(c *ui.Context) {
 			}
 		})
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			if ui.Button(c.Key("lyric-offset-minus"), "-0.5s").Height(32).FontSize(12).
+			if ui.Button(c.Key("lyric-offset-minus"), "-0.5s").Height(settingsControlHeight).FontSize(12).
 				Disabled(!hasSong || offset <= -lyricOffsetMax).Label("歌词延后 0.5 秒").Clicked() {
 				a.setLyricOffset(song, offset-lyricOffsetStep)
 			}
 			label := formatLyricOffset(offset)
 			if offset != 0 && hasSong {
-				if ui.Button(c.Key("lyric-offset-reset"), label).Width(56).Height(32).FontSize(12).
+				if ui.Button(c.Key("lyric-offset-reset"), label).Width(56).Height(settingsControlHeight).FontSize(12).
 					Label("重置歌词偏移 " + label).Clicked() {
 					a.setLyricOffset(song, 0)
 				}
 			} else {
 				ui.Text(c, label).Width(56).FontSize(12).FontFeatures("tnum").TextAlign(ui.Center).TextColor(c.Theme().TextMuted)
 			}
-			if ui.Button(c.Key("lyric-offset-plus"), "+0.5s").Height(32).FontSize(12).
+			if ui.Button(c.Key("lyric-offset-plus"), "+0.5s").Height(settingsControlHeight).FontSize(12).
 				Disabled(!hasSong || offset >= lyricOffsetMax).Label("歌词提前 0.5 秒").Clicked() {
 				a.setLyricOffset(song, offset+lyricOffsetStep)
 			}

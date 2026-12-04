@@ -65,7 +65,7 @@ func (a *island) clipboardSettings(c *ui.Context) {
 		if history.loadFailed {
 			ui.Text(c, history.problem).Grow(1).FontSize(11).TextColor(colorsFor(c.Theme().Dark).problem)
 			confirm := ui.Local(row, "confirm-reset", func() bool { return false })
-			if ui.Button(c.Key("reset-history"), "清空历史…").Height(40).Clicked() {
+			if ui.Button(c.Key("reset-history"), "清空历史…").Height(settingsControlHeight).FontSize(12).Clicked() {
 				*confirm = true
 			}
 			if ui.AlertDialog(c, confirm, "清空剪贴板历史？", "", "清空历史", "取消") == 0 &&

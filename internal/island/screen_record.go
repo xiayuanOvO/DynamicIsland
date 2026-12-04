@@ -208,7 +208,7 @@ func (a *island) recordSettings(c *ui.Context) bool {
 		a.refreshRecordAudioSources()
 	}
 	changed := false
-	settingsCard(c.Key("record-settings"), func() {
+	settingsSection(c.Key("record-settings"), "录制", func() {
 		fallback := ""
 		if a.recording.hotkeyFailed {
 			fallback = "快捷键被占用"
@@ -223,7 +223,7 @@ func (a *island) recordSettings(c *ui.Context) bool {
 			selected := screenrec.ResolveAudioSource(sources, a.settings.RecordAudioID).Name
 			names := audioOptionNames(sources)
 			if ui.Select(c.Key("record-audio-select"), &selected, names).
-				Width(settingsControlWidth).Height(34).FontSize(12).Label(label).Changed() {
+				Width(settingsControlWidth).Height(settingsControlHeight).FontSize(12).Label(label).Changed() {
 				if src, ok := findAudioSourceByName(sources, selected); ok {
 					a.settings.RecordAudioID = src.ID
 					changed = true
@@ -237,7 +237,7 @@ func (a *island) recordSettings(c *ui.Context) bool {
 				ui.Text(c, "保存位置").FontSize(13).TextColor(c.Theme().Text)
 				ui.Text(c, compactPath(dir)).FontSize(11).TextColor(c.Theme().TextMuted).SingleLine().Ellipsis("…")
 			})
-			if ui.Button(c.Key("choose-record-dir"), "选择目录").Height(34).FontSize(12).Clicked() {
+			if ui.Button(c.Key("choose-record-dir"), "选择目录").Height(settingsControlHeight).FontSize(12).Clicked() {
 				choose := a.recording.chooseDirFn
 				if choose == nil {
 					choose = func(current string) string {
