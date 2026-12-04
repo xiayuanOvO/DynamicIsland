@@ -242,6 +242,13 @@ func TestScreenRecordResizeSelectionByEdgesAndCorners(t *testing.T) {
 		t.Fatalf("expected moved rect keeping size, got %+v", a.recording.selection)
 	}
 
+	// Clicking outside without dragging keeps the existing selection intact.
+	view.Press(50, 50)
+	view.Release(50, 50)
+	if a.recording.selection != (screenrec.Rect{X: 210, Y: 190, Width: 460, Height: 310}) {
+		t.Fatalf("single click outside should keep existing selection, got %+v", a.recording.selection)
+	}
+
 	// Drag outside selection to start a fresh selection.
 	view.Press(800, 500)
 	view.Move(950, 620)
