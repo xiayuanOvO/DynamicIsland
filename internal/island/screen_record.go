@@ -60,6 +60,7 @@ type screenRecordComponent struct {
 	display       mygo.Display
 	scope         int // recordScopeFull or recordScopeArea
 	recordingArea *screenrec.Rect
+	frameActive   bool
 
 	dragging   bool
 	dragMode   recordDragMode
@@ -424,23 +425,51 @@ func (a *island) closeRecordBar() {
 		a.recording.barWin = nil
 		w.Close()
 	}
+}
+
+func (a *island) closeRecordActiveUI() {
+	a.closeRecordBar()
 	a.closeRecordFrame()
+	a.recording.recordingArea = nil
+}
+
+func recordFrameBounds(display mygo.Rectangle, area screenrec.Rect) mygo.Rectangle {
+	const pad = 2
+	x1 := display.X + area.X - pad
+	y1 := display.Y + area.Y - pad
+	x2 := display.X + area.X + area.Width + pad
+	y2 := display.Y + area.Y + area.Height + pad
+	if display.Width > 0 {
+		x1 = max(display.X, x1)
+		x2 = min(display.X+display.Width, x2)
+	}
+	if display.Height > 0 {
+		y1 = max(display.Y, y1)
+		y2 = min(display.Y+display.Height, y2)
+	}
+	return mygo.Rectangle{
+		X:      x1,
+		Y:      y1,
+		Width:  max(4, x2-x1),
+		Height: max(4, y2-y1),
+	}
 }
 
 func (a *island) openRecordFrame(area screenrec.Rect) {
-	if a.win == nil || !area.Valid() {
+	if !area.Valid() {
 		return
 	}
 	a.closeRecordFrame()
 	r := &a.recording
-	const pad = 2
-	pos := mygo.Point{
-		X: r.display.Bounds.X + area.X - pad,
-		Y: r.display.Bounds.Y + area.Y - pad,
+	r.frameActive = true
+	if a.win == nil {
+		return
 	}
+	bounds := recordFrameBounds(r.display.Bounds, area)
+	pos := mygo.Point{X: bounds.X, Y: bounds.Y}
 	r.frameWin = mygo.NewWindow(mygo.WindowOptions{
 		Title: "录屏边框", Content: ui.View(a.recordFrameView),
-		Position: &pos, Width: area.Width + pad*2, Height: area.Height + pad*2,
+		Position: &pos, Width: bounds.Width, Height: bounds.Height,
 		Frameless: true, Transparent: true, Panel: true, AlwaysOnTop: true,
 		SkipTaskbar: true, IgnoreMouseEvents: true, DisableResize: true, DisableMove: true,
 		DisableMaximize: true, DisableMinimize: true, DisableFullScreen: true,
@@ -451,11 +480,13 @@ func (a *island) openRecordFrame(area screenrec.Rect) {
 	configureFloatingWindow(r.frameWin)
 	r.frameWin.OnClosed(func() {
 		r.frameWin = nil
+		r.frameActive = false
 	})
 	r.frameWin.ShowInactive()
 }
 
 func (a *island) closeRecordFrame() {
+	a.recording.frameActive = false
 	if a.recording.frameWin != nil {
 		w := a.recording.frameWin
 		a.recording.frameWin = nil
@@ -613,7 +644,7 @@ func (a *island) recordPrepareView(c *ui.Context) {
 			outer := ui.Rect{X: rect.X - 1, Y: rect.Y - 1, W: rect.W + 2, H: rect.H + 2}
 			p.Stroke(outer, ui.RGBA(0, 0, 0, 0.55), 0, 1)
 			p.Stroke(rect, ui.RGB(255, 255, 255), 0, 2)
-			if !(r.dragging && r.dragMode == recordDragNew) {
+			if !r.isDraggingNewSelection(int(bounds.W), int(bounds.H)) {
 				drawSelectionHandles(p, rect)
 			}
 		})
@@ -869,12 +900,30 @@ func (a *island) popupRecordAudioMenu() {
 	mygo.NewMenu(items).Popup(a.recording.toolbarWin)
 }
 
+func (r *screenRecordComponent) isDraggingNewSelection(maxW, maxH int) bool {
+	if !r.dragging || r.dragMode != recordDragNew {
+		return false
+	}
+	dx := r.dragEndX - r.dragStartX
+	dy := r.dragEndY - r.dragStartY
+	if dx*dx+dy*dy < 16 {
+		return false
+	}
+	if r.dragOrigin.Valid() {
+		next := screenrec.NormalizeFromPoints(
+			int(r.dragStartX), int(r.dragStartY),
+			int(r.dragEndX), int(r.dragEndY),
+			maxW, maxH,
+		)
+		return next.Valid()
+	}
+	return true
+}
+
 func (r *screenRecordComponent) currentSelection(maxW, maxH int) screenrec.Rect {
 	if r.dragging {
 		if r.dragMode == recordDragNew {
-			dx := r.dragEndX - r.dragStartX
-			dy := r.dragEndY - r.dragStartY
-			if dx*dx+dy*dy < 16 {
+			if !r.isDraggingNewSelection(maxW, maxH) {
 				return r.dragOrigin
 			}
 			return screenrec.NormalizeFromPoints(
@@ -1085,10 +1134,10 @@ func (a *island) startScreenRecording() {
 }
 
 func (a *island) openRecordBar() {
+	a.closeRecordBar()
 	if a.win == nil {
 		return
 	}
-	a.closeRecordBar()
 	r := &a.recording
 	const barW, barH = 176, 38
 	bottom := int(a.recordToolbarBottomInset())
@@ -1168,7 +1217,7 @@ func (a *island) watchRecordSession(sess *screenrec.Session) {
 			}
 			a.recording.session = nil
 			a.recording.phase = recordPhaseIdle
-			a.closeRecordBar()
+			a.closeRecordActiveUI()
 			if res.Err != nil {
 				log.Printf("screen record ended with error: %v", res.Err)
 				a.notifyScreenRecord("录屏失败", res.Err.Error())
@@ -1192,12 +1241,12 @@ func (a *island) stopScreenRecording() {
 	sess := r.session
 	if sess == nil {
 		r.phase = recordPhaseIdle
-		a.closeRecordBar()
+		a.closeRecordActiveUI()
 		return
 	}
 	r.session = nil
 	r.phase = recordPhaseIdle
-	a.closeRecordBar()
+	a.closeRecordActiveUI()
 
 	go func() {
 		path, err := sess.Stop()
@@ -1222,7 +1271,7 @@ func (a *island) stopScreenRecording() {
 
 func (a *island) shutdownScreenRecord() {
 	a.closeRecordOverlay()
-	a.closeRecordBar()
+	a.closeRecordActiveUI()
 	if a.recording.session != nil {
 		sess := a.recording.session
 		a.recording.session = nil

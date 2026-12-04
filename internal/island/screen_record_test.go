@@ -160,6 +160,9 @@ func TestScreenRecordPrepareFullAndAreaSelection(t *testing.T) {
 	if a.recording.phase != recordPhaseRecording {
 		t.Fatalf("expected recording phase, got %v", a.recording.phase)
 	}
+	if !a.recording.frameActive {
+		t.Fatal("expected recording frame to remain active after opening record bar")
+	}
 
 	// Trigger shortcut again to stop recording.
 	a.triggerScreenRecord()
@@ -167,6 +170,12 @@ func TestScreenRecordPrepareFullAndAreaSelection(t *testing.T) {
 	case <-stopped:
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for recording to stop")
+	}
+	if a.recording.frameActive {
+		t.Fatal("expected recording frame to close when recording stops")
+	}
+	if a.recording.recordingArea != nil {
+		t.Fatalf("expected recordingArea cleared after stop, got %+v", a.recording.recordingArea)
 	}
 	deadline = time.Now().Add(time.Second)
 	for notifiedTitle == "" && time.Now().Before(deadline) {
@@ -242,11 +251,25 @@ func TestScreenRecordResizeSelectionByEdgesAndCorners(t *testing.T) {
 		t.Fatalf("expected moved rect keeping size, got %+v", a.recording.selection)
 	}
 
-	// Clicking outside without dragging keeps the existing selection intact.
+	// Clicking or tiny micro-dragging outside keeps the existing selection visible without flickering.
+	wantSel := screenrec.Rect{X: 210, Y: 190, Width: 460, Height: 310}
 	view.Press(50, 50)
-	view.Release(50, 50)
-	if a.recording.selection != (screenrec.Rect{X: 210, Y: 190, Width: 460, Height: 310}) {
-		t.Fatalf("single click outside should keep existing selection, got %+v", a.recording.selection)
+	if a.recording.isDraggingNewSelection(1280, 800) {
+		t.Fatal("pointer down outside should not hide existing selection handles")
+	}
+	if got := a.recording.currentSelection(1280, 800); got != wantSel {
+		t.Fatalf("pointer down outside should keep currentSelection=%+v, got %+v", wantSel, got)
+	}
+	view.Move(58, 56)
+	if a.recording.isDraggingNewSelection(1280, 800) {
+		t.Fatal("micro-drag smaller than valid selection should not hide existing selection")
+	}
+	if got := a.recording.currentSelection(1280, 800); got != wantSel {
+		t.Fatalf("micro-drag outside should keep currentSelection=%+v, got %+v", wantSel, got)
+	}
+	view.Release(58, 56)
+	if a.recording.selection != wantSel {
+		t.Fatalf("single click or micro-drag outside should keep existing selection, got %+v", a.recording.selection)
 	}
 
 	// Drag outside selection to start a fresh selection.
@@ -293,5 +316,21 @@ func TestScreenRecordResizeSelectionByEdgesAndCorners(t *testing.T) {
 	view.Release(400, 400)
 	if a.recording.phase != recordPhaseIdle {
 		t.Fatalf("expected right-click in fullscreen prepare to exit, got phase=%v", a.recording.phase)
+	}
+}
+
+func TestRecordFrameBoundsClampedToDisplay(t *testing.T) {
+	display := mygo.Rectangle{X: 100, Y: 50, Width: 1280, Height: 800}
+
+	// Interior selection expands by 2px padding on each side.
+	interior := recordFrameBounds(display, screenrec.Rect{X: 200, Y: 180, Width: 300, Height: 200})
+	if interior != (mygo.Rectangle{X: 298, Y: 228, Width: 304, Height: 204}) {
+		t.Fatalf("unexpected interior frame bounds: %+v", interior)
+	}
+
+	// Edge-touching selection stays clamped within display bounds.
+	full := recordFrameBounds(display, screenrec.Rect{X: 0, Y: 0, Width: 1280, Height: 800})
+	if full != display {
+		t.Fatalf("expected edge-touching frame clamped to display %+v, got %+v", display, full)
 	}
 }
