@@ -117,15 +117,17 @@ macOS 将上述 `Ctrl` 换为 `Command`，将 `Alt` 换为 `Option`。隐藏、�
 
 - `main.go` 是程序入口，`mygo.json` 是 MyGo 的构建配置。
 - `internal/island/` 管理灵动岛界面、窗口、设置和应用状态。
-- `internal/nowplaying/`、`internal/audiolevel/` 和 `internal/lyrics/` 分别处理系统媒体、音频频谱和同步歌词。
-- `native/macos/` 保存 macOS 音频采集工具源码和签名权限配置。
+- `internal/nowplaying/`、`internal/audiolevel/`、`internal/lyrics/`、`internal/battery/`、`internal/screenrec/` 和 `internal/windowsps/` 分别处理系统媒体、音频频谱、同步歌词、设备电量、录屏和 Windows 辅助调用。
+- `native/macos/` 和 `native/windows/` 保存各平台原生辅助工具源码。
 - `scripts/` 保存构建脚本，`resources/darwin/` 和 `dist/` 分别存放准备好的媒体工具和构建产物。
+- 详细模块索引与开发约定见 [docs/architecture.md](docs/architecture.md)。
 
 ## 开发检查
 
-```powershell
+```sh
+go test ./...
 go vet ./...
-go build ./...
+GOOS=windows GOARCH=amd64 go vet ./...
 ```
 
 在开启系统透明效果的 Windows x64 桌面会话中，可检查原生模糊、圆角裁剪和窗口命中范围。
