@@ -77,6 +77,7 @@ type screenRecordComponent struct {
 	audioLoaded  bool
 
 	session   *screenrec.Session
+	preview   *recordPreviewToast
 	startedAt time.Time
 	lastSaved string
 	errMsg    string
@@ -86,6 +87,7 @@ type screenRecordComponent struct {
 	startFn     func(context.Context, screenrec.Options) (*screenrec.Session, error)
 	notifyFn    func(title, body string)
 	chooseDirFn func(current string) string
+	previewFn   func(path string, display mygo.Display)
 }
 
 func (a *island) recordOutputDir() string {
@@ -1101,6 +1103,9 @@ func (a *island) startScreenRecording() {
 	if !a.canStartRecording() {
 		return
 	}
+	a.closeRecordPreview()
+	preview := &recordPreviewToast{display: r.display}
+	r.preview = preview
 	var area *screenrec.Rect
 	if r.scope == recordScopeArea {
 		rect := r.selection
@@ -1132,11 +1137,18 @@ func (a *island) startScreenRecording() {
 	go func() {
 		sess, err := startFn(context.Background(), opts)
 		onDone := func() {
+			if r.preview != preview {
+				if sess != nil {
+					go sess.Stop()
+				}
+				return
+			}
 			if err != nil {
 				log.Printf("start screen record: %v", err)
 				r.phase = recordPhaseIdle
 				r.recordingArea = nil
 				r.session = nil
+				a.closeRecordPreview()
 				a.notifyScreenRecord("录屏启动失败", err.Error())
 				return
 			}
@@ -1147,7 +1159,7 @@ func (a *island) startScreenRecording() {
 				a.openRecordFrame(*r.recordingArea)
 			}
 			a.openRecordBar()
-			a.watchRecordSession(sess)
+			a.watchRecordSession(sess, preview)
 		}
 		if a.win != nil {
 			a.win.Update(onDone)
@@ -1226,7 +1238,7 @@ func (a *island) recordBarView(c *ui.Context) {
 	})
 }
 
-func (a *island) watchRecordSession(sess *screenrec.Session) {
+func (a *island) watchRecordSession(sess *screenrec.Session, preview *recordPreviewToast) {
 	done := sess.Done()
 	if done == nil {
 		return
@@ -1245,13 +1257,11 @@ func (a *island) watchRecordSession(sess *screenrec.Session) {
 			a.closeRecordActiveUI()
 			if res.Err != nil {
 				log.Printf("screen record ended with error: %v", res.Err)
+				a.closeRecordPreview()
 				a.notifyScreenRecord("录屏失败", res.Err.Error())
 				return
 			}
-			if res.Path != "" {
-				a.recording.lastSaved = res.Path
-				a.notifyScreenRecord("录屏已保存", filepath.Base(res.Path))
-			}
+			a.recordSaved(preview, res.Path)
 		}
 		if a.win != nil {
 			a.win.Update(finish)
@@ -1271,6 +1281,7 @@ func (a *island) stopScreenRecording() {
 	}
 	r.session = nil
 	r.phase = recordPhaseIdle
+	preview := r.preview
 	a.closeRecordActiveUI()
 
 	go func() {
@@ -1278,13 +1289,13 @@ func (a *island) stopScreenRecording() {
 		finish := func() {
 			if err != nil {
 				log.Printf("stop screen record: %v", err)
+				if r.preview == preview {
+					a.closeRecordPreview()
+				}
 				a.notifyScreenRecord("录屏保存失败", err.Error())
 				return
 			}
-			if path != "" {
-				r.lastSaved = path
-				a.notifyScreenRecord("录屏已保存", filepath.Base(path))
-			}
+			a.recordSaved(preview, path)
 		}
 		if a.win != nil {
 			a.win.Update(finish)
@@ -1295,12 +1306,13 @@ func (a *island) stopScreenRecording() {
 }
 
 func (a *island) shutdownScreenRecord() {
+	a.recording.phase = recordPhaseIdle
+	a.closeRecordPreview()
 	a.closeRecordOverlay()
 	a.closeRecordActiveUI()
 	if a.recording.session != nil {
 		sess := a.recording.session
 		a.recording.session = nil
-		a.recording.phase = recordPhaseIdle
 		_, _ = sess.Stop()
 	}
 }

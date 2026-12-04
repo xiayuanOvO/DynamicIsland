@@ -2,6 +2,7 @@ package screenrec
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -159,4 +160,12 @@ func ListAudioSources(ctx context.Context) []AudioSource {
 
 func Start(ctx context.Context, opts Options) (*Session, error) {
 	return startRecording(ctx, opts)
+}
+
+// GenerateThumbnail returns the first video frame as a PNG, limited to maxWidth pixels wide.
+func GenerateThumbnail(ctx context.Context, videoPath string, maxWidth int) ([]byte, error) {
+	if videoPath == "" || maxWidth <= 0 {
+		return nil, errors.New("thumbnail requires a video path and a positive width")
+	}
+	return generateThumbnail(ctx, videoPath, maxWidth)
 }

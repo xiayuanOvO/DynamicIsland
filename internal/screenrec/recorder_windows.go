@@ -12,8 +12,23 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
+
+	"golang.org/x/sys/windows"
 )
+
+func generateThumbnail(ctx context.Context, videoPath string, maxWidth int) ([]byte, error) {
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, ffmpeg, "-nostdin", "-loglevel", "error", "-ss", "0", "-i", videoPath,
+		"-map", "0:v:0", "-vframes", "1", "-vf", fmt.Sprintf("scale=w='min(iw,%d)':h=-1", maxWidth),
+		"-c:v", "png", "-f", "image2pipe", "pipe:1")
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
+	return cmd.Output()
+}
 
 func listAudioSources(ctx context.Context) []AudioSource {
 	sources := []AudioSource{
@@ -118,14 +133,17 @@ func startRecording(ctx context.Context, opts Options) (*Session, error) {
 	}
 
 	doneCh := make(chan Result, 1)
+	// Stop waits independently so the Done listener can still read the result.
+	completed := make(chan struct{})
+	var finalResult Result
 	go func() {
-		err := cmd.Wait()
-		if err != nil {
-			doneCh <- Result{Err: err}
-		} else {
-			doneCh <- Result{Path: outputPath}
+		finalResult.Err = cmd.Wait()
+		if finalResult.Err == nil {
+			finalResult.Path = outputPath
 		}
+		doneCh <- finalResult
 		close(doneCh)
+		close(completed)
 	}()
 
 	var stopOnce sync.Once
@@ -135,8 +153,8 @@ func startRecording(ctx context.Context, opts Options) (*Session, error) {
 			_, _ = io.WriteString(stdin, "q\n")
 			_ = stdin.Close()
 			select {
-			case res := <-doneCh:
-				stopResult = res
+			case <-completed:
+				stopResult = finalResult
 			case <-time.After(10 * time.Second):
 				_ = cmd.Process.Kill()
 				stopResult = Result{Err: errors.New("停止录屏超时")}

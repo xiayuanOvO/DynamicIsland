@@ -72,6 +72,14 @@ func listAudioSources(ctx context.Context) []AudioSource {
 	return sources
 }
 
+func generateThumbnail(ctx context.Context, videoPath string, maxWidth int) ([]byte, error) {
+	path, err := helperPath()
+	if err != nil {
+		return nil, err
+	}
+	return exec.CommandContext(ctx, path, "thumbnail", "--input", videoPath, "--max-width", strconv.Itoa(maxWidth)).Output()
+}
+
 func buildDarwinRecordArgs(opts Options, outputPath string) []string {
 	args := []string{
 		"record",
@@ -148,11 +156,18 @@ func startRecording(ctx context.Context, opts Options) (*Session, error) {
 	scanner := bufio.NewScanner(stdout)
 	startedCh := make(chan error, 1)
 	doneCh := make(chan Result, 1)
+	// Stop waits independently so the Done listener can still read the result.
+	completed := make(chan struct{})
+	var finalResult Result
 
 	go func() {
 		started := false
-		var finalResult Result
 		hasFinal := false
+		defer func() {
+			doneCh <- finalResult
+			close(doneCh)
+			close(completed)
+		}()
 
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
@@ -202,8 +217,7 @@ func startRecording(ctx context.Context, opts Options) (*Session, error) {
 				msg = "无法启动录屏"
 			}
 			startedCh <- errors.New(msg)
-			doneCh <- Result{Err: errors.New(msg)}
-			close(doneCh)
+			finalResult = Result{Err: errors.New(msg)}
 			return
 		}
 		if !hasFinal {
@@ -213,8 +227,6 @@ func startRecording(ctx context.Context, opts Options) (*Session, error) {
 				finalResult = Result{Path: outputPath}
 			}
 		}
-		doneCh <- finalResult
-		close(doneCh)
 	}()
 
 	startTimeout := time.NewTimer(8 * time.Second)
@@ -243,8 +255,8 @@ func startRecording(ctx context.Context, opts Options) (*Session, error) {
 			_, _ = io.WriteString(stdin, "stop\n")
 			_ = stdin.Close()
 			select {
-			case res := <-doneCh:
-				stopResult = res
+			case <-completed:
+				stopResult = finalResult
 			case <-time.After(10 * time.Second):
 				_ = cmd.Process.Kill()
 				stopResult = Result{Err: errors.New("停止录屏超时")}

@@ -445,6 +445,53 @@ case "list-audio":
     listAudioSources()
     exit(0)
 
+case "thumbnail":
+    var input = ""
+    var maxWidth = 440
+    var args = cliArgs.dropFirst().makeIterator()
+    while let flag = args.next() {
+        switch flag {
+        case "--input":
+            input = args.next() ?? ""
+        case "--max-width":
+            maxWidth = Int(args.next() ?? "") ?? 0
+        default:
+            fputs("unknown thumbnail option: \(flag)\n", stderr)
+            exit(2)
+        }
+    }
+    guard !input.isEmpty, maxWidth > 0 else {
+        fputs("usage: screen-recorder thumbnail --input <path> [--max-width <px>]\n", stderr)
+        exit(2)
+    }
+
+    Task {
+        let asset = AVURLAsset(url: URL(fileURLWithPath: input))
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: maxWidth, height: 0)
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        do {
+            let frame: CGImage
+            if #available(macOS 13.0, *) {
+                frame = try await generator.image(at: .zero).image
+            } else {
+                frame = try generator.copyCGImage(at: .zero, actualTime: nil)
+            }
+            guard let png = NSBitmapImageRep(cgImage: frame).representation(using: .png, properties: [:]) else {
+                fputs("failed to encode video thumbnail\n", stderr)
+                exit(1)
+            }
+            FileHandle.standardOutput.write(png)
+            exit(0)
+        } catch {
+            fputs("\(error.localizedDescription)\n", stderr)
+            exit(1)
+        }
+    }
+    dispatchMain()
+
 case "record":
     guard let parsed = parseRecordArgs(Array(cliArgs.dropFirst())) else {
         emitEvent("error", message: "invalid record arguments")

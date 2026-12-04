@@ -53,7 +53,8 @@ func TestScreenRecordPrepareFullAndAreaSelection(t *testing.T) {
 	var capturedOpts screenrec.Options
 	started := make(chan struct{}, 1)
 	stopped := make(chan struct{}, 1)
-	var notifiedTitle, notifiedBody string
+	saved := make(chan string, 1)
+	notified := make(chan string, 1)
 
 	a := island{
 		statePath: filepath.Join(t.TempDir(), "settings.json"),
@@ -90,7 +91,13 @@ func TestScreenRecordPrepareFullAndAreaSelection(t *testing.T) {
 				}, done), nil
 			},
 			notifyFn: func(title, body string) {
-				notifiedTitle, notifiedBody = title, body
+				notified <- title + " / " + body
+			},
+			previewFn: func(path string, display mygo.Display) {
+				if display.ID != 42 {
+					t.Errorf("preview on display %d, want 42", display.ID)
+				}
+				saved <- path
 			},
 		},
 	}
@@ -177,12 +184,20 @@ func TestScreenRecordPrepareFullAndAreaSelection(t *testing.T) {
 	if a.recording.recordingArea != nil {
 		t.Fatalf("expected recordingArea cleared after stop, got %+v", a.recording.recordingArea)
 	}
-	deadline = time.Now().Add(time.Second)
-	for notifiedTitle == "" && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
+	select {
+	case path := <-saved:
+		if path != "/tmp/demo.mp4" || a.recording.lastSaved != path {
+			t.Fatalf("unexpected recording preview: %q (last saved %q)", path, a.recording.lastSaved)
+		}
+	case notice := <-notified:
+		t.Fatalf("unexpected save notification: %s", notice)
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for the saved recording preview")
 	}
-	if notifiedTitle != "录屏已保存" || notifiedBody != "demo.mp4" {
-		t.Fatalf("unexpected save notification: %q / %q", notifiedTitle, notifiedBody)
+	select {
+	case notice := <-notified:
+		t.Fatalf("unexpected save notification: %s", notice)
+	default:
 	}
 }
 
