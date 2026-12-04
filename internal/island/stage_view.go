@@ -250,19 +250,7 @@ func (a *island) stageMediaPanel(c *ui.Context, visible bool) bool {
 		}
 	}
 	if effect == waveEffectPeak {
-		now := c.Now()
-		dt := float32(now.Sub(m.peakFrameAt).Seconds())
-		if m.peakFrameAt.IsZero() || dt <= 0 || dt > 0.1 {
-			dt = 1.0 / 60.0
-		}
-		m.peakFrameAt = now
-		for i := range m.wave {
-			if m.wave[i] >= m.wavePeaks[i] {
-				m.wavePeaks[i] = m.wave[i]
-			} else {
-				m.wavePeaks[i] = max(m.wave[i], m.wavePeaks[i]-0.58*dt)
-			}
-		}
+		m.updateWavePeaks(c.Now())
 	}
 	glowColor := s.waveColor(m.artworkColor, c.Theme().Dark)
 
@@ -535,6 +523,112 @@ func paintPeakSpectrum(p *ui.Painter, r ui.Rect, levels, peaks []float32, fracti
 		px := r.X + r.W*fraction
 		p.Fill(ui.Rect{X: px - 3, Y: r.Y + 2, W: 6, H: r.H - 4}, color.Alpha(0.28), 3)
 		p.Fill(ui.Rect{X: px - 1, Y: r.Y + 1, W: 2, H: r.H - 2}, white.Alpha(0.92), 1)
+	}
+}
+
+func (m *islandMedia) updateWavePeaks(now time.Time) {
+	dt := float32(now.Sub(m.peakFrameAt).Seconds())
+	if m.peakFrameAt.IsZero() || dt <= 0 || dt > 0.1 {
+		dt = 1.0 / 60.0
+	}
+	m.peakFrameAt = now
+	for i := range m.wave {
+		if m.wave[i] >= m.wavePeaks[i] {
+			m.wavePeaks[i] = m.wave[i]
+		} else {
+			m.wavePeaks[i] = max(m.wave[i], m.wavePeaks[i]-0.58*dt)
+		}
+	}
+}
+
+func paintCompactBlurredPeakSpectrum(p *ui.Painter, r ui.Rect, levels, peaks []float32, fraction float32, color ui.Color) {
+	const bandsPerBar = 2
+	n := len(levels) / bandsPerBar
+	if n == 0 || r.W <= 0 || r.H <= 0 {
+		return
+	}
+	dark := p.Theme().Dark
+	step := r.W / float32(n)
+	barW := max(2.0, step-2.2)
+	baseY := r.Y + r.H - 1
+	maxBarH := r.H - 5
+
+	playedAlphaScale := float32(0.30)
+	unplayedAlphaScale := float32(0.14)
+	glowAlphaScale := float32(0.24)
+	if dark {
+		playedAlphaScale = 0.36
+		unplayedAlphaScale = 0.16
+		glowAlphaScale = 0.30
+	}
+
+	for i := range n {
+		var level, peak float32
+		baseIdx := i * bandsPerBar
+		for j := range bandsPerBar {
+			if baseIdx+j < len(levels) && levels[baseIdx+j] > level {
+				level = levels[baseIdx+j]
+			}
+			if baseIdx+j < len(peaks) && peaks[baseIdx+j] > peak {
+				peak = peaks[baseIdx+j]
+			}
+		}
+
+		// Fade smoothly in from the left so the spectrum settles naturally in the bottom-right corner.
+		pos := (float32(i) + 0.5) / float32(n)
+		edgeFade := float32(1)
+		if pos < 0.38 {
+			t := pos / 0.38
+			edgeFade = 0.14 + 0.86*t*t
+		} else if pos > 0.90 {
+			t := (1 - pos) / 0.10
+			edgeFade = 0.65 + 0.35*t
+		}
+
+		x := r.X + float32(i)*step + (step-barW)/2
+		played := fraction <= 0 || pos <= fraction
+		h := 2.5 + maxBarH*min(1, max(0, level))
+		rect := ui.Rect{X: x, Y: baseY - h, W: barW, H: h}
+
+		if played {
+			p.Shadow(rect, barW/2, 0, 0, 6.5, 0.8, color.Alpha(glowAlphaScale*edgeFade))
+			p.FillGradient(rect, ui.LinearGradient{
+				Angle: 0,
+				Stops: []ui.GradientStop{
+					{Color: color.Alpha(playedAlphaScale * 0.45 * edgeFade), At: 0},
+					{Color: color.Alpha(playedAlphaScale * edgeFade), At: 0.72},
+					{Color: white.Alpha(playedAlphaScale * 0.95 * edgeFade), At: 1},
+				},
+			}, barW/2)
+		} else {
+			muted := p.Theme().Text.Alpha(unplayedAlphaScale * edgeFade)
+			p.Shadow(rect, barW/2, 0, 0, 5.0, 0.4, p.Theme().Text.Alpha(unplayedAlphaScale*0.75*edgeFade))
+			p.Fill(rect, muted, barW/2)
+		}
+
+		if peak > 0.04 {
+			peakH := 2.5 + maxBarH*min(1, max(0, peak))
+			dotY := max(r.Y+1, baseY-peakH-2.5)
+			dotRect := ui.Rect{X: x, Y: dotY, W: barW, H: 1.8}
+			dotColor := p.Theme().Text.Alpha(unplayedAlphaScale * 1.45 * edgeFade)
+			if played {
+				dotColor = color.Alpha(playedAlphaScale * 1.15 * edgeFade)
+			}
+			p.Shadow(dotRect, 0.9, 0, 0, 4.0, 0.4, dotColor.Alpha(0.75*float32(dotColor.A)/255))
+			p.Fill(dotRect, dotColor, 0.9)
+		}
+	}
+
+	if fraction > 0.06 && fraction < 0.96 {
+		px := r.X + r.W*fraction
+		edgeFade := float32(1)
+		if fraction < 0.38 {
+			t := fraction / 0.38
+			edgeFade = 0.25 + 0.75*t*t
+		}
+		cursor := ui.Rect{X: px - 0.75, Y: r.Y + 2, W: 1.5, H: r.H - 3}
+		p.Shadow(cursor, 0.75, 0, 0, 5.5, 0.8, color.Alpha(glowAlphaScale*1.1*edgeFade))
+		p.Fill(cursor, white.Alpha(0.45*edgeFade), 0.75)
 	}
 }
 

@@ -203,3 +203,53 @@ func TestCompactMediaLyricStyle(t *testing.T) {
 		t.Fatalf("expected wave view in compactMediaWave mode, texts=%v", view.Texts())
 	}
 }
+
+func TestCompactLyricWaveStyle(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	s := appSettings{Color: accent, CompactMediaStyle: compactMediaLyricWave, HideLyricOverlay: true}
+	if err := s.save(path); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := loadSettings(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.CompactMediaStyle != compactMediaLyricWave {
+		t.Fatalf("CompactMediaStyle = %d, want %d", loaded.CompactMediaStyle, compactMediaLyricWave)
+	}
+
+	a := island{settings: loaded}
+	a.media.track = nowplaying.Track{
+		Title:    "晴天",
+		Artist:   "周杰伦",
+		Playing:  true,
+		Duration: 269,
+		Position: 87,
+		Rate:     1,
+		Sampled:  time.Now(),
+	}
+	a.lyrics.rows[1] = "刮风这天我试过握着你手"
+	a.media.wave[2] = 0.72
+	a.media.wave[3] = 0.58
+
+	frame := a.targetFrame()
+	if frame.width != compactMediaLyricWidth || frame.height != idleCapsuleHeight {
+		t.Fatalf("compact lyric wave frame = %.0fx%.0f, want %dx%d", frame.width, frame.height, compactMediaLyricWidth, idleCapsuleHeight)
+	}
+	a.shownFrame = frame
+
+	showWave := false
+	view := ui.NewTester(func(c *ui.Context) { showWave = a.header(c, 0) }, int(frame.width), int(frame.height))
+	if !showWave {
+		t.Fatal("expected compactMediaLyricWave to request live audio wave")
+	}
+	if !view.HasText("刮风这天我试过握着你手") {
+		t.Fatalf("expected lyric text in compactMediaLyricWave mode, texts=%v", view.Texts())
+	}
+	if _, ok := view.Find("歌词律动"); !ok {
+		t.Fatal("expected blurred peak spectrum backdrop in compactMediaLyricWave mode")
+	}
+	if a.media.wavePeaks[2] < 0.72 {
+		t.Fatalf("expected wavePeaks to track live wave, got %f", a.media.wavePeaks[2])
+	}
+}

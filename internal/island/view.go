@@ -216,6 +216,23 @@ func (a *island) header(c *ui.Context, open float32) bool {
 					if line == "" {
 						line = track.Title
 					}
+					if a.usesCompactLyricWave() {
+						showWave = true
+						a.media.updateWavePeaks(now)
+						var fraction float32
+						duration := track.Duration
+						if duration <= 0 && a.media.catalogDuration > 0 {
+							duration = a.media.catalogDuration
+						}
+						if duration > 0 {
+							fraction = float32(min(1, max(0, track.Elapsed(now)/duration)))
+						}
+						ui.Box(c.Key("compact-lyric-wave")).Absolute().Right(6).Bottom(0).
+							Size(156, 26).IgnoreInput(true).Label("歌词律动").
+							Draw(func(p *ui.Painter, r ui.Rect) {
+								paintCompactBlurredPeakSpectrum(p, r, a.media.wave[:], a.media.wavePeaks[:], fraction, a.settings.waveColor(a.media.artworkColor, c.Theme().Dark))
+							})
+					}
 					ui.Row(c.Key("compact-lyric-row")).Size(mediaWidth, mediaHeight).Shrink(0).
 						Gap(8).AlignItems(ui.Center).Children(func() {
 						a.media.cover(c.Key("compact-cover"), coverSize)

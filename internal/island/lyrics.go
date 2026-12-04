@@ -133,7 +133,11 @@ func (a *island) refetchCurrentLyrics() {
 }
 
 func (a *island) usesCompactLyrics() bool {
-	return a.settings.CompactMediaStyle == compactMediaLyric && !a.dock.side.isSide()
+	return (a.settings.CompactMediaStyle == compactMediaLyric || a.settings.CompactMediaStyle == compactMediaLyricWave) && !a.dock.side.isSide()
+}
+
+func (a *island) usesCompactLyricWave() bool {
+	return a.settings.CompactMediaStyle == compactMediaLyricWave && !a.dock.side.isSide()
 }
 
 func (a *island) usesPlaybackLyrics() bool {

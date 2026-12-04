@@ -260,7 +260,7 @@ func (a *island) mediaSettings(c *ui.Context) bool {
 	settingsSection(c.Key("music-card-settings"), "音乐卡片", func() {
 		settingsRow(c.Key("compact-media-style")).Children(func() {
 			ui.Text(c, "收起样式").Grow(1).FontSize(13).TextColor(c.Theme().Text)
-			if ui.Segmented(c.Key("compact-media-mode"), &a.settings.CompactMediaStyle, "律动", "歌词").
+			if ui.Segmented(c.Key("compact-media-mode"), &a.settings.CompactMediaStyle, "律动", "歌词", "歌词律动").
 				FillEqually().Width(settingsControlWidth).Height(30).FontSize(12).Label("播放收起样式").Changed() {
 				changed = true
 			}
