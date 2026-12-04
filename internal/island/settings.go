@@ -28,6 +28,7 @@ const (
 	rimGlowReactive = iota
 	rimGlowFlow
 	rimGlowLyricWave
+	rimGlowGradientWave
 	rimGlowOff
 )
 

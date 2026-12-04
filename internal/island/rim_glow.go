@@ -157,8 +157,11 @@ func rimGlowPalette(base ui.Color, dark bool) [3]ui.Color {
 
 func (a *island) paintPlaybackRimGlow(c *ui.Context, root ui.Element, notch float32) {
 	visible := a.win != nil && a.win.IsVisible()
-	active := a.mode() == islandModePlayback && (a.settings.RimGlow == rimGlowReactive || a.settings.RimGlow == rimGlowFlow)
-	reactive := a.settings.RimGlow == rimGlowReactive
+	mode := a.settings.RimGlow
+	isRim := mode == rimGlowReactive || mode == rimGlowFlow
+	isWave := mode == rimGlowGradientWave
+	active := a.mode() == islandModePlayback && (isRim || isWave)
+	reactive := mode == rimGlowReactive || isWave
 	reduceMotion := c.Preferences().ReduceMotion
 	dark := c.Theme().Dark
 
@@ -182,9 +185,162 @@ func (a *island) paintPlaybackRimGlow(c *ui.Context, root ui.Element, notch floa
 	palette := a.media.rimGlow.palette
 	topNotch := notch > 0.001
 
+	if isWave {
+		wave := a.media.wave
+		phase := float64(angle) * math.Pi / 180.0
+		if reduceMotion {
+			phase = 0
+		}
+		root.Draw(func(p *ui.Painter, r ui.Rect) {
+			paintBottomGradientWave(p, r, notch, topNotch, dark, intensity, pulse, phase, palette, wave)
+		})
+		return
+	}
+
 	root.DrawOver(func(p *ui.Painter, r ui.Rect) {
 		paintRimGlowLayers(p, r, notch, topNotch, dark, intensity, angle, pulse, palette)
 	})
+}
+
+func paintBottomGradientWave(p *ui.Painter, r ui.Rect, notch float32, topNotch, dark bool, intensity, pulse float32, phase float64, palette [3]ui.Color, wave audiolevel.Bars) {
+	if r.W <= 4 || r.H <= 4 || intensity <= 0.005 {
+		return
+	}
+
+	const sampleCount = 28
+	smoothed := smoothWaveSamples(wave, sampleCount)
+	c0, c1, c2 := palette[0], palette[1], palette[2]
+	maxBandH := min(r.H*0.62, max(24, r.H*0.28))
+
+	// Layer alphas tuned for a soft, defocused glow in both light and dark modes.
+	haloAlpha := (0.14 + 0.09*pulse) * intensity
+	mainAlpha := (0.24 + 0.14*pulse) * intensity
+	innerAlpha := (0.20 + 0.12*pulse) * intensity
+	floorAlpha := (0.18 + 0.10*pulse) * intensity
+	if !dark {
+		haloAlpha = (0.10 + 0.07*pulse) * intensity
+		mainAlpha = (0.18 + 0.10*pulse) * intensity
+		innerAlpha = (0.15 + 0.09*pulse) * intensity
+		floorAlpha = (0.12 + 0.07*pulse) * intensity
+	}
+
+	drawWaves := func() {
+		// Layer 1: wide, tall, low-alpha outer mist wave for soft defocused blur.
+		haloPath := buildBottomWavePath(r, smoothed, maxBandH*1.12, maxBandH*0.30, phase*0.75, 2.2, 0.35)
+		p.FillPathGradient(haloPath, ui.LinearGradient{
+			Angle: 0,
+			Oklab: true,
+			Stops: []ui.GradientStop{
+				{Color: c0.Alpha(haloAlpha), At: 0},
+				{Color: c1.Alpha(haloAlpha * 0.55), At: 0.52},
+				{Color: c2.Alpha(0), At: 1},
+			},
+		})
+
+		// Layer 2: primary horizontal aurora gradient wave driven by audio spectrum.
+		mainPath := buildBottomWavePath(r, smoothed, maxBandH*0.86, maxBandH*0.20, phase*1.25+0.9, 3.1, 0.28)
+		p.FillPathGradient(mainPath, ui.LinearGradient{
+			Angle: 90,
+			Oklab: true,
+			Stops: []ui.GradientStop{
+				{Color: c0.Alpha(mainAlpha * 0.85), At: 0},
+				{Color: c1.Alpha(mainAlpha), At: 0.48},
+				{Color: c2.Alpha(mainAlpha * 0.90), At: 1},
+			},
+		})
+
+		// Layer 3: counter-phase lower wave to add liquid depth and soft edge feathering.
+		innerPath := buildBottomWavePath(r, smoothed, maxBandH*0.58, maxBandH*0.14, -phase*1.05+2.1, 2.6, 0.22)
+		p.FillPathGradient(innerPath, ui.LinearGradient{
+			Angle: 105,
+			Oklab: true,
+			Stops: []ui.GradientStop{
+				{Color: c2.Alpha(innerAlpha * 0.78), At: 0},
+				{Color: c0.Alpha(innerAlpha), At: 0.55},
+				{Color: c1.Alpha(innerAlpha * 0.82), At: 1},
+			},
+		})
+
+		// Soft bottom floor diffusion so the wave blends smoothly into the lower edge.
+		floorRect := ui.Rect{X: r.X, Y: r.Y + r.H - maxBandH*0.55, W: r.W, H: maxBandH * 0.55}
+		p.FillGradient(floorRect, ui.LinearGradient{
+			Angle: 0,
+			Oklab: true,
+			Stops: []ui.GradientStop{
+				{Color: c1.Alpha(floorAlpha), At: 0},
+				{Color: c0.Alpha(floorAlpha * 0.35), At: 0.55},
+				{Color: ui.Transparent, At: 1},
+			},
+		}, 0)
+	}
+
+	if topNotch {
+		clipPath := notchOutlinePath(r, 0, notch, true)
+		p.ClipPath(clipPath, drawWaves)
+		return
+	}
+	p.Clip(r, islandCornerRadius(r.H), drawWaves)
+}
+
+func smoothWaveSamples(wave audiolevel.Bars, count int) []float32 {
+	if count < 2 {
+		return nil
+	}
+	samples := make([]float32, count)
+	n := len(wave)
+	for i := range count {
+		u := float32(i) / float32(count-1)
+		// Map across the most expressive lower-to-upper-mid frequency range.
+		pos := u * float32(n-8)
+		idx := int(pos)
+		frac := pos - float32(idx)
+		v0 := wave[min(n-1, idx)]
+		v1 := wave[min(n-1, idx+1)]
+		samples[i] = v0 + (v1-v0)*frac
+	}
+	// Three passes of [0.25, 0.5, 0.25] smoothing eliminate sharp spikes for a soft fluid wave.
+	tmp := make([]float32, count)
+	for range 3 {
+		tmp[0] = samples[0]*0.75 + samples[1]*0.25
+		tmp[count-1] = samples[count-1]*0.75 + samples[count-2]*0.25
+		for i := 1; i < count-1; i++ {
+			tmp[i] = samples[i-1]*0.25 + samples[i]*0.5 + samples[i+1]*0.25
+		}
+		copy(samples, tmp)
+	}
+	return samples
+}
+
+func buildBottomWavePath(r ui.Rect, samples []float32, maxHeight, baseHeight float32, phase, cycles, carrierMix float64) *ui.Path {
+	n := len(samples)
+	pts := make([][2]float32, n)
+	bottomY := r.Y + r.H
+	for i := range n {
+		u := float64(i) / float64(n-1)
+		// Soft edge roll-off so the wave rises gracefully across the full bottom width.
+		carrier := 0.5 + 0.5*math.Sin(u*math.Pi*2*cycles-phase)
+		secondary := 0.5 + 0.5*math.Sin(u*math.Pi*2*(cycles*0.58)+phase*0.8)
+		waveMod := float32(carrier*0.65 + secondary*0.35)
+		amp := samples[i]*(1-float32(carrierMix)) + waveMod*float32(carrierMix)*(0.35+0.65*samples[i])
+		h := baseHeight + (maxHeight-baseHeight)*min(1, max(0, amp))
+		pts[i] = [2]float32{
+			r.X + float32(u)*r.W,
+			max(r.Y+2, bottomY-h),
+		}
+	}
+
+	path := &ui.Path{}
+	path.MoveTo(r.X, bottomY)
+	path.LineTo(pts[0][0], pts[0][1])
+	for i := 0; i < n-1; i++ {
+		p0 := pts[i]
+		p1 := pts[i+1]
+		midX := (p0[0] + p1[0]) / 2
+		path.CubeTo(midX, p0[1], midX, p1[1], p1[0], p1[1])
+	}
+	path.LineTo(r.X+r.W, bottomY)
+	path.Close()
+	return path
 }
 
 func paintRimGlowLayers(p *ui.Painter, r ui.Rect, notch float32, topNotch, dark bool, intensity, angle, pulse float32, palette [3]ui.Color) {

@@ -413,8 +413,8 @@ func (a *island) mediaSettings(c *ui.Context) bool {
 		settingsDivider(c)
 		settingsRow(c.Key("rim-glow-settings")).Children(func() {
 			ui.Text(c, "边框").Grow(1).FontSize(13).TextColor(c.Theme().Text)
-			if ui.Segmented(c.Key("rim-glow"), &a.settings.RimGlow, "律动", "流光", "歌词律动", "关闭").
-				Width(settingsControlWidth).Height(30).FontSize(12).Label("边框").Changed() {
+			if ui.Segmented(c.Key("rim-glow"), &a.settings.RimGlow, "律动", "流光", "歌词律动", "渐变波", "关闭").
+				Width(288).Height(30).FontSize(12).Label("边框").Changed() {
 				changed = true
 			}
 		})

@@ -109,7 +109,7 @@ func TestRimGlowPaletteAndSettingsNormalization(t *testing.T) {
 	}
 
 	path := filepath.Join(t.TempDir(), "settings.json")
-	for _, want := range []int{rimGlowFlow, rimGlowLyricWave, rimGlowOff} {
+	for _, want := range []int{rimGlowFlow, rimGlowLyricWave, rimGlowGradientWave, rimGlowOff} {
 		saved := appSettings{Color: accent, RimGlow: want}
 		if err := saved.save(path); err != nil {
 			t.Fatalf("save settings (%d): %v", want, err)
@@ -133,5 +133,48 @@ func TestRimGlowPaletteAndSettingsNormalization(t *testing.T) {
 	}
 	if normalized.RimGlow != rimGlowReactive {
 		t.Fatalf("expected invalid RimGlow to normalize to %d, got %d", rimGlowReactive, normalized.RimGlow)
+	}
+}
+
+func TestBottomGradientWaveSmoothingAndRender(t *testing.T) {
+	var wave audiolevel.Bars
+	wave[4] = 1.0
+	wave[12] = 0.8
+	wave[24] = 0.5
+
+	samples := smoothWaveSamples(wave, 28)
+	if len(samples) != 28 {
+		t.Fatalf("expected 28 smoothed samples, got %d", len(samples))
+	}
+	var maxSample float32
+	for _, v := range samples {
+		if v < 0 || v > 1 {
+			t.Fatalf("expected smoothed sample in [0,1], got %f", v)
+		}
+		if v > maxSample {
+			maxSample = v
+		}
+	}
+	if maxSample <= 0.1 {
+		t.Fatalf("expected non-trivial smoothed wave energy, got max=%f", maxSample)
+	}
+
+	palette := rimGlowPalette(ui.Hex("#38bdf8"), true)
+	img := ui.Render(func(c *ui.Context) {
+		ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
+			paintBottomGradientWave(p, r, 0, false, true, 1, 0.7, 0.8, palette, wave)
+		})
+	}, compactMediaLyricWidth, idleCapsuleHeight, 1)
+
+	nonEmpty := 0
+	for y := idleCapsuleHeight - 10; y < idleCapsuleHeight; y++ {
+		for x := 10; x < compactMediaLyricWidth-10; x++ {
+			if img.RGBAAt(x, y).A > 0 {
+				nonEmpty++
+			}
+		}
+	}
+	if nonEmpty == 0 {
+		t.Fatal("expected bottom gradient wave to paint visible pixels along the bottom edge")
 	}
 }
