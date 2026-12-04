@@ -623,10 +623,14 @@ func (a *island) recordPrepareView(c *ui.Context) {
 		canvas := ui.Box(c.Key("record-canvas")).Fill()
 		if r.scope == recordScopeArea {
 			mode := r.hoverMode
+			hasSelection := r.selection.Valid()
 			if r.dragging {
 				mode = r.dragMode
+				if mode == recordDragNew {
+					hasSelection = false
+				}
 			}
-			canvas.Cursor(cursorForRecordDrag(mode))
+			canvas.Cursor(cursorForRecordDrag(mode, hasSelection))
 		}
 		canvas.Draw(func(p *ui.Painter, bounds ui.Rect) {
 			if r.scope == recordScopeFull {
@@ -634,9 +638,12 @@ func (a *island) recordPrepareView(c *ui.Context) {
 				p.Fill(bounds, ui.RGBA(0, 0, 0, 0.005), 0)
 				return
 			}
-			// Keep a near-zero alpha hit layer so pointer drags are captured without darkening the screen.
-			p.Fill(bounds, ui.RGBA(0, 0, 0, 0.005), 0)
 			sel := r.currentSelection(int(bounds.W), int(bounds.H))
+			// Before selecting or while dragging, cover the full screen to capture pointer input;
+			// once a selection is settled, restrict the hit layer to the selection box + edge margin
+			// so areas outside become click-through and release the mouse immediately.
+			hitRect := recordOverlayHitRect(r.scope, r.dragging, sel, bounds)
+			p.Fill(hitRect, ui.RGBA(0, 0, 0, 0.005), 0)
 			if !sel.Valid() {
 				return
 			}
@@ -982,7 +989,19 @@ func hitTestSelectionEdge(sel screenrec.Rect, x, y float32) recordDragMode {
 	}
 }
 
-func cursorForRecordDrag(mode recordDragMode) ui.Cursor {
+func recordOverlayHitRect(scope int, dragging bool, sel screenrec.Rect, bounds ui.Rect) ui.Rect {
+	if scope == recordScopeArea && !dragging && sel.Valid() {
+		const edge = float32(8)
+		x1 := max(bounds.X, float32(sel.X)-edge)
+		y1 := max(bounds.Y, float32(sel.Y)-edge)
+		x2 := min(bounds.X+bounds.W, float32(sel.X+sel.Width)+edge)
+		y2 := min(bounds.Y+bounds.H, float32(sel.Y+sel.Height)+edge)
+		return ui.Rect{X: x1, Y: y1, W: max(0, x2-x1), H: max(0, y2-y1)}
+	}
+	return bounds
+}
+
+func cursorForRecordDrag(mode recordDragMode, hasSelection bool) ui.Cursor {
 	switch mode {
 	case recordDragW, recordDragE:
 		return ui.CursorResizeEW
@@ -995,6 +1014,9 @@ func cursorForRecordDrag(mode recordDragMode) ui.Cursor {
 	case recordDragMove:
 		return ui.CursorMove
 	default:
+		if hasSelection {
+			return ui.CursorDefault
+		}
 		return ui.CursorCrosshair
 	}
 }

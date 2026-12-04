@@ -334,3 +334,30 @@ func TestRecordFrameBoundsClampedToDisplay(t *testing.T) {
 		t.Fatalf("expected edge-touching frame clamped to display %+v, got %+v", display, full)
 	}
 }
+
+func TestRecordOverlayHitRectAndCursorReleaseAfterSelection(t *testing.T) {
+	bounds := ui.Rect{X: 0, Y: 0, W: 1280, H: 800}
+	sel := screenrec.Rect{X: 200, Y: 180, Width: 300, Height: 200}
+
+	// Before selection exists, hit layer covers full screen and cursor is crosshair.
+	if got := recordOverlayHitRect(recordScopeArea, false, screenrec.Rect{}, bounds); got != bounds {
+		t.Fatalf("expected fullscreen hit rect before selection, got %+v", got)
+	}
+	if got := cursorForRecordDrag(recordDragNew, false); got != ui.CursorCrosshair {
+		t.Fatalf("expected crosshair cursor before selection, got %v", got)
+	}
+
+	// While dragging, hit layer covers full screen so pointer tracking never drops.
+	if got := recordOverlayHitRect(recordScopeArea, true, sel, bounds); got != bounds {
+		t.Fatalf("expected fullscreen hit rect while dragging, got %+v", got)
+	}
+
+	// Once selection is settled, hit layer shrinks to selection + 8px edge margin and cursor releases to default.
+	wantHit := ui.Rect{X: 192, Y: 172, W: 316, H: 216}
+	if got := recordOverlayHitRect(recordScopeArea, false, sel, bounds); got != wantHit {
+		t.Fatalf("expected hit rect %+v after selection, got %+v", wantHit, got)
+	}
+	if got := cursorForRecordDrag(recordDragNew, true); got != ui.CursorDefault {
+		t.Fatalf("expected default cursor outside settled selection, got %v", got)
+	}
+}
