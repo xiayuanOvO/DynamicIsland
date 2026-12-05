@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"dynamicisland/internal/screenrec"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
@@ -77,6 +78,8 @@ type appSettings struct {
 	RecordShortcut   string           `json:"recordShortcut,omitempty"`
 	RecordOutputDir  string           `json:"recordOutputDir,omitempty"`
 	RecordAudioID    string           `json:"recordAudioId,omitempty"`
+	RecordScope      int              `json:"recordScope,omitempty"`
+	RecordArea       screenrec.Rect   `json:"recordArea,omitzero"`
 	DisplayID        int64            `json:"displayId,omitempty"`
 	Position         islandPosition   `json:"position,omitzero"`
 }
@@ -186,6 +189,12 @@ func loadSettings(path string) (appSettings, error) {
 	}
 	if settings.LyricStyle.FontSize < lyricMinFontSize || settings.LyricStyle.FontSize > lyricMaxFontSize {
 		settings.LyricStyle.FontSize = 0
+	}
+	if settings.RecordScope != recordScopeArea {
+		settings.RecordScope = recordScopeFull
+	}
+	if !settings.RecordArea.Valid() {
+		settings.RecordArea = screenrec.Rect{}
 	}
 	return settings, nil
 }
