@@ -63,6 +63,7 @@ type island struct {
 	clipboard          clipboardComponent
 	recording          screenRecordComponent
 	timer              timerComponent
+	audioOut           audioOutputComponent
 	widgetDrag         widgetDragState
 	editingWidgets     bool
 	activeStage        panelWidgetID

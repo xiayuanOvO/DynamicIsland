@@ -324,6 +324,8 @@ func (a *island) stageMediaPanel(c *ui.Context, visible bool) bool {
 						Disabled(!track.Next || m.action != "").Clicked() && control != nil {
 						control(nowplaying.Next, 0)
 					}
+					ui.Box(c).Grow(1)
+					a.mediaAudioOutputButton(c, control != nil)
 				})
 			})
 		})
