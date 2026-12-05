@@ -77,8 +77,9 @@ func (a *island) capsuleInput(ev ui.InputEvent) bool {
 			a.win.SetPosition(press.origin.X+dx, press.origin.Y+dy)
 		}
 		return true
+	default:
+		return false
 	}
-	return false
 }
 
 func dockSideFor(window, display mygo.Rectangle) dockSide {

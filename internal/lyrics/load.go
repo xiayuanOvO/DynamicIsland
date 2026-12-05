@@ -306,10 +306,6 @@ func betterOnlineCandidate(a, b scoredLyrics) bool {
 	return at && !bt
 }
 
-func search(ctx context.Context, client *http.Client, endpoint string, song Song) Lines {
-	return searchLRCLIBScored(ctx, client, endpoint, song).lines
-}
-
 func searchLRCLIBScored(ctx context.Context, client *http.Client, endpoint string, song Song) scoredLyrics {
 	params := url.Values{"track_name": {song.Title}, "artist_name": {song.Artist}}
 	var matches []struct {

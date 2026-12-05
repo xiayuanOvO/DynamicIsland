@@ -122,6 +122,7 @@ func (a *island) capsuleAlertView(c *ui.Context, opacity, progress float32, exit
 	ui.Box(c.Key("capsule-alert")).Absolute().Left(0).Right(0).Top(0).Height(idleCapsuleHeight).
 		Opacity(opacity).Translate(0, slideY).IgnoreInput(true).Center().Children(func() {
 		switch a.alert.kind {
+		case capsuleAlertNone:
 		case capsuleAlertTomorrowRain:
 			ui.Row(c.Key("alert-rain")).Size(contentWidth, idleCapsuleHeight).Shrink(0).
 				Gap(8).AlignItems(ui.Center).Justify(ui.Center).Children(func() {

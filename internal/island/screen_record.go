@@ -634,8 +634,9 @@ func (a *island) recordPrepareView(c *ui.Context) {
 					r.toolbarWin.Invalidate()
 				}
 				return true
+			default:
+				return false
 			}
-			return false
 		}
 
 		// Fullscreen canvas for area selection when in area mode, or subtle frame in full mode.
@@ -1059,8 +1060,7 @@ func applySelectionDrag(orig screenrec.Rect, mode recordDragMode, dx, dy, maxW, 
 		return max(0, v)
 	}
 
-	switch mode {
-	case recordDragMove:
+	if mode == recordDragMove {
 		nx := orig.X + dx
 		ny := orig.Y + dy
 		if maxW > 0 {
@@ -1074,20 +1074,26 @@ func applySelectionDrag(orig screenrec.Rect, mode recordDragMode, dx, dy, maxW, 
 			ny = max(0, ny)
 		}
 		return screenrec.Rect{X: nx, Y: ny, Width: orig.Width, Height: orig.Height}
+	}
+	switch mode {
 	case recordDragW, recordDragNW, recordDragSW:
 		x1 = min(x2-minSize, clampX(orig.X+dx))
+	default:
 	}
 	switch mode {
 	case recordDragE, recordDragNE, recordDragSE:
 		x2 = max(x1+minSize, clampX(orig.X+orig.Width+dx))
+	default:
 	}
 	switch mode {
 	case recordDragN, recordDragNW, recordDragNE:
 		y1 = min(y2-minSize, clampY(orig.Y+dy))
+	default:
 	}
 	switch mode {
 	case recordDragS, recordDragSW, recordDragSE:
 		y2 = max(y1+minSize, clampY(orig.Y+orig.Height+dy))
+	default:
 	}
 	return screenrec.Rect{X: x1, Y: y1, Width: x2 - x1, Height: y2 - y1}
 }

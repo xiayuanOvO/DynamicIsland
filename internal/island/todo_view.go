@@ -137,10 +137,6 @@ func (a *island) todoCardInSlot(c *ui.Context, slot panelWidgetSlot, progress, o
 	return surface
 }
 
-func (a *island) todoPreview(c *ui.Context, height, opacity float32) {
-	a.todoPreviewWithSize(c, height, opacity, a.effectiveWidgetSize(widgetTodo))
-}
-
 func (a *island) todoPreviewWithSize(c *ui.Context, height, opacity float32, size widgetSize) {
 	dragging := a.widgetDrag.active() || a.editingWidgets
 	colors := colorsFor(c.Theme().Dark)

@@ -84,59 +84,6 @@ func (a *island) weatherPreviewContent(c *ui.Context, size widgetSize, width, he
 	}
 }
 
-func paintWeatherAtmosphere(el ui.Element, icon *ui.SVG) {
-	glowAlpha := float32(0.11)
-	glowColor := white
-	if icon == weatherSunIcon {
-		glowAlpha = 0.22
-		glowColor = ui.RGB(255, 236, 178)
-	}
-	el.Draw(func(p *ui.Painter, r ui.Rect) {
-		p.Clip(r, widgetCardRadius, func() {
-			p.FillRadialGradient(r, ui.RadialGradient{
-				Center: ui.Point{X: 0.88, Y: 0.12},
-				Radius: max(r.W, r.H) * 0.72,
-				Stops: []ui.GradientStop{
-					{Color: glowColor.Alpha(glowAlpha), At: 0},
-					{Color: ui.Transparent, At: 1},
-				},
-			}, widgetCardRadius)
-		})
-	})
-}
-
-func (a *island) weatherWidget(c *ui.Context, size widgetSize, width, height float32) {
-	ui.Box(c.Key("weather-card")).Size(width, height).Shrink(0).Clip().
-		Label("天气卡片").Children(func() {
-		a.weatherPreviewContent(c, size, width, height)
-	})
-}
-
-func weatherCardColors(icon *ui.SVG, dark bool) (top, bottom ui.Color) {
-	switch icon {
-	case weatherSunIcon:
-		if dark {
-			return ui.RGB(26, 86, 166), ui.RGB(50, 124, 206)
-		}
-		return ui.RGB(36, 114, 212), ui.RGB(82, 160, 238)
-	case weatherRainIcon, weatherThunderIcon:
-		if dark {
-			return ui.RGB(38, 50, 72), ui.RGB(58, 74, 100)
-		}
-		return ui.RGB(58, 74, 98), ui.RGB(84, 104, 130)
-	case weatherSnowIcon:
-		if dark {
-			return ui.RGB(58, 86, 118), ui.RGB(84, 116, 148)
-		}
-		return ui.RGB(86, 122, 160), ui.RGB(120, 158, 192)
-	default:
-		if dark {
-			return ui.RGB(56, 70, 90), ui.RGB(78, 94, 116)
-		}
-		return ui.RGB(88, 108, 132), ui.RGB(118, 138, 162)
-	}
-}
-
 func (a *island) weatherLocationLabel() (name string, located bool) {
 	if a.settings.WeatherCity.Name != "" {
 		return a.settings.WeatherCity.Name, false

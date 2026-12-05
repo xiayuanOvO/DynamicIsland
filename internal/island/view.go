@@ -339,6 +339,7 @@ func (a *island) gridBody(c *ui.Context, frame islandFrame) bool {
 				}
 			case ui.InputPointerUp:
 				a.widgetDrag.endPress(a, ev.Canceled)
+			default:
 			}
 		})
 		if a.widgetDrag.pressing || a.widgetDrag.dragging {

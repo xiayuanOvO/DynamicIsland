@@ -463,10 +463,6 @@ func (m *islandMedia) coverButton(c *ui.Context, size float32, onOpen func()) ui
 	return btn
 }
 
-func (a *island) mediaCard(c *ui.Context) {
-	a.mediaWidget(c, widgetSizeMedium, panelBodyWidth, widgetRowSpanPx(2))
-}
-
 func (a *island) mediaWidget(c *ui.Context, size widgetSize, width, height float32) bool {
 	source := a.media.track.Source
 	var control func(nowplaying.Action, float64)

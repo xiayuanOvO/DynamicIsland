@@ -258,6 +258,7 @@ func readClipboard(formats []transfer.Format, read func(...transfer.Format) (tra
 			requested = append(requested, format)
 		case clipboardHistoryFlag:
 			hasHistoryFlag = true
+		default:
 		}
 	}
 	if len(requested) == 0 {

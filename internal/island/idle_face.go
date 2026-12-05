@@ -274,10 +274,6 @@ func (a *island) drawIdleFace(c *ui.Context, slot ui.Element, opacity, offset fl
 		})
 }
 
-func paintIdleFace(p *ui.Painter, r ui.Rect, mood idleMood, amount, eyeHeight float32, gaze ui.Point) {
-	paintIdleFaceWithEffects(p, r, mood, amount, eyeHeight, gaze, 0, 0, 0)
-}
-
 func paintIdleFaceWithEffects(p *ui.Painter, r ui.Rect, mood idleMood, amount, eyeHeight float32, gaze ui.Point, blinkSquash, hoverSmile, proximity float32) {
 	const ellipseKappa = 0.55228475
 	centerX, centerY := r.X+r.W/2, r.Y+r.H/2
@@ -294,6 +290,7 @@ func paintIdleFaceWithEffects(p *ui.Painter, r ui.Rect, mood idleMood, amount, e
 			lowerCurve += eyeHeight * 0.19 * hoverSmile
 		} else {
 			switch mood {
+			case moodNeutral:
 			case moodSleepy:
 				upper -= eyeHeight * 0.445 * amount
 				lower -= eyeHeight * 0.27 * amount

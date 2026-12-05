@@ -165,11 +165,6 @@ func wmoWeatherIcon(code int) *ui.SVG {
 	return icon
 }
 
-func fetchIPCoordinates(ctx context.Context, endpoint string) (float64, float64, error) {
-	lat, lon, _, err := fetchIPLocation(ctx, endpoint)
-	return lat, lon, err
-}
-
 func fetchIPLocation(ctx context.Context, endpoint string) (float64, float64, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {

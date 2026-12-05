@@ -9,13 +9,12 @@ linters:
     - bodyclose
     - errcheck
     - errorlint
+    - exhaustive
     - govet
     - ineffassign
     - nilerr
     - staticcheck
-    # 下一阶段启用（需先清理历史死代码并收口枚举类型）：
-    # - exhaustive
-    # - unused
+    - unused
 
   settings:
     errcheck:

@@ -111,11 +111,6 @@ func searchNetEaseScored(ctx context.Context, client *http.Client, song Song) sc
 	return scoredLyrics{score: math.Inf(1)}
 }
 
-func searchQQ(ctx context.Context, client *http.Client, song Song) Lines {
-	res := searchQQScored(ctx, client, song)
-	return res.lines
-}
-
 func searchQQScored(ctx context.Context, client *http.Client, song Song) scoredLyrics {
 	const referer = "https://y.qq.com/"
 	const module = "music.search.SearchCgiService"
@@ -294,11 +289,6 @@ func fetchQQPlayLyrics(ctx context.Context, client *http.Client, songID int64) L
 		base = MergeTranslation(base, Parse(trans))
 	}
 	return base
-}
-
-func searchKugou(ctx context.Context, client *http.Client, song Song) Lines {
-	res := searchKugouScored(ctx, client, song)
-	return res.lines
 }
 
 func searchKugouScored(ctx context.Context, client *http.Client, song Song) scoredLyrics {

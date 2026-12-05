@@ -96,6 +96,7 @@ func batteryDeviceIcon(reading battery.Reading) *ui.SVG {
 		return earbudIcon
 	case battery.Case:
 		return batteryCaseIcon
+	case battery.Whole:
 	}
 	switch reading.Kind {
 	case battery.Computer:
@@ -147,21 +148,6 @@ func (a *island) checkLowBattery(now time.Time) {
 			}
 		}
 	}
-}
-
-func (a *island) overviewLeadHeight() int {
-	height := 0
-	if len(a.battery.readings) > 0 {
-		height += batteryRowHeight + batteryRowGap
-	}
-	if a.media.track.Title != "" {
-		height += a.settings.cardHeight() + 14
-	}
-	return height
-}
-
-func (a *island) batteryRow(c *ui.Context) {
-	a.batteryWidget(c, widgetSizeMedium, panelBodyWidth, widgetRowSpanPx(2))
 }
 
 func (a *island) batteryWidget(c *ui.Context, size widgetSize, width, height float32) {
@@ -489,6 +475,7 @@ func batteryIndicator(c *ui.Context, reading battery.Reading, compact bool) {
 		icon = trackpadIcon
 	case battery.Headphones:
 		icon = headphonesIcon
+	case battery.Other:
 	}
 	switch reading.Part {
 	case battery.Left:
@@ -497,6 +484,7 @@ func batteryIndicator(c *ui.Context, reading battery.Reading, compact bool) {
 		icon, name, display = earbudIcon, name+" 右耳", "右 "+display
 	case battery.Case:
 		icon, name, display = batteryCaseIcon, name+" 充电盒", "盒 "+display
+	case battery.Whole:
 	}
 	text := c.Theme().Text
 	colors := colorsFor(c.Theme().Dark)
