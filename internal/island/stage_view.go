@@ -24,7 +24,7 @@ func (a *island) stageAvailable(id panelWidgetID) bool {
 		return a.media.track.Title != ""
 	case widgetClipboard:
 		return a.clipboard.Recording
-	case widgetTodo:
+	case widgetTodo, widgetTimer:
 		return true
 	default:
 		return false
@@ -37,6 +37,9 @@ func (a *island) resolvedStage() panelWidgetID {
 	}
 	if a.media.track.Title != "" {
 		return widgetMedia
+	}
+	if a.timer.active() || a.timer.phase == timerDone {
+		return widgetTimer
 	}
 	return widgetTodo
 }
@@ -96,6 +99,9 @@ func (a *island) openFromCapsuleClick(localX float32) {
 	switch a.mode() {
 	case islandModePlayback:
 		a.activeStage = widgetMedia
+		a.setExpanded(true)
+	case islandModeTimer:
+		a.activeStage = widgetTimer
 		a.setExpanded(true)
 	case islandModeTodo:
 		a.activeStage = widgetTodo
@@ -179,6 +185,8 @@ func (a *island) stageBody(c *ui.Context, frame islandFrame) bool {
 					showWave = a.stageMediaPanel(c, opacity > 0)
 				case widgetClipboard:
 					a.stageClipboardPanel(c)
+				case widgetTimer:
+					a.stageTimerPanel(c)
 				default:
 					a.stageTodoPanel(c)
 				}
@@ -987,6 +995,7 @@ func (a *island) stageIconRail(c *ui.Context) {
 	}{
 		{widgetMedia, "媒体", mediaIcon},
 		{widgetTodo, "待办", todoIcon},
+		{widgetTimer, "倒计时", timerIcon},
 		{widgetClipboard, "剪贴板", clipboardIcon},
 	}
 
@@ -1009,6 +1018,10 @@ func (a *island) stageIconRail(c *ui.Context) {
 			}
 			btn.Children(func() {
 				ui.Icon(c, item.icon).Size(14, 14)
+				if item.id == widgetTimer && a.timer.active() && !isActive {
+					ui.Box(c.Key("stage-timer-dot")).Absolute().Top(4).Right(5).Size(5, 5).Radius(2.5).
+						Background(c.Theme().Accent).IgnoreInput(true)
+				}
 			})
 			if btn.Clicked() {
 				a.activeStage = item.id

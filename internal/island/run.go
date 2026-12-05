@@ -52,6 +52,8 @@ func Run(appIcon []byte) {
 			mygo.App.WhenReady(a.openTodos)
 		} else if strings.HasPrefix(id, "screenrec-") {
 			mygo.App.WhenReady(a.revealLastRecording)
+		} else if strings.HasPrefix(id, "timer-") {
+			mygo.App.WhenReady(a.openTimer)
 		}
 	})
 	mygo.App.OnSecondInstance(func([]string, string) {

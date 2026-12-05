@@ -155,6 +155,8 @@ func (a *island) targetFrame() islandFrame {
 			w = compactMediaLyricWidth
 		}
 		return islandFrame{width: w + extraW, height: idleCapsuleHeight, notch: notch}
+	case islandModeTimer:
+		return islandFrame{width: compactTimerWidth + extraW, height: idleCapsuleHeight, notch: notch}
 	case islandModeTodo:
 		return islandFrame{width: compactWidth + extraW, height: compactHeight, notch: notch}
 	default:

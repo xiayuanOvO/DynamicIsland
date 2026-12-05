@@ -7,6 +7,7 @@ type islandMode uint8
 const (
 	islandModeIdle islandMode = iota
 	islandModePlayback
+	islandModeTimer
 	islandModeTodo
 )
 
@@ -15,6 +16,9 @@ const (
 func (a *island) mode() islandMode {
 	if track := a.media.track; track.Playing && strings.TrimSpace(track.Title) != "" {
 		return islandModePlayback
+	}
+	if a.timer.active() {
+		return islandModeTimer
 	}
 	if a.todos.next() != nil {
 		return islandModeTodo

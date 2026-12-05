@@ -15,6 +15,7 @@ const (
 	widgetMedia     panelWidgetID = "media"
 	widgetTodo      panelWidgetID = "todo"
 	widgetClipboard panelWidgetID = "clipboard"
+	widgetTimer     panelWidgetID = "timer"
 )
 
 type widgetSize string
@@ -88,6 +89,8 @@ func widgetDisplayName(id panelWidgetID) string {
 		return "媒体播放"
 	case widgetTodo:
 		return "待办事项"
+	case widgetTimer:
+		return "倒计时"
 	case widgetClipboard:
 		return "剪贴板历史"
 	default:

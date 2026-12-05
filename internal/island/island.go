@@ -62,6 +62,7 @@ type island struct {
 	todos              todoComponent
 	clipboard          clipboardComponent
 	recording          screenRecordComponent
+	timer              timerComponent
 	widgetDrag         widgetDragState
 	editingWidgets     bool
 	activeStage        panelWidgetID
@@ -152,6 +153,7 @@ func (a *island) start() {
 			a.media.stopWatch = nil
 		}
 		a.media.stopWave()
+		a.timer.stopWatch()
 		a.shutdownScreenRecord()
 		close(a.previewJobs)
 		mygo.GlobalShortcut.UnregisterAll()

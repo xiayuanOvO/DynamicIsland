@@ -123,9 +123,10 @@ func (a *island) hover(c *ui.Context, hovered bool) {
 
 func (a *island) header(c *ui.Context, open float32) bool {
 	docked := a.dock.side.isSide()
+	now := c.Now()
+	a.checkTimer(now)
 	mode := a.mode()
 	track := a.media.track
-	now := c.Now()
 	alertActive, alertProgress, alertExiting := false, float32(0), false
 	if !docked && !a.expanded {
 		alertActive, alertProgress, alertExiting = a.activeCapsuleAlert(now, c.Preferences().ReduceMotion)
@@ -162,6 +163,9 @@ func (a *island) header(c *ui.Context, open float32) bool {
 			if alertActive && a.alert.kind == capsuleAlertTodo {
 				a.clearCapsuleAlert()
 				a.openTodos()
+			} else if alertActive && a.alert.kind == capsuleAlertTimer {
+				a.clearCapsuleAlert()
+				a.openTimer()
 			} else {
 				var clickX float32
 				if press != nil {
@@ -256,6 +260,9 @@ func (a *island) header(c *ui.Context, open float32) bool {
 					}
 				})
 			})
+		}
+		if baseAlpha > 0.01 && mode == islandModeTimer {
+			a.compactTimerView(c, docked, baseAlpha, offset, baseShiftY)
 		}
 		if baseAlpha > 0.01 && mode == islandModeTodo {
 			item := a.todos.next()
@@ -396,6 +403,8 @@ func (a *island) gridBody(c *ui.Context, frame islandFrame) bool {
 				dy := a.widgetDrag.pointerY - a.widgetDrag.startY
 
 				switch slot.id {
+				case widgetTimer:
+					continue
 				case widgetBattery, widgetMedia:
 					if progress >= panelCardPreviewEnd {
 						continue
