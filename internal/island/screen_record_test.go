@@ -334,8 +334,14 @@ func TestScreenRecordResizeSelectionByEdgesAndCorners(t *testing.T) {
 
 	// Right-click in fullscreen mode exits prepare immediately.
 	a.triggerScreenRecord()
-	if a.recording.phase != recordPhasePrepare || a.recording.scope != recordScopeFull {
-		t.Fatalf("expected fullscreen prepare, got phase=%v scope=%v", a.recording.phase, a.recording.scope)
+	if a.recording.phase != recordPhasePrepare || a.recording.scope != recordScopeArea {
+		t.Fatalf("expected remembered area prepare, got phase=%v scope=%v", a.recording.phase, a.recording.scope)
+	}
+	if err := toolbar.Click("全屏"); err != nil {
+		t.Fatal(err)
+	}
+	if a.recording.scope != recordScopeFull {
+		t.Fatalf("expected fullscreen scope, got %v", a.recording.scope)
 	}
 	view.PressButton(1, 400, 400)
 	view.Release(400, 400)
@@ -377,12 +383,206 @@ func TestRecordOverlayHitRectAndCursorReleaseAfterSelection(t *testing.T) {
 		t.Fatalf("expected fullscreen hit rect while dragging, got %+v", got)
 	}
 
-	// Once selection is settled, hit layer shrinks to selection + 8px edge margin and cursor releases to default.
-	wantHit := ui.Rect{X: 192, Y: 172, W: 316, H: 216}
-	if got := recordOverlayHitRect(recordScopeArea, false, sel, bounds); got != wantHit {
-		t.Fatalf("expected hit rect %+v after selection, got %+v", wantHit, got)
+	// Once selection is settled, hit layer remains fullscreen so left-dragging outside starts a fresh selection,
+	// while idle cursor outside stays default.
+	if got := recordOverlayHitRect(recordScopeArea, false, sel, bounds); got != bounds {
+		t.Fatalf("expected fullscreen hit rect %+v after selection, got %+v", bounds, got)
 	}
 	if got := cursorForRecordDrag(recordDragNew, true); got != ui.CursorDefault {
 		t.Fatalf("expected default cursor outside settled selection, got %v", got)
 	}
+}
+
+func TestScreenRecordRemembersScopeAndSelection(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	display := mygo.Display{
+		ID:       1,
+		Bounds:   mygo.Rectangle{X: 0, Y: 0, Width: 1280, Height: 800},
+		WorkArea: mygo.Rectangle{X: 0, Y: 28, Width: 1280, Height: 772},
+	}
+	newIsland := func(d mygo.Display, settings appSettings) island {
+		return island{
+			statePath: statePath,
+			settings:  settings,
+			listDisplays: func() ([]mygo.Display, mygo.Display) {
+				return []mygo.Display{d}, d
+			},
+			recording: screenRecordComponent{
+				audioLoaded:  true,
+				audioSources: screenrec.DefaultAudioSources(),
+				listAudioFn:  func(context.Context) []screenrec.AudioSource { return screenrec.DefaultAudioSources() },
+			},
+		}
+	}
+
+	// Default starts in fullscreen and stays fullscreen on next open.
+	a := newIsland(display, appSettings{})
+	a.triggerScreenRecord()
+	if a.recording.scope != recordScopeFull {
+		t.Fatalf("expected initial fullscreen scope, got %v", a.recording.scope)
+	}
+	a.cancelScreenRecordPrepare()
+	a.triggerScreenRecord()
+	if a.recording.scope != recordScopeFull {
+		t.Fatalf("expected remembered fullscreen scope, got %v", a.recording.scope)
+	}
+
+	// Switch to area mode and select a region.
+	toolbar := ui.NewTester(a.recordToolbarView, 446, 50)
+	view := ui.NewTester(a.recordPrepareView, 1280, 800)
+	if err := toolbar.Click("范围"); err != nil {
+		t.Fatal(err)
+	}
+	view.Press(200, 150)
+	view.Move(520, 390)
+	view.Release(520, 390)
+	want := screenrec.Rect{X: 200, Y: 150, Width: 320, Height: 240}
+	if a.recording.selection != want {
+		t.Fatalf("expected selection %+v, got %+v", want, a.recording.selection)
+	}
+	a.cancelScreenRecordPrepare()
+
+	// Reopening after reloading persisted settings restores area scope and the last selection.
+	loaded, err := loadSettings(a.settingsPath())
+	if err != nil {
+		t.Fatalf("loadSettings: %v", err)
+	}
+	if loaded.RecordScope != recordScopeArea || loaded.RecordArea != want {
+		t.Fatalf("persisted record settings = (scope=%d, area=%+v), want (area, %+v)", loaded.RecordScope, loaded.RecordArea, want)
+	}
+
+	b := newIsland(display, loaded)
+	b.triggerScreenRecord()
+	if b.recording.scope != recordScopeArea || b.recording.selection != want {
+		t.Fatalf("expected restored area scope and selection %+v, got scope=%v sel=%+v", want, b.recording.scope, b.recording.selection)
+	}
+	if !b.canStartRecording() {
+		t.Fatal("expected restored selection to be immediately recordable")
+	}
+
+	// Resizing the restored selection by dragging its right edge updates and persists it.
+	viewB := ui.NewTester(b.recordPrepareView, 1280, 800)
+	viewB.Press(520, 260)
+	viewB.Move(600, 260)
+	viewB.Release(600, 260)
+	resized := screenrec.Rect{X: 200, Y: 150, Width: 400, Height: 240}
+	if b.recording.selection != resized {
+		t.Fatalf("expected resized selection %+v, got %+v", resized, b.recording.selection)
+	}
+
+	// Left-dragging outside the restored selection draws a fresh selection and persists it.
+	viewB.Press(700, 420)
+	viewB.Move(940, 600)
+	viewB.Release(940, 600)
+	redrawn := screenrec.Rect{X: 700, Y: 420, Width: 240, Height: 180}
+	if b.recording.selection != redrawn {
+		t.Fatalf("expected redrawn selection %+v, got %+v", redrawn, b.recording.selection)
+	}
+	loaded, err = loadSettings(b.settingsPath())
+	if err != nil {
+		t.Fatalf("loadSettings after redraw: %v", err)
+	}
+	if loaded.RecordArea != redrawn {
+		t.Fatalf("expected persisted redrawn area %+v, got %+v", redrawn, loaded.RecordArea)
+	}
+
+	// Switching to a smaller display clamps the remembered selection inside the display bounds.
+	smallDisplay := mygo.Display{
+		ID:       2,
+		Bounds:   mygo.Rectangle{X: 0, Y: 0, Width: 800, Height: 500},
+		WorkArea: mygo.Rectangle{X: 0, Y: 28, Width: 800, Height: 472},
+	}
+	c := newIsland(smallDisplay, loaded)
+	c.triggerScreenRecord()
+	wantClamped := screenrec.Rect{X: 560, Y: 320, Width: 240, Height: 180}
+	if c.recording.selection != wantClamped {
+		t.Fatalf("expected clamped selection %+v on smaller display, got %+v", wantClamped, c.recording.selection)
+	}
+
+	// Switching back to fullscreen persists fullscreen for next open.
+	toolbarC := ui.NewTester(c.recordToolbarView, 446, 50)
+	if err := toolbarC.Click("全屏"); err != nil {
+		t.Fatal(err)
+	}
+	c.cancelScreenRecordPrepare()
+	c.triggerScreenRecord()
+	if c.recording.scope != recordScopeFull {
+		t.Fatalf("expected fullscreen remembered after switching back, got %v", c.recording.scope)
+	}
+	// Switching back to area restores the saved area again.
+	if err := toolbarC.Click("范围"); err != nil {
+		t.Fatal(err)
+	}
+	if c.recording.selection != wantClamped {
+		t.Fatalf("expected saved area %+v restored when switching to area, got %+v", wantClamped, c.recording.selection)
+	}
+}
+
+func TestScreenRecordPrepareEscapeAndEnterShortcuts(t *testing.T) {
+	started := make(chan screenrec.Options, 1)
+	display := mygo.Display{
+		ID:       1,
+		Bounds:   mygo.Rectangle{X: 0, Y: 0, Width: 1280, Height: 800},
+		WorkArea: mygo.Rectangle{X: 0, Y: 28, Width: 1280, Height: 772},
+	}
+	a := island{
+		statePath: filepath.Join(t.TempDir(), "state.json"),
+		listDisplays: func() ([]mygo.Display, mygo.Display) {
+			return []mygo.Display{display}, display
+		},
+		recording: screenRecordComponent{
+			audioLoaded:  true,
+			audioSources: screenrec.DefaultAudioSources(),
+			listAudioFn:  func(context.Context) []screenrec.AudioSource { return screenrec.DefaultAudioSources() },
+			startFn: func(_ context.Context, opts screenrec.Options) (*screenrec.Session, error) {
+				started <- opts
+				done := make(chan screenrec.Result, 1)
+				return screenrec.NewTestSession("/tmp/demo.mp4", func() (string, error) {
+					close(done)
+					return "/tmp/demo.mp4", nil
+				}, done), nil
+			},
+			dispatch: func(fn func()) { fn() },
+		},
+	}
+
+	// Escape exits prepare phase.
+	a.triggerScreenRecord()
+	view := ui.NewTester(a.recordPrepareView, 1280, 800)
+	toolbar := ui.NewTester(a.recordToolbarView, 446, 50)
+	view.Key(0, ui.KeyEscape)
+	if a.recording.phase != recordPhaseIdle {
+		t.Fatalf("expected Escape to cancel prepare, got phase=%v", a.recording.phase)
+	}
+
+	// Area mode without selection ignores Enter; Escape from toolbar exits.
+	a.triggerScreenRecord()
+	if err := toolbar.Click("范围"); err != nil {
+		t.Fatal(err)
+	}
+	view.Key(0, ui.KeyEnter)
+	if a.recording.phase != recordPhasePrepare {
+		t.Fatalf("expected Enter without selection to stay in prepare, got phase=%v", a.recording.phase)
+	}
+	toolbar.Key(0, ui.KeyEscape)
+	if a.recording.phase != recordPhaseIdle {
+		t.Fatalf("expected toolbar Escape to cancel prepare, got phase=%v", a.recording.phase)
+	}
+
+	// Area mode with selection starts recording on Enter.
+	a.triggerScreenRecord()
+	view.Press(120, 140)
+	view.Move(420, 340)
+	view.Release(420, 340)
+	view.Key(0, ui.KeyEnter)
+	select {
+	case opts := <-started:
+		want := screenrec.Rect{X: 120, Y: 140, Width: 300, Height: 200}
+		if opts.Area == nil || *opts.Area != want {
+			t.Fatalf("expected Enter to start area recording with %+v, got %+v", want, opts.Area)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for Enter to start recording")
+	}
+	a.stopScreenRecording()
 }

@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -48,6 +49,7 @@ type screenRecordComponent struct {
 	phase screenRecordPhase
 
 	registeredShortcut string
+	prepareHotkeys     []string
 	hotkeyFailed       bool
 	editingShortcut    bool
 	shortcutProblem    string
@@ -319,16 +321,59 @@ func (a *island) targetRecordDisplay() mygo.Display {
 	return d
 }
 
+func (a *island) persistRecordSettings() {
+	if a.statePath == "" {
+		return
+	}
+	a.settingsSaveAt = time.Now()
+	a.saveSettings()
+}
+
+func clampSelectionToDisplay(rect screenrec.Rect, maxW, maxH int) screenrec.Rect {
+	if !rect.Valid() {
+		return screenrec.Rect{}
+	}
+	w, h := rect.Width, rect.Height
+	if maxW > 0 {
+		w = min(w, maxW)
+	}
+	if maxH > 0 {
+		h = min(h, maxH)
+	}
+	x, y := rect.X, rect.Y
+	if maxW > 0 {
+		x = max(0, min(maxW-w, x))
+	} else {
+		x = max(0, x)
+	}
+	if maxH > 0 {
+		y = max(0, min(maxH-h, y))
+	} else {
+		y = max(0, y)
+	}
+	out := screenrec.Rect{X: x, Y: y, Width: w, Height: h}
+	if !out.Valid() {
+		return screenrec.Rect{}
+	}
+	return out
+}
+
 func (a *island) openScreenRecordPrepare() {
 	r := &a.recording
 	r.phase = recordPhasePrepare
 	r.scope = recordScopeFull
+	if a.settings.RecordScope == recordScopeArea {
+		r.scope = recordScopeArea
+	}
 	r.dragging = false
 	r.dragMode = recordDragNone
 	r.hoverMode = recordDragNone
-	r.selection = screenrec.Rect{}
 	r.errMsg = ""
 	r.display = a.targetRecordDisplay()
+	r.selection = screenrec.Rect{}
+	if r.scope == recordScopeArea {
+		r.selection = clampSelectionToDisplay(a.settings.RecordArea, r.display.Bounds.Width, r.display.Bounds.Height)
+	}
 	a.refreshRecordAudioSources()
 
 	if a.win == nil {
@@ -356,6 +401,7 @@ func (a *island) openScreenRecordPrepare() {
 	allowWindowOverMenuBar(r.overlayWin, overlayBounds)
 	r.overlayWin.OnClosed(func() {
 		r.overlayWin = nil
+		a.unregisterRecordPrepareHotkeys()
 		a.closeRecordToolbar()
 		if r.phase == recordPhasePrepare {
 			r.phase = recordPhaseIdle
@@ -366,6 +412,36 @@ func (a *island) openScreenRecordPrepare() {
 	r.overlayWin.Show()
 	r.overlayWin.Focus()
 	a.openRecordToolbar()
+	a.registerRecordPrepareHotkeys()
+}
+
+func (a *island) registerRecordPrepareHotkeys() {
+	if a.win == nil || (runtime.GOOS != "darwin" && runtime.GOOS != "windows") {
+		return
+	}
+	a.unregisterRecordPrepareHotkeys()
+	bind := func(acc string, fn func()) {
+		if err := mygo.GlobalShortcut.Register(acc, fn); err == nil {
+			a.recording.prepareHotkeys = append(a.recording.prepareHotkeys, acc)
+		}
+	}
+	bind("Escape", func() {
+		if a.recording.phase == recordPhasePrepare {
+			a.cancelScreenRecordPrepare()
+		}
+	})
+	bind("Return", func() {
+		if a.recording.phase == recordPhasePrepare && a.canStartRecording() {
+			a.startScreenRecording()
+		}
+	})
+}
+
+func (a *island) unregisterRecordPrepareHotkeys() {
+	for _, acc := range a.recording.prepareHotkeys {
+		mygo.GlobalShortcut.Unregister(acc)
+	}
+	a.recording.prepareHotkeys = nil
 }
 
 func (a *island) openRecordToolbar() {
@@ -438,6 +514,7 @@ func (a *island) handleRecordPrepareRightClick() {
 }
 
 func (a *island) closeRecordOverlay() {
+	a.unregisterRecordPrepareHotkeys()
 	a.closeRecordToolbar()
 	if a.recording.overlayWin != nil {
 		w := a.recording.overlayWin
@@ -637,6 +714,10 @@ func (a *island) recordPrepareView(c *ui.Context) {
 				}
 				if rect.Valid() {
 					r.selection = rect
+					if a.settings.RecordArea != rect {
+						a.settings.RecordArea = rect
+						a.persistRecordSettings()
+					}
 				}
 				r.hoverMode = hitTestSelectionEdge(r.selection, x, y)
 				if r.toolbarWin != nil {
@@ -668,9 +749,8 @@ func (a *island) recordPrepareView(c *ui.Context) {
 				return
 			}
 			sel := r.currentSelection(int(bounds.W), int(bounds.H))
-			// Before selecting or while dragging, cover the full screen to capture pointer input;
-			// once a selection is settled, restrict the hit layer to the selection box + edge margin
-			// so areas outside become click-through and release the mouse immediately.
+			// Keep a near-zero alpha hit layer across the full screen so dragging outside
+			// an existing selection immediately starts a new selection.
 			hitRect := recordOverlayHitRect(r.scope, r.dragging, sel, bounds)
 			p.Fill(hitRect, ui.RGBA(0, 0, 0, 0.005), 0)
 			if !sel.Valid() {
@@ -844,9 +924,16 @@ func (a *island) recordToolbarView(c *ui.Context) {
 				r.errMsg = ""
 				if target == recordScopeFull {
 					r.selection = screenrec.Rect{}
+				} else if !r.selection.Valid() {
+					r.selection = clampSelectionToDisplay(a.settings.RecordArea, r.display.Bounds.Width, r.display.Bounds.Height)
+				}
+				if a.settings.RecordScope != target {
+					a.settings.RecordScope = target
+					a.persistRecordSettings()
 				}
 				if r.overlayWin != nil {
 					r.overlayWin.Invalidate()
+					r.overlayWin.Show()
 					r.overlayWin.Focus()
 					raiseWindowAbove(r.toolbarWin, r.overlayWin)
 				}
@@ -934,7 +1021,13 @@ func (a *island) popupRecordAudioMenu() {
 			},
 		})
 	}
+	a.unregisterRecordPrepareHotkeys()
 	mygo.NewMenu(items).Popup(a.recording.toolbarWin)
+	if a.recording.phase == recordPhasePrepare && a.recording.overlayWin != nil {
+		a.registerRecordPrepareHotkeys()
+		a.recording.overlayWin.Focus()
+		raiseWindowAbove(a.recording.toolbarWin, a.recording.overlayWin)
+	}
 }
 
 func (r *screenRecordComponent) isDraggingNewSelection(maxW, maxH int) bool {
@@ -1019,15 +1112,7 @@ func hitTestSelectionEdge(sel screenrec.Rect, x, y float32) recordDragMode {
 	}
 }
 
-func recordOverlayHitRect(scope int, dragging bool, sel screenrec.Rect, bounds ui.Rect) ui.Rect {
-	if scope == recordScopeArea && !dragging && sel.Valid() {
-		const edge = float32(8)
-		x1 := max(bounds.X, float32(sel.X)-edge)
-		y1 := max(bounds.Y, float32(sel.Y)-edge)
-		x2 := min(bounds.X+bounds.W, float32(sel.X+sel.Width)+edge)
-		y2 := min(bounds.Y+bounds.H, float32(sel.Y+sel.Height)+edge)
-		return ui.Rect{X: x1, Y: y1, W: max(0, x2-x1), H: max(0, y2-y1)}
-	}
+func recordOverlayHitRect(_ int, _ bool, _ screenrec.Rect, bounds ui.Rect) ui.Rect {
 	return bounds
 }
 
@@ -1141,6 +1226,18 @@ func (a *island) startScreenRecording() {
 	if r.scope == recordScopeArea {
 		rect := r.selection
 		area = &rect
+	}
+	settingsChanged := false
+	if a.settings.RecordScope != r.scope {
+		a.settings.RecordScope = r.scope
+		settingsChanged = true
+	}
+	if r.scope == recordScopeArea && r.selection.Valid() && a.settings.RecordArea != r.selection {
+		a.settings.RecordArea = r.selection
+		settingsChanged = true
+	}
+	if settingsChanged {
+		a.persistRecordSettings()
 	}
 	audio := screenrec.ResolveAudioSource(a.ensureRecordAudioSources(), a.settings.RecordAudioID)
 	opts := screenrec.Options{

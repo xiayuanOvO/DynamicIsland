@@ -23,10 +23,10 @@ type AudioSource struct {
 }
 
 type Rect struct {
-	X      int
-	Y      int
-	Width  int
-	Height int
+	X      int `json:"x"`
+	Y      int `json:"y"`
+	Width  int `json:"width"`
+	Height int `json:"height"`
 }
 
 // NormalizeFromPoints builds a positive-sized rectangle from two arbitrary corner points,
