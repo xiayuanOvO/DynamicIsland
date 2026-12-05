@@ -48,3 +48,10 @@
 - 不打断人手上的事
 - 常用的好做，会丢东西的难误碰
 - 界面自己说明自己
+
+# 视觉与设计语言
+
+- **通透无框**：展开面板主舞台与详情页内容直接落在玻璃表面上，不堆砌灰底圆角大盒子或嵌套卡片；交互控件优先采用无框图标按钮、圆形主控键、精密刻度/波形与柔和悬停反馈，与媒体播放主舞台保持同一设计语言
+- **详情页统一规范**：所有二级详情页（待办、剪贴板历史、天气及新增详情页）必须复用 `internal/island/detail_header.go` 中的 `detailPadY`、`detailPadX`、`detailHeaderBodyGap`、`detailHeaderRow`、`detailBackButton`、`detailHeaderIconButton` 与 `detailTitleFontSize`，禁止在各页面单独硬编码返回按钮尺寸、顶栏高度或外层边距
+- **同行控件等高对齐**：顶栏中返回按钮、标题/搜索框、右侧主按钮或图标按钮必须使用同一基准高度（`detailHeaderHeight`）并垂直居中对齐
+- **叠层容器不绕过内边距**：在带 `Padding` 的容器内使用 `Absolute().Top(0).Left(0).Right(0)` 做页面过渡时，必须先包一层 `ui.Box(...).Fill()` 作为定位基准，避免绝对定位覆盖父容器内边距

@@ -495,14 +495,14 @@ func (a *island) weatherDetailView(c *ui.Context) {
 		metrics = append(metrics, fmt.Sprintf("风速 %d km/h", cur.WindSpeed))
 	}
 
-	ui.Column(c.Key("weather-detail-body")).Fill().Padding(16, 22).Gap(10).Children(func() {
-		ui.Row(c.Key("weather-detail-bar")).FillWidth().Height(26).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
-			if iconButton(c.Key("back"), backIcon, "返回岛面板").Clicked() {
+	ui.Column(c.Key("weather-detail-body")).Fill().Padding(detailPadY, detailPadX).Gap(detailHeaderBodyGap).Children(func() {
+		detailHeaderRow(c, "weather-detail-bar", func() {
+			detailBackButton(c, func() {
 				a.idle.weatherOpen = false
 				a.extendHoverGrace()
-			}
+			})
 			ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-				ui.Text(c, cityName).SingleLine().Ellipsis("…").FontSize(14).FontWeight(650).TextColor(text)
+				ui.Text(c, cityName).SingleLine().Ellipsis("…").FontSize(detailTitleFontSize).FontWeight(650).TextColor(text)
 				if located {
 					ui.Icon(c, locationArrowIcon).Size(10.5, 10.5).Shrink(0).TextColor(c.Theme().Accent)
 				}

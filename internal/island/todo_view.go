@@ -303,33 +303,35 @@ func (a *island) todoView(c *ui.Context, frame islandFrame) {
 	if t.problem != "" {
 		footer = todoEditorStatus + todoEditorGap
 	}
-	ui.Themed(c.Key("todos"), panelTheme(c)).Fill().MinHeight(0).Padding(14, 22).Background(ui.Transparent).Children(func() {
-		if editor < 1 {
-			ui.Column(c.Key("todo-list-page")).Absolute().Top(0).Left(0).Right(0).Bottom(footer).
-				Gap(todoEditorGap).Opacity(1-editor).Translate(0, -6*editor).
-				IgnoreInput(t.draft != nil).Children(func() { a.todoList(c) })
-		}
-		if draft != nil && editor > 0 {
-			ui.Column(c.Key("todo-editor-page")).Absolute().Top(0).Left(0).Right(0).Bottom(footer).
-				Gap(todoEditorGap).Opacity(editor).Translate(0, 6*(1-editor)).
-				IgnoreInput(t.draft == nil).Children(func() { a.todoEditor(c, draft, min(1, max(0, frame.schedule))) })
-		}
-		if t.problem != "" {
-			ui.Text(c, t.problem).Absolute().Bottom(0).Left(0).Right(0).Height(todoEditorStatus).
-				FontSize(11).TextColor(colorsFor(c.Theme().Dark).problem).SingleLine().Ellipsis("…")
-		}
+	ui.Themed(c.Key("todos"), panelTheme(c)).Fill().MinHeight(0).Padding(detailPadY, detailPadX).Background(ui.Transparent).Children(func() {
+		ui.Box(c.Key("todo-pages")).Fill().MinHeight(0).Children(func() {
+			if editor < 1 {
+				ui.Column(c.Key("todo-list-page")).Absolute().Top(0).Left(0).Right(0).Bottom(footer).
+					Gap(detailHeaderBodyGap).Opacity(1-editor).Translate(0, -6*editor).
+					IgnoreInput(t.draft != nil).Children(func() { a.todoList(c) })
+			}
+			if draft != nil && editor > 0 {
+				ui.Column(c.Key("todo-editor-page")).Absolute().Top(0).Left(0).Right(0).Bottom(footer).
+					Gap(todoEditorGap).Opacity(editor).Translate(0, 6*(1-editor)).
+					IgnoreInput(t.draft == nil).Children(func() { a.todoEditor(c, draft, min(1, max(0, frame.schedule))) })
+			}
+			if t.problem != "" {
+				ui.Text(c, t.problem).Absolute().Bottom(0).Left(0).Right(0).Height(todoEditorStatus).
+					FontSize(11).TextColor(colorsFor(c.Theme().Dark).problem).SingleLine().Ellipsis("…")
+			}
+		})
 	})
 }
 
 func (a *island) todoList(c *ui.Context) {
 	t := &a.todos
-	ui.Row(c).FillWidth().Height(32).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
-		if iconButton(c.Key("back"), backIcon, "返回岛面板").Clicked() {
+	detailHeaderRow(c, "todo-header", func() {
+		detailBackButton(c, func() {
 			t.open = false
 			a.extendHoverGrace()
-		}
-		ui.Text(c, "待办事项").Grow(1).FontSize(17).FontWeight(650).TextColor(c.Theme().Text)
-		if ui.PrimaryButton(c.Key("add"), "新建待办").Height(30).Disabled(t.loadFailed).Clicked() {
+		})
+		ui.Text(c, "待办事项").Grow(1).FontSize(detailTitleFontSize).FontWeight(650).TextColor(c.Theme().Text)
+		if ui.PrimaryButton(c.Key("add"), "新建待办").Label("新建待办").Height(detailHeaderHeight).Disabled(t.loadFailed).Clicked() {
 			t.draft = &todoDraft{item: todoItem{Due: c.Now().Add(time.Hour).Truncate(time.Minute), LeadMinutes: 15}}
 		}
 	})
@@ -431,7 +433,7 @@ func (a *island) todoEditor(c *ui.Context, d *todoDraft, schedule float32) {
 			a.todos.closeEditor()
 		}
 	}
-	ui.Text(c, title).Height(todoEditorTitle).Shrink(0).FontSize(18).FontWeight(650).TextColor(c.Theme().Text)
+	ui.Text(c, title).Height(todoEditorTitle).Shrink(0).FontSize(detailTitleFontSize).FontWeight(650).TextColor(c.Theme().Text)
 	ui.Column(c.Key("todo-form")).FillWidth().Shrink(0).Children(func() {
 		ui.Column(c.Key("todo-fields")).FillWidth().Shrink(0).Gap(todoEditorGap).Children(func() {
 			titleInput := ui.TextInput(c.Key("title"), &d.item.Title).FillWidth().Height(todoEditorName).Shrink(0).Label("待办名称").Placeholder("待办名称").AutoFocus()

@@ -266,17 +266,17 @@ func (a *island) clipboardPreviewCardWithSize(c *ui.Context, height, opacity flo
 func (a *island) clipboardView(c *ui.Context, interactive bool, write func(transfer.Data) error) {
 	history := &a.clipboard
 	ui.Themed(c.Key("clipboard-history"), panelTheme(c)).FillWidth().Height(clipboardPanelHeight).
-		Shrink(0).Padding(12, 14).Gap(8).Background(ui.Transparent).Children(func() {
+		Shrink(0).Padding(detailPadY, detailPadX).Gap(detailHeaderBodyGap).Background(ui.Transparent).Children(func() {
 		var search ui.Element
 		if !history.confirmClear {
-			ui.Row(c.Key("toolbar")).FillWidth().Height(40).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
-				if iconButton(c.Key("back"), backIcon, "返回岛面板").Size(40, 40).Clicked() {
+			detailHeaderRow(c, "toolbar", func() {
+				detailBackButton(c, func() {
 					history.open, history.confirmClear = false, false
 					a.extendHoverGrace()
-				}
-				search = ui.SearchField(c.Key("search"), &history.query).Grow(1).MinWidth(0).Height(36).
+				})
+				search = ui.SearchField(c.Key("search"), &history.query).Grow(1).MinWidth(0).Height(detailHeaderHeight).
 					Label("搜索剪贴板历史").Placeholder("搜索记录")
-				if history.hasEntries && iconButton(c.Key("clear"), clearClipboardIcon, "清空历史").Size(40, 40).Clicked() {
+				if history.hasEntries && detailHeaderIconButton(c, "clear", clearClipboardIcon, "清空历史").Clicked() {
 					history.confirmClear = true
 				}
 			})
