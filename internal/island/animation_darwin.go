@@ -81,6 +81,21 @@ func excludeWindowFromCapture(win *mygo.Window) {
 	objc.Send[objc.ID](window, objc.RegisterName("setSharingType:"), nsWindowSharingNone)
 }
 
+func allowWindowOverMenuBar(win *mygo.Window, bounds mygo.Rectangle) {
+	if win == nil {
+		return
+	}
+	window := objc.ID(win.NativeHandle())
+	if window == 0 {
+		return
+	}
+	// Raise above the menu bar (NSMainMenuWindowLevel = 24) so AppKit does
+	// not push the window below the menu bar when applying its frame.
+	const nsStatusWindowLevel = 25
+	objc.Send[objc.ID](window, objc.RegisterName("setLevel:"), nsStatusWindowLevel)
+	win.SetBounds(bounds)
+}
+
 func raiseWindowAbove(win, below *mygo.Window) {
 	if win == nil || below == nil {
 		return

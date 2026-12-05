@@ -336,17 +336,24 @@ func (a *island) openScreenRecordPrepare() {
 	}
 	a.closeRecordOverlay()
 	b := r.display.Bounds
-	pos := mygo.Point{X: b.X, Y: b.Y}
+	overlayBounds := mygo.Rectangle{
+		X:      b.X,
+		Y:      b.Y,
+		Width:  max(320, b.Width),
+		Height: max(200, b.Height),
+	}
+	pos := mygo.Point{X: overlayBounds.X, Y: overlayBounds.Y}
 	r.overlayWin = mygo.NewWindow(mygo.WindowOptions{
 		Title: "录屏准备", Content: ui.View(a.recordPrepareView),
-		Position: &pos, Width: max(320, b.Width), Height: max(200, b.Height),
-		Frameless: true, Transparent: true, Panel: true, AlwaysOnTop: true,
+		Position: &pos, Width: overlayBounds.Width, Height: overlayBounds.Height,
+		Hidden: true, Frameless: true, Transparent: true, Panel: true, AlwaysOnTop: true,
 		SkipTaskbar: true, DisableResize: true, DisableMove: true,
 		DisableMaximize: true, DisableMinimize: true, DisableFullScreen: true,
 		DisableShadow: true, BackgroundColor: "#00000000",
 	})
 	makeIslandWindowBorderless(r.overlayWin)
 	configureFloatingWindow(r.overlayWin)
+	allowWindowOverMenuBar(r.overlayWin, overlayBounds)
 	r.overlayWin.OnClosed(func() {
 		r.overlayWin = nil
 		a.closeRecordToolbar()
@@ -356,6 +363,7 @@ func (a *island) openScreenRecordPrepare() {
 			r.selection = screenrec.Rect{}
 		}
 	})
+	r.overlayWin.Show()
 	r.overlayWin.Focus()
 	a.openRecordToolbar()
 }
@@ -489,7 +497,7 @@ func (a *island) openRecordFrame(area screenrec.Rect) {
 	r.frameWin = mygo.NewWindow(mygo.WindowOptions{
 		Title: "录屏边框", Content: ui.View(a.recordFrameView),
 		Position: &pos, Width: bounds.Width, Height: bounds.Height,
-		Frameless: true, Transparent: true, Panel: true, AlwaysOnTop: true,
+		Hidden: true, Frameless: true, Transparent: true, Panel: true, AlwaysOnTop: true,
 		SkipTaskbar: true, IgnoreMouseEvents: true, DisableResize: true, DisableMove: true,
 		DisableMaximize: true, DisableMinimize: true, DisableFullScreen: true,
 		DisableShadow: true, BackgroundColor: "#00000000",
@@ -497,6 +505,7 @@ func (a *island) openRecordFrame(area screenrec.Rect) {
 	makeIslandWindowBorderless(r.frameWin)
 	excludeWindowFromCapture(r.frameWin)
 	configureFloatingWindow(r.frameWin)
+	allowWindowOverMenuBar(r.frameWin, bounds)
 	r.frameWin.OnClosed(func() {
 		r.frameWin = nil
 		r.frameActive = false
