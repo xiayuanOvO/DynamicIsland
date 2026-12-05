@@ -3,11 +3,13 @@
 package island
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"testing"
 	"time"
 
+	"dynamicisland/internal/screenrec"
 	"github.com/ebitengine/purego/objc"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -88,7 +90,10 @@ func checkDesktopNotch() error {
 			}
 		}
 	}
-	return checkDesktopNotchDrag(win, layer)
+	if err := checkDesktopNotchDrag(win, layer); err != nil {
+		return err
+	}
+	return checkDesktopRecordOverlayAndFrame(win)
 }
 
 func checkDesktopNotchDrag(win *mygo.Window, layer objc.ID) error {
@@ -134,6 +139,48 @@ func checkDesktopNotchDrag(win *mygo.Window, layer objc.ID) error {
 	}
 	if radius := objc.Send[float64](layer, objc.RegisterName("cornerRadius")); radius != float64(islandCornerRadius(floating.height)) {
 		return fmt.Errorf("expanded floating panel has corner radius %g", radius)
+	}
+	return nil
+}
+
+func checkDesktopRecordOverlayAndFrame(host *mygo.Window) error {
+	display := mygo.Screen.PrimaryDisplay()
+	a := island{
+		win: host,
+		listDisplays: func() ([]mygo.Display, mygo.Display) {
+			return []mygo.Display{display}, display
+		},
+		recording: screenRecordComponent{
+			audioLoaded:  true,
+			audioSources: screenrec.DefaultAudioSources(),
+			listAudioFn:  func(context.Context) []screenrec.AudioSource { return screenrec.DefaultAudioSources() },
+		},
+	}
+	a.openScreenRecordPrepare()
+	defer a.closeRecordOverlay()
+	if a.recording.overlayWin == nil {
+		return fmt.Errorf("expected recording overlay window to open")
+	}
+	if got := a.recording.overlayWin.Bounds(); got != display.Bounds {
+		return fmt.Errorf("recording overlay bounds = %+v, want %+v", got, display.Bounds)
+	}
+
+	// Verify active recording frame stays pinned to the exact selected bounds even inside the menu bar region.
+	for _, area := range []screenrec.Rect{
+		{X: 100, Y: 0, Width: 300, Height: 200},
+		{X: 100, Y: 10, Width: 300, Height: 200},
+		{X: 200, Y: 200, Width: 300, Height: 200},
+	} {
+		a.openRecordFrame(area)
+		if a.recording.frameWin == nil {
+			return fmt.Errorf("expected recording frame window for area %+v", area)
+		}
+		want := recordFrameBounds(display.Bounds, area)
+		got := a.recording.frameWin.Bounds()
+		a.closeRecordFrame()
+		if got != want {
+			return fmt.Errorf("recording frame bounds for area %+v = %+v, want %+v", area, got, want)
+		}
 	}
 	return nil
 }
