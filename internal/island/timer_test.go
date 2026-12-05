@@ -108,8 +108,8 @@ func TestTimerStageAndCompactViewInteractions(t *testing.T) {
 	view := ui.NewTester(func(c *ui.Context) {
 		a.stageBody(c, a.shownFrame)
 	}, panelWidth, a.stageOverviewHeight()+panelBodyBottomPadding)
-	if !view.HasText("25 分") || !view.HasText("10 分钟") {
-		t.Fatalf("timer idle panel missing preset/custom controls: %v", view.Texts())
+	if !view.HasText("25:00") || !view.HasText("25 分") {
+		t.Fatalf("timer idle panel missing dial readout or preset controls: %v", view.Texts())
 	}
 
 	// Click 25m preset to start immediately.
@@ -119,15 +119,15 @@ func TestTimerStageAndCompactViewInteractions(t *testing.T) {
 	if a.timer.phase != timerRunning || a.timer.total != 25*time.Minute {
 		t.Fatalf("expected 25m running timer, got phase=%v total=%v", a.timer.phase, a.timer.total)
 	}
-	if !view.HasText("暂停") || !view.HasText("+1 分") {
+	if !view.HasText("+1 分") {
 		t.Fatalf("running timer missing expected controls: %v", view.Texts())
 	}
 
-	// Pause and verify resume button appears.
+	// Pause via primary circular button and verify paused status appears.
 	if err := view.Click("暂停"); err != nil {
 		t.Fatal(err)
 	}
-	if a.timer.phase != timerPaused || !view.HasText("继续") || !view.HasText("已暂停") {
+	if a.timer.phase != timerPaused || !view.HasText("已暂停") {
 		t.Fatalf("paused timer state/UI mismatch: phase=%v texts=%v", a.timer.phase, view.Texts())
 	}
 

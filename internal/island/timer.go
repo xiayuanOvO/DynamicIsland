@@ -11,9 +11,10 @@ import (
 
 const (
 	compactTimerWidth  = 148
-	defaultCustomMins  = 10
+	defaultCustomMins  = 25
 	minCustomTimerMins = 1
 	maxCustomTimerMins = 180
+	dialSliderMaxMins  = 60
 )
 
 type timerPhase uint8
@@ -292,226 +293,338 @@ func drawTimerRing(p *ui.Painter, r ui.Rect, radius, stroke, fraction float32, a
 	p.StrokePath(&arc, stroke, activeColor)
 }
 
+func paintTimerDial(p *ui.Painter, r ui.Rect, fraction float32, running, paused, done bool, accent, text ui.Color) {
+	cx, cy := r.X+r.W/2, r.Y+r.H/2
+	outerR := min(r.W, r.H) / 2
+	ringR := outerR - 7.5
+	tickOuter := outerR - 1
+	f := min(1, max(0, fraction))
+
+	// Subtle ambient glow inside the dial when running or finished.
+	if running || done {
+		glowAlpha := float32(0.14)
+		if done {
+			glowAlpha = 0.22
+		}
+		p.FillRadialGradient(r, ui.RadialGradient{
+			Center: ui.Point{X: 0.5, Y: 0.5},
+			Radius: outerR * 0.95,
+			Stops: []ui.GradientStop{
+				{Color: accent.Alpha(glowAlpha), At: 0},
+				{Color: ui.Transparent, At: 1},
+			},
+		}, outerR)
+	}
+
+	// 24 precision dial ticks around the rim.
+	const tickCount = 24
+	for i := range tickCount {
+		angle := 2 * math.Pi * float64(i) / tickCount
+		major := i%6 == 0
+		inner := tickOuter - 2.6
+		stroke := float32(1.0)
+		alpha := float32(0.11)
+		if major {
+			inner = tickOuter - 4.4
+			stroke = 1.35
+			alpha = 0.24
+		}
+		sin, cos := float32(math.Sin(angle)), float32(math.Cos(angle))
+		var tick ui.Path
+		tick.MoveTo(cx+inner*sin, cy-inner*cos)
+		tick.LineTo(cx+tickOuter*sin, cy-tickOuter*cos)
+		p.StrokePath(&tick, stroke, text.Alpha(alpha))
+	}
+
+	// Inner progress track & active arc.
+	ringColor := accent
+	if paused {
+		ringColor = text.Alpha(0.45)
+	}
+	drawTimerRing(p, r, ringR, 3.0, f, ringColor, text.Alpha(0.10))
+
+	// Luminous tip dot at the end of the progress arc.
+	if f > 0.01 && f < 0.999 {
+		angle := 2 * math.Pi * float64(f)
+		dx := cx + ringR*float32(math.Sin(angle))
+		dy := cy - ringR*float32(math.Cos(angle))
+		p.Fill(ui.Rect{X: dx - 3.5, Y: dy - 3.5, W: 7, H: 7}, ringColor.Alpha(0.28), 3.5)
+		p.Fill(ui.Rect{X: dx - 2, Y: dy - 2, W: 4, H: 4}, ringColor, 2)
+	}
+}
+
+func paintTimerRuler(p *ui.Painter, r ui.Rect, fraction float32, active, dimmed bool, accent, text ui.Color) {
+	const bars = 36
+	f := min(1, max(0, fraction))
+	step := r.W / float32(bars)
+	barW := max(1.5, min(2.4, step*0.42))
+	fillColor := accent
+	if dimmed {
+		fillColor = text.Alpha(0.38)
+	}
+	mutedColor := text.Alpha(0.13)
+
+	for i := range bars {
+		pos := (float32(i) + 0.5) / float32(bars)
+		major := i%6 == 0
+		h := r.H * 0.42
+		if major {
+			h = r.H * 0.72
+		} else if i%3 == 0 {
+			h = r.H * 0.56
+		}
+		x := r.X + (float32(i)+0.5)*step - barW/2
+		y := r.Y + (r.H-h)/2
+		color := mutedColor
+		if pos <= f {
+			color = fillColor
+		}
+		p.Fill(ui.Rect{X: x, Y: y, W: barW, H: h}, color, barW/2)
+	}
+
+	// Luminous cursor needle matching the media waveform style.
+	if active || f > 0 {
+		px := r.X + r.W*f
+		px = max(r.X+1, min(r.X+r.W-1, px))
+		p.Fill(ui.Rect{X: px - 3, Y: r.Y + 2, W: 6, H: r.H - 4}, fillColor.Alpha(0.22), 3)
+		p.Fill(ui.Rect{X: px - 1, Y: r.Y + 1, W: 2, H: r.H - 2}, fillColor, 1)
+	}
+}
+
+func timerPrimaryButton(c *ui.Context, key string, icon *ui.SVG, label string, active bool) ui.Element {
+	btn := iconButton(c.Key(key), icon, label).Size(30, 30).Radius(15)
+	if active {
+		btn.Background(c.Theme().Accent).TextColor(c.Theme().AccentText)
+		if btn.Hovered() {
+			btn.Background(c.Theme().AccentHover).TextColor(c.Theme().AccentText)
+		}
+	} else {
+		btn.Background(c.Theme().SurfaceHover).TextColor(c.Theme().Text)
+		if btn.Hovered() {
+			btn.Background(c.Theme().Accent).TextColor(c.Theme().AccentText)
+		}
+	}
+	return btn
+}
+
 func (a *island) stageTimerPanel(c *ui.Context) {
 	now := c.Now()
 	a.checkTimer(now)
 	t := &a.timer
-	colors := colorsFor(c.Theme().Dark)
 	accent := c.Theme().Accent
 	text := c.Theme().Text
 	muted := c.Theme().TextMuted
 
+	if t.phase == timerRunning {
+		c.After(200 * time.Millisecond)
+	}
+
+	custom := t.customMinutes()
+	var (
+		clockText  string
+		statusText string
+		dialFrac   float32
+	)
+	switch t.phase {
+	case timerIdle:
+		clockText = formatTimerClock(time.Duration(custom) * time.Minute)
+		if custom == 25 {
+			statusText = "番茄钟"
+		}
+		dialFrac = min(1, float32(custom)/float32(dialSliderMaxMins))
+	case timerRunning:
+		rem := t.timeLeft(now)
+		clockText = formatTimerClock(rem)
+		statusText = formatTimerDurationLabel(t.total)
+		dialFrac = t.progress(now)
+	case timerPaused:
+		rem := t.timeLeft(now)
+		clockText = formatTimerClock(rem)
+		statusText = "已暂停"
+		dialFrac = t.progress(now)
+	case timerDone:
+		clockText = "00:00"
+		statusText = formatTimerDurationLabel(t.total) + "已完成"
+		dialFrac = 1
+	}
+
 	panel := ui.Column(c.Key("timer")).Fill().Padding(6, 4, 4).Justify(ui.SpaceBetween).Label("倒计时")
 	panel.Children(func() {
-		switch t.phase {
-		case timerIdle:
-			ui.Column(c.Key("timer-idle")).Fill().Justify(ui.SpaceBetween).Children(func() {
-				ui.Row(c.Key("timer-presets")).FillWidth().Gap(8).Children(func() {
+		// Upper hero row (76px): matches stageMediaPanel's left 74px disc + right 72px info & controls.
+		ui.Row(c.Key("timer-hero")).FillWidth().Height(76).Shrink(0).Gap(14).AlignItems(ui.Center).Children(func() {
+			dialBtn := ui.ButtonBase(c.Key("timer-dial")).Size(74, 74).Shrink(0).Radius(37).Center().
+				Cursor(ui.CursorPointer).Label("计时表盘")
+			dialBtn.Draw(func(p *ui.Painter, r ui.Rect) {
+				paintTimerDial(p, r, dialFrac, t.phase == timerRunning, t.phase == timerPaused, t.phase == timerDone, accent, text)
+			})
+			dialBtn.Children(func() {
+				iconColor := text.Alpha(0.75)
+				if t.phase == timerRunning || t.phase == timerDone {
+					iconColor = accent
+				} else if t.phase == timerPaused {
+					iconColor = muted
+				}
+				ui.Icon(c, timerIcon).Size(20, 20).TextColor(iconColor).IgnoreInput(true)
+			})
+			if dialBtn.Clicked() {
+				switch t.phase {
+				case timerIdle:
+					a.startTimer(time.Duration(custom)*time.Minute, now)
+				case timerRunning:
+					a.pauseTimer(now)
+				case timerPaused:
+					a.resumeTimer(now)
+				case timerDone:
+					a.cancelTimer()
+				}
+				a.extendHoverGrace()
+			}
+
+			ui.Column(c.Key("timer-meta")).Grow(1).MinWidth(0).Height(72).Justify(ui.SpaceBetween).Children(func() {
+				ui.Row(c.Key("timer-readout")).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+					readoutColor := text
+					if t.phase == timerDone {
+						readoutColor = accent
+					}
+					ui.Text(c, clockText).FontSize(26).FontWeight(700).FontFeatures("tnum").
+						SingleLine().TextColor(readoutColor)
+					if statusText != "" {
+						ui.Text(c, statusText).FontSize(11).FontWeight(550).SingleLine().TextColor(muted)
+					}
+				})
+
+				ui.Row(c.Key("timer-controls")).FillWidth().Height(32).Gap(8).AlignItems(ui.Center).Children(func() {
+					switch t.phase {
+					case timerIdle:
+						if iconButton(c.Key("timer-dec"), minusIcon, "减少分钟").Size(26, 26).Radius(13).
+							Disabled(custom <= minCustomTimerMins).Clicked() {
+							step := 1
+							if custom > 30 {
+								step = 5
+							}
+							t.customMins = max(minCustomTimerMins, custom-step)
+							a.extendHoverGrace()
+						}
+						if timerPrimaryButton(c, "timer-start", playIcon, "开始倒计时", true).Clicked() {
+							a.startTimer(time.Duration(custom)*time.Minute, now)
+							a.extendHoverGrace()
+						}
+						if iconButton(c.Key("timer-inc"), plusIcon, "增加分钟").Size(26, 26).Radius(13).
+							Disabled(custom >= maxCustomTimerMins).Clicked() {
+							step := 1
+							if custom >= 30 {
+								step = 5
+							}
+							t.customMins = min(maxCustomTimerMins, custom+step)
+							a.extendHoverGrace()
+						}
+
+					case timerRunning, timerPaused:
+						paused := t.phase == timerPaused
+						toggleIcon, toggleLabel := pauseIcon, "暂停"
+						if paused {
+							toggleIcon, toggleLabel = playIcon, "继续"
+						}
+						if timerPrimaryButton(c, "timer-toggle", toggleIcon, toggleLabel, !paused).Clicked() {
+							if paused {
+								a.resumeTimer(now)
+							} else {
+								a.pauseTimer(now)
+							}
+							a.extendHoverGrace()
+						}
+						addBtn := ui.ButtonBase(c.Key("timer-add-1m")).Height(26).Padding(0, 8).Radius(13).Center().
+							Cursor(ui.CursorPointer).Label("增加 1 分钟")
+						if addBtn.Hovered() {
+							addBtn.Background(c.Theme().SurfaceHover)
+						}
+						addBtn.Children(func() {
+							ui.Text(c, "+1 分").FontSize(11.5).FontWeight(600).FontFeatures("tnum").TextColor(text)
+						})
+						if addBtn.Clicked() {
+							a.addTimerDuration(time.Minute, now)
+							a.extendHoverGrace()
+						}
+						if iconButton(c.Key("timer-cancel"), stopIcon, "取消倒计时").Size(26, 26).Radius(13).Clicked() {
+							a.cancelTimer()
+							a.extendHoverGrace()
+						}
+
+					case timerDone:
+						if timerPrimaryButton(c, "timer-again", replayIcon, "再来一次", true).Clicked() {
+							d := t.total
+							if d <= 0 {
+								d = time.Duration(custom) * time.Minute
+							}
+							a.startTimer(d, now)
+							a.extendHoverGrace()
+						}
+						if iconButton(c.Key("timer-close"), backIcon, "返回").Size(26, 26).Radius(13).Clicked() {
+							a.cancelTimer()
+							a.extendHoverGrace()
+						}
+					}
+				})
+			})
+		})
+
+		// Lower precision ruler row: matches stageMediaPanel's waveform + time scale.
+		ui.Column(c.Key("timer-bottom")).FillWidth().Gap(3).Children(func() {
+			if t.phase == timerIdle {
+				sliderVal := float64(min(custom, dialSliderMaxMins))
+				ruler := ui.SliderBase(c.Key("timer-ruler"), &sliderVal, minCustomTimerMins, dialSliderMaxMins).
+					FillWidth().Height(24).Shrink(0).Cursor(ui.CursorPointer).Label("调整倒计时分钟")
+				if ruler.Changed() {
+					t.customMins = max(minCustomTimerMins, min(dialSliderMaxMins, int(math.Round(sliderVal))))
+					a.extendHoverGrace()
+				}
+				ruler.Draw(func(p *ui.Painter, r ui.Rect) {
+					paintTimerRuler(p, r, float32(sliderVal)/float32(dialSliderMaxMins), true, false, accent, text)
+				})
+
+				ui.Row(c.Key("timer-presets")).FillWidth().Height(18).Shrink(0).
+					Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
 					for _, mins := range []int{5, 15, 25, 45} {
-						label := fmt.Sprintf("%d 分", mins)
+						selected := custom == mins
 						btn := ui.ButtonBase(c.Key(fmt.Sprintf("timer-preset-%d", mins))).
-							Grow(1).Height(44).Radius(10).Center().Cursor(ui.CursorPointer).
-							Background(colors.pillBg).Border(1, colors.pillBorder).Label(fmt.Sprintf("开始 %d 分钟倒计时", mins))
-						if btn.Hovered() {
-							btn.Background(colors.pillHover).Border(1, accent.Alpha(0.45))
+							Height(18).Padding(0, 7).Radius(9).Center().Cursor(ui.CursorPointer).
+							Label(fmt.Sprintf("开始 %d 分钟倒计时", mins))
+						labelColor := muted
+						if selected {
+							labelColor = accent
+							btn.Background(accent.Alpha(0.12))
+						} else if btn.Hovered() {
+							labelColor = text
+							btn.Background(c.Theme().SurfaceHover)
 						}
 						btn.Children(func() {
-							ui.Text(c, label).FontSize(13).FontWeight(650).FontFeatures("tnum").TextColor(text)
+							ui.Text(c, fmt.Sprintf("%d 分", mins)).FontSize(10.5).FontWeight(600).
+								FontFeatures("tnum").SingleLine().TextColor(labelColor)
 						})
 						if btn.Clicked() {
+							t.customMins = mins
 							a.startTimer(time.Duration(mins)*time.Minute, now)
 							a.extendHoverGrace()
 						}
 					}
 				})
-
-				custom := t.customMinutes()
-				ui.Row(c.Key("timer-custom")).FillWidth().Height(40).Gap(8).AlignItems(ui.Center).Children(func() {
-					dec := ui.ButtonBase(c.Key("timer-dec")).Size(32, 32).Radius(8).Center().Cursor(ui.CursorPointer).
-						Background(colors.pillBg).Border(1, colors.pillBorder).Disabled(custom <= minCustomTimerMins).Label("减少分钟")
-					if dec.Hovered() && custom > minCustomTimerMins {
-						dec.Background(colors.pillHover)
-					}
-					dec.Children(func() {
-						ui.Icon(c, minusIcon).Size(13, 13).TextColor(text)
-					})
-					if dec.Clicked() {
-						step := 1
-						if custom > 30 {
-							step = 5
-						}
-						t.customMins = max(minCustomTimerMins, custom-step)
-						a.extendHoverGrace()
-					}
-
-					ui.Box(c.Key("timer-custom-val")).Grow(1).Height(32).Radius(8).Center().
-						Background(colors.pillBg).Children(func() {
-						ui.Text(c, fmt.Sprintf("%d 分钟", custom)).FontSize(13).FontWeight(600).
-							FontFeatures("tnum").TextColor(text)
-					})
-
-					inc := ui.ButtonBase(c.Key("timer-inc")).Size(32, 32).Radius(8).Center().Cursor(ui.CursorPointer).
-						Background(colors.pillBg).Border(1, colors.pillBorder).Disabled(custom >= maxCustomTimerMins).Label("增加分钟")
-					if inc.Hovered() && custom < maxCustomTimerMins {
-						inc.Background(colors.pillHover)
-					}
-					inc.Children(func() {
-						ui.Icon(c, plusIcon).Size(13, 13).TextColor(text)
-					})
-					if inc.Clicked() {
-						step := 1
-						if custom >= 30 {
-							step = 5
-						}
-						t.customMins = min(maxCustomTimerMins, custom+step)
-						a.extendHoverGrace()
-					}
-
-					startBtn := ui.ButtonBase(c.Key("timer-start")).Height(32).Padding(0, 14).Radius(8).Center().
-						Cursor(ui.CursorPointer).Background(accent).Label("开始倒计时")
-					if startBtn.Hovered() {
-						startBtn.Background(accent.Alpha(0.88))
-					}
-					startBtn.Children(func() {
-						ui.Text(c, "开始").FontSize(12.5).FontWeight(650).TextColor(white)
-					})
-					if startBtn.Clicked() {
-						a.startTimer(time.Duration(custom)*time.Minute, now)
-						a.extendHoverGrace()
-					}
-				})
-			})
-
-		case timerRunning, timerPaused:
-			if t.phase == timerRunning {
-				c.After(200 * time.Millisecond)
-			}
-			rem := t.timeLeft(now)
-			frac := t.progress(now)
-			paused := t.phase == timerPaused
-			barColor := accent
-			if paused {
-				barColor = muted
+				return
 			}
 
-			ui.Column(c.Key("timer-active")).Fill().Justify(ui.SpaceBetween).Children(func() {
-				ui.Column(c.Key("timer-readout")).FillWidth().Gap(8).Children(func() {
-					ui.Row(c.Key("timer-time-row")).FillWidth().AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-						ui.Text(c, formatTimerClock(rem)).FontSize(34).FontWeight(700).
-							FontFeatures("tnum").SingleLine().TextColor(text)
-						status := formatTimerDurationLabel(t.total)
-						if paused {
-							status = "已暂停"
-						}
-						ui.Text(c, status).FontSize(12).FontWeight(550).SingleLine().TextColor(muted)
-					})
-					ui.Box(c.Key("timer-bar-track")).FillWidth().Height(5).Draw(func(p *ui.Painter, r ui.Rect) {
-						radius := r.H / 2
-						p.Fill(r, text.Alpha(0.10), radius)
-						if w := r.W * min(1, max(0, frac)); w > 0.5 {
-							p.Fill(ui.Rect{X: r.X, Y: r.Y, W: max(w, r.H), H: r.H}, barColor, radius)
-						}
-					})
-				})
-
-				ui.Row(c.Key("timer-controls")).FillWidth().Height(34).Gap(8).AlignItems(ui.Center).Children(func() {
-					if paused {
-						resumeBtn := ui.ButtonBase(c.Key("timer-resume")).Grow(1).Height(34).Radius(9).Center().
-							Cursor(ui.CursorPointer).Background(accent).Label("继续")
-						if resumeBtn.Hovered() {
-							resumeBtn.Background(accent.Alpha(0.88))
-						}
-						resumeBtn.Children(func() {
-							ui.Text(c, "继续").FontSize(12.5).FontWeight(650).TextColor(white)
-						})
-						if resumeBtn.Clicked() {
-							a.resumeTimer(now)
-							a.extendHoverGrace()
-						}
-					} else {
-						pauseBtn := ui.ButtonBase(c.Key("timer-pause")).Grow(1).Height(34).Radius(9).Center().
-							Cursor(ui.CursorPointer).Background(colors.pillBg).Border(1, colors.pillBorder).Label("暂停")
-						if pauseBtn.Hovered() {
-							pauseBtn.Background(colors.pillHover)
-						}
-						pauseBtn.Children(func() {
-							ui.Text(c, "暂停").FontSize(12.5).FontWeight(650).TextColor(text)
-						})
-						if pauseBtn.Clicked() {
-							a.pauseTimer(now)
-							a.extendHoverGrace()
-						}
-					}
-
-					addBtn := ui.ButtonBase(c.Key("timer-add-1m")).Height(34).Padding(0, 12).Radius(9).Center().
-						Cursor(ui.CursorPointer).Background(colors.pillBg).Border(1, colors.pillBorder).Label("增加 1 分钟")
-					if addBtn.Hovered() {
-						addBtn.Background(colors.pillHover)
-					}
-					addBtn.Children(func() {
-						ui.Text(c, "+1 分").FontSize(12).FontWeight(600).TextColor(text)
-					})
-					if addBtn.Clicked() {
-						a.addTimerDuration(time.Minute, now)
-						a.extendHoverGrace()
-					}
-
-					cancelBtn := ui.ButtonBase(c.Key("timer-cancel")).Height(34).Padding(0, 12).Radius(9).Center().
-						Cursor(ui.CursorPointer).Background(colors.pillBg).Border(1, colors.pillBorder).Label("取消倒计时")
-					if cancelBtn.Hovered() {
-						cancelBtn.Background(colors.pillHover)
-					}
-					cancelBtn.Children(func() {
-						ui.Text(c, "取消").FontSize(12).FontWeight(600).TextColor(muted)
-					})
-					if cancelBtn.Clicked() {
-						a.cancelTimer()
-						a.extendHoverGrace()
-					}
-				})
+			elapsed := max(time.Duration(0), t.total-t.timeLeft(now))
+			elapsedFrac := float32(1)
+			if t.total > 0 {
+				elapsedFrac = min(1, max(0, float32(elapsed)/float32(t.total)))
+			}
+			ui.Box(c.Key("timer-progress-ruler")).FillWidth().Height(24).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
+				paintTimerRuler(p, r, elapsedFrac, t.phase == timerRunning, t.phase == timerPaused, accent, text)
 			})
-
-		case timerDone:
-			ui.Column(c.Key("timer-done")).Fill().Justify(ui.SpaceBetween).Children(func() {
-				ui.Column(c.Key("timer-done-info")).FillWidth().Gap(4).Children(func() {
-					ui.Text(c, "00:00").FontSize(34).FontWeight(700).FontFeatures("tnum").
-						SingleLine().TextColor(accent)
-					ui.Text(c, formatTimerDurationLabel(t.total)+"已完成").FontSize(12.5).
-						FontWeight(550).SingleLine().TextColor(muted)
-				})
-				ui.Row(c.Key("timer-done-actions")).FillWidth().Height(34).Gap(8).Children(func() {
-					againBtn := ui.ButtonBase(c.Key("timer-again")).Grow(1).Height(34).Radius(9).Center().
-						Cursor(ui.CursorPointer).Background(accent).Label("再来一次")
-					if againBtn.Hovered() {
-						againBtn.Background(accent.Alpha(0.88))
-					}
-					againBtn.Children(func() {
-						ui.Text(c, "再来一次").FontSize(12.5).FontWeight(650).TextColor(white)
-					})
-					if againBtn.Clicked() {
-						d := t.total
-						if d <= 0 {
-							d = time.Duration(t.customMinutes()) * time.Minute
-						}
-						a.startTimer(d, now)
-						a.extendHoverGrace()
-					}
-
-					closeBtn := ui.ButtonBase(c.Key("timer-close")).Height(34).Padding(0, 14).Radius(9).Center().
-						Cursor(ui.CursorPointer).Background(colors.pillBg).Border(1, colors.pillBorder).Label("返回")
-					if closeBtn.Hovered() {
-						closeBtn.Background(colors.pillHover)
-					}
-					closeBtn.Children(func() {
-						ui.Text(c, "返回").FontSize(12).FontWeight(600).TextColor(muted)
-					})
-					if closeBtn.Clicked() {
-						a.cancelTimer()
-						a.extendHoverGrace()
-					}
-				})
+			ui.Row(c.Key("timer-times")).FillWidth().Height(14).Shrink(0).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, formatTimerClock(elapsed)).FontSize(10).FontFeatures("tnum").TextColor(muted)
+				ui.Box(c).Grow(1)
+				ui.Text(c, formatTimerClock(t.total)).FontSize(10).FontFeatures("tnum").TextColor(muted)
 			})
-		}
+		})
 	})
 }
 

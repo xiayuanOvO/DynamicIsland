@@ -29,6 +29,8 @@ var (
 var (
 	clipboardIcon = svg(`<rect x="8" y="3" width="8" height="4" rx="1.4"/><path d="M8 5H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M8 12h8m-8 4h6"/>`)
 	timerIcon     = svg(`<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6M12 2v3"/>`)
+	stopIcon      = svg(`<rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" stroke="none"/>`)
+	replayIcon    = svg(`<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>`)
 )
 
 const weatherSVGDefs = `<style>` +
