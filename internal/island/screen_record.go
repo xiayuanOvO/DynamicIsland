@@ -1139,7 +1139,7 @@ func (a *island) startScreenRecording() {
 		onDone := func() {
 			if r.preview != preview {
 				if sess != nil {
-					go sess.Stop()
+					go func() { _, _ = sess.Stop() }()
 				}
 				return
 			}

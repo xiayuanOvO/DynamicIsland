@@ -850,7 +850,10 @@ func TestLyricOffsetAdjustsPersistsAndResets(t *testing.T) {
 }
 
 func TestSettingsSectionGroupingAndThemeCardClick(t *testing.T) {
-	a := island{statePath: filepath.Join(t.TempDir(), "settings.json")}
+	a := island{
+		statePath:    filepath.Join(t.TempDir(), "settings.json"),
+		isSystemDark: func() bool { return false },
+	}
 	view := ui.NewTester(a.settingsView, settingsWidth, settingsHeight)
 
 	// Idle page groups display items, weather, and battery into distinct sections.

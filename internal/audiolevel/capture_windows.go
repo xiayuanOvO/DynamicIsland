@@ -3,6 +3,7 @@ package audiolevel
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"math"
 	"runtime"
 	"syscall"
@@ -19,7 +20,8 @@ func captureSystemLevel(ctx context.Context, report func(*[fftSize]float32, int)
 	if err := ole.CoInitializeEx(0, ole.COINIT_MULTITHREADED); err != nil {
 		// S_FALSE means this thread was already initialized and still needs
 		// a matching CoUninitialize.
-		if code, ok := err.(*ole.OleError); !ok || code.Code() != 1 {
+		var code *ole.OleError
+		if !errors.As(err, &code) || code.Code() != 1 {
 			return
 		}
 	}
@@ -76,7 +78,7 @@ func captureSystemLevel(ctx context.Context, report func(*[fftSize]float32, int)
 	if client.Start() != nil {
 		return
 	}
-	defer client.Stop()
+	defer func() { _ = client.Stop() }()
 
 	var ring, samples [fftSize]float32
 	var lastPacket time.Time

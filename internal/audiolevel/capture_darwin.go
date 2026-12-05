@@ -37,7 +37,7 @@ func captureSystemLevel(ctx context.Context, report func(*[fftSize]float32, int)
 	defer func() {
 		input.Close()
 		output.Close()
-		cmd.Wait()
+		_ = cmd.Wait()
 	}()
 
 	var header [4]byte

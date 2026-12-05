@@ -386,7 +386,7 @@ func qqXMLContent(raw string) (string, bool) {
 	hasFound := false
 	for {
 		tok, err := decoder.Token()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			return found, hasFound
 		}
 		if err != nil {

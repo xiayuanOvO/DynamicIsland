@@ -1,0 +1,56 @@
+version: "2"
+
+run:
+  timeout: 3m
+
+linters:
+  default: none
+  enable:
+    - bodyclose
+    - errcheck
+    - errorlint
+    - govet
+    - ineffassign
+    - nilerr
+    - staticcheck
+    # 下一阶段启用（需先清理历史死代码并收口枚举类型）：
+    # - exhaustive
+    # - unused
+
+  settings:
+    errcheck:
+      exclude-functions:
+        - (io.Closer).Close
+        - (*os.File).Close
+        - (*compress/gzip.Reader).Close
+        - (*database/sql.DB).Close
+        - (*database/sql.Rows).Close
+        - (*database/sql.Tx).Rollback
+        - (*os.Process).Kill
+        - (*syscall.LazyProc).Call
+        - (*golang.org/x/sys/windows.LazyProc).Call
+        - golang.org/x/sys/windows.CloseHandle
+        - os.Remove
+        - fmt.Fprintf
+        - fmt.Fprintln
+    exhaustive:
+      default-signifies-exhaustive: true
+    govet:
+      enable:
+        - nilness
+        - unusedwrite
+    staticcheck:
+      checks:
+        - all
+        - -ST1000
+        - -QF1001
+        - -QF1003
+
+  exclusions:
+    paths:
+      - ^dist/
+    rules:
+      - path: _test\.go
+        linters:
+          - errcheck
+          - errorlint

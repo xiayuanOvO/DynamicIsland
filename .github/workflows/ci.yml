@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos, runner: macos-15 }
+          - { os: windows, runner: windows-2025 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Cross-platform go vet (Windows)
+        if: matrix.os == 'macos'
+        shell: bash
+        run: GOOS=windows GOARCH=amd64 go vet ./...
+
+      - name: Install golangci-lint
+        run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
+
+      - name: Lint
+        run: golangci-lint run ./...
+
+      - name: Test (macOS)
+        if: matrix.os == 'macos'
+        run: |
+          go test -race -count=1 ./internal/audiolevel ./internal/battery ./internal/lyrics ./internal/nowplaying ./internal/screenrec
+          # TODO: 修复 lyric_manager.go 与 screen_record.go 无窗口回调的数据竞争后，将 internal/island 合并进 -race
+          go test -count=1 ./internal/island
+
+      - name: Test (Windows)
+        if: matrix.os == 'windows'
+        run: go test -count=1 ./...

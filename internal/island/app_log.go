@@ -50,9 +50,7 @@ func (l *appLogStore) Write(p []byte) (int, error) {
 	defer l.mu.Unlock()
 	text := string(bytes.TrimRight(p, "\r\n"))
 	if text != "" {
-		for _, line := range strings.Split(text, "\n") {
-			l.lines = append(l.lines, line)
-		}
+		l.lines = append(l.lines, strings.Split(text, "\n")...)
 		if len(l.lines) > appLogMaxLines {
 			l.lines = l.lines[len(l.lines)-appLogMaxLines:]
 		}
