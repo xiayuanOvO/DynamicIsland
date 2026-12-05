@@ -58,8 +58,8 @@ func TestDetailPagesShareUnifiedHeaderAndControlAlignment(t *testing.T) {
 	if todoBack != clipBack || todoBack != weatherBack {
 		t.Fatalf("detail back buttons mismatch: todo=%+v clipboard=%+v weather=%+v", todoBack, clipBack, weatherBack)
 	}
-	if todoBack.X != detailPadX || todoBack.Y != detailPadY || todoBack.W != detailActionSize || todoBack.H != detailActionSize {
-		t.Fatalf("unexpected back button geometry: %+v (want x=%d y=%d size=%d)", todoBack, detailPadX, detailPadY, detailActionSize)
+	if todoBack.X != detailPadX || todoBack.Y != detailPadTop || todoBack.W != detailActionSize || todoBack.H != detailActionSize {
+		t.Fatalf("unexpected back button geometry: %+v (want x=%d y=%d size=%d)", todoBack, detailPadX, detailPadTop, detailActionSize)
 	}
 
 	// Todo header controls share the same height and vertical alignment.

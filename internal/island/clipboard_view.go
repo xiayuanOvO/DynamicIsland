@@ -266,7 +266,7 @@ func (a *island) clipboardPreviewCardWithSize(c *ui.Context, height, opacity flo
 func (a *island) clipboardView(c *ui.Context, interactive bool, write func(transfer.Data) error) {
 	history := &a.clipboard
 	ui.Themed(c.Key("clipboard-history"), panelTheme(c)).FillWidth().Height(clipboardPanelHeight).
-		Shrink(0).Padding(detailPadY, detailPadX).Gap(detailHeaderBodyGap).Background(ui.Transparent).Children(func() {
+		Shrink(0).Padding(detailPadTop, detailPadX, detailPadBottom).Gap(detailHeaderBodyGap).Background(ui.Transparent).Children(func() {
 		var search ui.Element
 		if !history.confirmClear {
 			detailHeaderRow(c, "toolbar", func() {

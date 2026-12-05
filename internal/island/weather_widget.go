@@ -495,7 +495,7 @@ func (a *island) weatherDetailView(c *ui.Context) {
 		metrics = append(metrics, fmt.Sprintf("风速 %d km/h", cur.WindSpeed))
 	}
 
-	ui.Column(c.Key("weather-detail-body")).Fill().Padding(detailPadY, detailPadX).Gap(detailHeaderBodyGap).Children(func() {
+	ui.Column(c.Key("weather-detail-body")).Fill().Padding(detailPadTop, detailPadX, detailPadBottom).Gap(detailHeaderBodyGap).Children(func() {
 		detailHeaderRow(c, "weather-detail-bar", func() {
 			detailBackButton(c, func() {
 				a.idle.weatherOpen = false

@@ -5,8 +5,11 @@ import "github.com/egoist/mygo/ui"
 // Shared layout tokens for all expanded detail pages (todo, clipboard, weather, etc.).
 // Keeping these centralized guarantees identical back-button position, header height,
 // and control alignment across every detail view.
+// Note: stageBody renders detail views below the 12px panelHeaderHeight drag bar,
+// so detailPadTop (6px) + panelHeaderHeight (12px) = 18px, matching detailPadX (18px).
 const (
-	detailPadY          = 14
+	detailPadTop        = 6
+	detailPadBottom     = 14
 	detailPadX          = 18
 	detailHeaderHeight  = 32
 	detailHeaderGap     = 8

@@ -303,7 +303,7 @@ func (a *island) todoView(c *ui.Context, frame islandFrame) {
 	if t.problem != "" {
 		footer = todoEditorStatus + todoEditorGap
 	}
-	ui.Themed(c.Key("todos"), panelTheme(c)).Fill().MinHeight(0).Padding(detailPadY, detailPadX).Background(ui.Transparent).Children(func() {
+	ui.Themed(c.Key("todos"), panelTheme(c)).Fill().MinHeight(0).Padding(detailPadTop, detailPadX, detailPadBottom).Background(ui.Transparent).Children(func() {
 		ui.Box(c.Key("todo-pages")).Fill().MinHeight(0).Children(func() {
 			if editor < 1 {
 				ui.Column(c.Key("todo-list-page")).Absolute().Top(0).Left(0).Right(0).Bottom(footer).
