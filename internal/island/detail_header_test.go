@@ -87,3 +87,45 @@ func TestDetailPagesShareUnifiedHeaderAndControlAlignment(t *testing.T) {
 		t.Fatalf("clipboard clear button misaligned with back button: clear=%+v back=%+v", clipClear, clipBack)
 	}
 }
+
+func TestTodoEditorButtonsFitWithinDetailHeight(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		scheduled bool
+		schedule  float32
+	}{
+		{"basic", false, 0},
+		{"scheduled", true, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := island{
+				expanded: true,
+				todos: todoComponent{
+					open:  true,
+					draft: &todoDraft{scheduled: tc.scheduled},
+				},
+			}
+			h := a.todos.detailHeight()
+			view := ui.NewTester(func(c *ui.Context) {
+				a.todoView(c, islandFrame{
+					open:     1,
+					content:  1,
+					todo:     1,
+					editor:   1,
+					schedule: tc.schedule,
+					height:   float32(panelHeaderHeight + h),
+				})
+			}, panelWidth-2, h)
+
+			for _, label := range []string{"取消", "保存"} {
+				rect, ok := view.Find(label)
+				if !ok {
+					t.Fatalf("todo editor missing %q button", label)
+				}
+				if rect.Y+rect.H > float32(h-detailPadBottom)+0.5 {
+					t.Fatalf("todo editor %q button clipped at bottom: rect=%+v containerH=%d padBottom=%d", label, rect, h, detailPadBottom)
+				}
+			}
+		})
+	}
+}

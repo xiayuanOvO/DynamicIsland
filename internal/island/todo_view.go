@@ -22,7 +22,7 @@ const (
 	todoEditorName       = 34
 	todoEditorRow        = 30
 	todoEditorStatus     = 16
-	todoEditorHeight     = todoEditorTitle + todoEditorName + 2*todoEditorRow + 3*todoEditorGap
+	todoEditorHeight     = detailPadTop + detailPadBottom + todoEditorTitle + todoEditorName + 2*todoEditorRow + 3*todoEditorGap
 	todoEditorSchedule   = 3*todoEditorRow + 3*todoEditorGap
 )
 
