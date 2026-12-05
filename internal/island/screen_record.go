@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -48,6 +49,7 @@ type screenRecordComponent struct {
 	phase screenRecordPhase
 
 	registeredShortcut string
+	prepareHotkeys     []string
 	hotkeyFailed       bool
 	editingShortcut    bool
 	shortcutProblem    string
@@ -399,6 +401,7 @@ func (a *island) openScreenRecordPrepare() {
 	allowWindowOverMenuBar(r.overlayWin, overlayBounds)
 	r.overlayWin.OnClosed(func() {
 		r.overlayWin = nil
+		a.unregisterRecordPrepareHotkeys()
 		a.closeRecordToolbar()
 		if r.phase == recordPhasePrepare {
 			r.phase = recordPhaseIdle
@@ -409,6 +412,36 @@ func (a *island) openScreenRecordPrepare() {
 	r.overlayWin.Show()
 	r.overlayWin.Focus()
 	a.openRecordToolbar()
+	a.registerRecordPrepareHotkeys()
+}
+
+func (a *island) registerRecordPrepareHotkeys() {
+	if a.win == nil || (runtime.GOOS != "darwin" && runtime.GOOS != "windows") {
+		return
+	}
+	a.unregisterRecordPrepareHotkeys()
+	bind := func(acc string, fn func()) {
+		if err := mygo.GlobalShortcut.Register(acc, fn); err == nil {
+			a.recording.prepareHotkeys = append(a.recording.prepareHotkeys, acc)
+		}
+	}
+	bind("Escape", func() {
+		if a.recording.phase == recordPhasePrepare {
+			a.cancelScreenRecordPrepare()
+		}
+	})
+	bind("Return", func() {
+		if a.recording.phase == recordPhasePrepare && a.canStartRecording() {
+			a.startScreenRecording()
+		}
+	})
+}
+
+func (a *island) unregisterRecordPrepareHotkeys() {
+	for _, acc := range a.recording.prepareHotkeys {
+		mygo.GlobalShortcut.Unregister(acc)
+	}
+	a.recording.prepareHotkeys = nil
 }
 
 func (a *island) openRecordToolbar() {
@@ -481,6 +514,7 @@ func (a *island) handleRecordPrepareRightClick() {
 }
 
 func (a *island) closeRecordOverlay() {
+	a.unregisterRecordPrepareHotkeys()
 	a.closeRecordToolbar()
 	if a.recording.overlayWin != nil {
 		w := a.recording.overlayWin
@@ -987,7 +1021,13 @@ func (a *island) popupRecordAudioMenu() {
 			},
 		})
 	}
+	a.unregisterRecordPrepareHotkeys()
 	mygo.NewMenu(items).Popup(a.recording.toolbarWin)
+	if a.recording.phase == recordPhasePrepare && a.recording.overlayWin != nil {
+		a.registerRecordPrepareHotkeys()
+		a.recording.overlayWin.Focus()
+		raiseWindowAbove(a.recording.toolbarWin, a.recording.overlayWin)
+	}
 }
 
 func (r *screenRecordComponent) isDraggingNewSelection(maxW, maxH int) bool {

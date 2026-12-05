@@ -517,3 +517,72 @@ func TestScreenRecordRemembersScopeAndSelection(t *testing.T) {
 		t.Fatalf("expected saved area %+v restored when switching to area, got %+v", wantClamped, c.recording.selection)
 	}
 }
+
+func TestScreenRecordPrepareEscapeAndEnterShortcuts(t *testing.T) {
+	started := make(chan screenrec.Options, 1)
+	display := mygo.Display{
+		ID:       1,
+		Bounds:   mygo.Rectangle{X: 0, Y: 0, Width: 1280, Height: 800},
+		WorkArea: mygo.Rectangle{X: 0, Y: 28, Width: 1280, Height: 772},
+	}
+	a := island{
+		statePath: filepath.Join(t.TempDir(), "state.json"),
+		listDisplays: func() ([]mygo.Display, mygo.Display) {
+			return []mygo.Display{display}, display
+		},
+		recording: screenRecordComponent{
+			audioLoaded:  true,
+			audioSources: screenrec.DefaultAudioSources(),
+			listAudioFn:  func(context.Context) []screenrec.AudioSource { return screenrec.DefaultAudioSources() },
+			startFn: func(_ context.Context, opts screenrec.Options) (*screenrec.Session, error) {
+				started <- opts
+				done := make(chan screenrec.Result, 1)
+				return screenrec.NewTestSession("/tmp/demo.mp4", func() (string, error) {
+					close(done)
+					return "/tmp/demo.mp4", nil
+				}, done), nil
+			},
+			dispatch: func(fn func()) { fn() },
+		},
+	}
+
+	// Escape exits prepare phase.
+	a.triggerScreenRecord()
+	view := ui.NewTester(a.recordPrepareView, 1280, 800)
+	toolbar := ui.NewTester(a.recordToolbarView, 446, 50)
+	view.Key(0, ui.KeyEscape)
+	if a.recording.phase != recordPhaseIdle {
+		t.Fatalf("expected Escape to cancel prepare, got phase=%v", a.recording.phase)
+	}
+
+	// Area mode without selection ignores Enter; Escape from toolbar exits.
+	a.triggerScreenRecord()
+	if err := toolbar.Click("范围"); err != nil {
+		t.Fatal(err)
+	}
+	view.Key(0, ui.KeyEnter)
+	if a.recording.phase != recordPhasePrepare {
+		t.Fatalf("expected Enter without selection to stay in prepare, got phase=%v", a.recording.phase)
+	}
+	toolbar.Key(0, ui.KeyEscape)
+	if a.recording.phase != recordPhaseIdle {
+		t.Fatalf("expected toolbar Escape to cancel prepare, got phase=%v", a.recording.phase)
+	}
+
+	// Area mode with selection starts recording on Enter.
+	a.triggerScreenRecord()
+	view.Press(120, 140)
+	view.Move(420, 340)
+	view.Release(420, 340)
+	view.Key(0, ui.KeyEnter)
+	select {
+	case opts := <-started:
+		want := screenrec.Rect{X: 120, Y: 140, Width: 300, Height: 200}
+		if opts.Area == nil || *opts.Area != want {
+			t.Fatalf("expected Enter to start area recording with %+v, got %+v", want, opts.Area)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for Enter to start recording")
+	}
+	a.stopScreenRecording()
+}
