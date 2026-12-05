@@ -88,6 +88,31 @@ type screenRecordComponent struct {
 	notifyFn    func(title, body string)
 	chooseDirFn func(current string) string
 	previewFn   func(path string, display mygo.Display)
+	dispatch    func(func())
+}
+
+func (a *island) dispatchRecordUI(fn func()) {
+	if a.recording.dispatch != nil {
+		a.recording.dispatch(fn)
+	} else if a.win != nil {
+		a.win.Update(fn)
+	} else {
+		fn()
+	}
+}
+
+func (a *island) runRecordAsync(work func() func()) {
+	if a.win == nil && a.recording.dispatch == nil {
+		if apply := work(); apply != nil {
+			apply()
+		}
+		return
+	}
+	go func() {
+		if apply := work(); apply != nil {
+			a.dispatchRecordUI(apply)
+		}
+	}()
 }
 
 func (a *island) recordOutputDir() string {
@@ -113,9 +138,9 @@ func (a *island) refreshRecordAudioSources() {
 	if listFn == nil {
 		listFn = screenrec.ListAudioSources
 	}
-	go func() {
+	a.runRecordAsync(func() func() {
 		sources := listFn(context.Background())
-		apply := func() {
+		return func() {
 			a.recording.audioLoading = false
 			a.recording.audioLoaded = true
 			if len(sources) > 0 {
@@ -131,12 +156,7 @@ func (a *island) refreshRecordAudioSources() {
 				a.settingsWindow.Invalidate()
 			}
 		}
-		if a.win != nil {
-			a.win.Update(apply)
-		} else {
-			apply()
-		}
-	}()
+	})
 }
 
 func (a *island) registerRecordShortcut(keys string) error {
@@ -252,12 +272,13 @@ func (a *island) recordSettings(c *ui.Context) bool {
 						return paths[0]
 					}
 				}
-				go func(current string) {
+				current := dir
+				a.runRecordAsync(func() func() {
 					picked := choose(current)
 					if picked == "" {
-						return
+						return nil
 					}
-					apply := func() {
+					return func() {
 						a.settings.RecordOutputDir = picked
 						a.settingsSaveAt = time.Now()
 						a.saveSettings()
@@ -265,12 +286,7 @@ func (a *island) recordSettings(c *ui.Context) bool {
 							a.settingsWindow.Invalidate()
 						}
 					}
-					if a.win != nil {
-						a.win.Update(apply)
-					} else {
-						apply()
-					}
-				}(dir)
+				})
 			}
 		})
 	})
@@ -1161,11 +1177,7 @@ func (a *island) startScreenRecording() {
 			a.openRecordBar()
 			a.watchRecordSession(sess, preview)
 		}
-		if a.win != nil {
-			a.win.Update(onDone)
-		} else {
-			onDone()
-		}
+		a.dispatchRecordUI(onDone)
 	}()
 }
 
@@ -1263,11 +1275,7 @@ func (a *island) watchRecordSession(sess *screenrec.Session, preview *recordPrev
 			}
 			a.recordSaved(preview, res.Path)
 		}
-		if a.win != nil {
-			a.win.Update(finish)
-		} else {
-			finish()
-		}
+		a.dispatchRecordUI(finish)
 	}()
 }
 
@@ -1297,11 +1305,7 @@ func (a *island) stopScreenRecording() {
 			}
 			a.recordSaved(preview, path)
 		}
-		if a.win != nil {
-			a.win.Update(finish)
-		} else {
-			finish()
-		}
+		a.dispatchRecordUI(finish)
 	}()
 }
 

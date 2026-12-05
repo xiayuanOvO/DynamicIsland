@@ -55,6 +55,16 @@ func TestScreenRecordPrepareFullAndAreaSelection(t *testing.T) {
 	stopped := make(chan struct{}, 1)
 	saved := make(chan string, 1)
 	notified := make(chan string, 1)
+	uiUpdates := make(chan func(), 8)
+	runNextUI := func() {
+		t.Helper()
+		select {
+		case fn := <-uiUpdates:
+			fn()
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for recording UI update")
+		}
+	}
 
 	a := island{
 		statePath: filepath.Join(t.TempDir(), "settings.json"),
@@ -99,12 +109,14 @@ func TestScreenRecordPrepareFullAndAreaSelection(t *testing.T) {
 				}
 				saved <- path
 			},
+			dispatch: func(fn func()) { uiUpdates <- fn },
 		},
 	}
 	a.settings.RecordAudioID = screenrec.AudioSystem
 
 	// Press shortcut -> enters prepare phase defaulting to fullscreen.
 	a.triggerScreenRecord()
+	runNextUI()
 	if a.recording.phase != recordPhasePrepare || a.recording.scope != recordScopeFull {
 		t.Fatalf("expected prepare phase with fullscreen default, got phase=%v scope=%v", a.recording.phase, a.recording.scope)
 	}
@@ -159,11 +171,8 @@ func TestScreenRecordPrepareFullAndAreaSelection(t *testing.T) {
 		t.Fatalf("expected system audio, got %+v", capturedOpts.Audio)
 	}
 
-	// Wait briefly for start callback to set phase to recording.
-	deadline := time.Now().Add(time.Second)
-	for a.recording.phase != recordPhaseRecording && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
+	// Apply start callback on UI thread to enter recording phase.
+	runNextUI()
 	if a.recording.phase != recordPhaseRecording {
 		t.Fatalf("expected recording phase, got %v", a.recording.phase)
 	}
@@ -178,6 +187,7 @@ func TestScreenRecordPrepareFullAndAreaSelection(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for recording to stop")
 	}
+	runNextUI()
 	if a.recording.frameActive {
 		t.Fatal("expected recording frame to close when recording stops")
 	}

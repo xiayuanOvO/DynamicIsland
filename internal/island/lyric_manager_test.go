@@ -193,12 +193,8 @@ func TestLyricManagerPreviewResetsOnResearchFailedFetchAndWorksWhilePaused(t *te
 	bad := lyrics.SearchResult{Provider: lyrics.ProviderNetEase, ID: "2", Title: "晴天", Artist: "翻唱"}
 	a.previewLyricCandidate(bad)
 	<-failedDone
-	// Wait briefly for apply() in goroutine (win == nil runs synchronously right after fetchFunc).
-	for range 20 {
-		if a.lyricMgr.fetchingKey == "" {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
+	if a.lyricMgr.fetchingKey != "" {
+		t.Fatalf("failed preview should clear fetchingKey, got %q", a.lyricMgr.fetchingKey)
 	}
 	if a.lyricMgr.hasPreview || a.lyricMgr.previewErr == "" {
 		t.Fatalf("failed preview should clear hasPreview and set error, got hasPreview=%v err=%q", a.lyricMgr.hasPreview, a.lyricMgr.previewErr)

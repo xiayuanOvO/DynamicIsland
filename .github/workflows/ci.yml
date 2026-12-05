@@ -47,10 +47,7 @@ jobs:
 
       - name: Test (macOS)
         if: matrix.os == 'macos'
-        run: |
-          go test -race -count=1 ./internal/audiolevel ./internal/battery ./internal/lyrics ./internal/nowplaying ./internal/screenrec
-          # TODO: 修复 lyric_manager.go 与 screen_record.go 无窗口回调的数据竞争后，将 internal/island 合并进 -race
-          go test -count=1 ./internal/island
+        run: go test -race -count=1 ./...
 
       - name: Test (Windows)
         if: matrix.os == 'windows'

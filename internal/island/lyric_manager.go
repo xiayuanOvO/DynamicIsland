@@ -69,6 +69,29 @@ type lyricManager struct {
 	fetchSeq     uint64
 	searchFunc   func(context.Context, string, string, string) []lyrics.SearchResult
 	fetchFunc    func(context.Context, lyrics.SearchResult) lyrics.Lines
+	dispatch     func(func())
+}
+
+func (a *island) runLyricManagerAsync(work func() func()) {
+	win := a.lyricMgr.win
+	dispatch := a.lyricMgr.dispatch
+	if win == nil && dispatch == nil {
+		if apply := work(); apply != nil {
+			apply()
+		}
+		return
+	}
+	go func() {
+		apply := work()
+		if apply == nil {
+			return
+		}
+		if dispatch != nil {
+			dispatch(apply)
+		} else {
+			win.Update(apply)
+		}
+	}()
 }
 
 func (a *island) openLyricManager() {
@@ -159,27 +182,21 @@ func (a *island) runLyricManagerSearch() {
 	if searchFn == nil {
 		searchFn = lyrics.SearchCandidates
 	}
-	win := m.win
-	if win != nil {
-		win.Invalidate()
+	if m.win != nil {
+		m.win.Invalidate()
 	}
-	go func() {
+	a.runLyricManagerAsync(func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		results := searchFn(ctx, provider, title, artist)
-		apply := func() {
+		return func() {
 			if m.searchSeq != seq {
 				return
 			}
 			m.results = results
 			m.loading = false
 		}
-		if win != nil {
-			win.Update(apply)
-		} else {
-			apply()
-		}
-	}()
+	})
 }
 
 func (a *island) previewLyricCandidate(item lyrics.SearchResult) {
@@ -199,15 +216,14 @@ func (a *island) previewLyricCandidate(item lyrics.SearchResult) {
 	if fetchFn == nil {
 		fetchFn = lyrics.FetchCandidate
 	}
-	win := m.win
-	if win != nil {
-		win.Invalidate()
+	if m.win != nil {
+		m.win.Invalidate()
 	}
-	go func() {
+	a.runLyricManagerAsync(func() func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		lines := fetchFn(ctx, item)
-		apply := func() {
+		return func() {
 			if m.fetchSeq != seq {
 				return
 			}
@@ -219,12 +235,7 @@ func (a *island) previewLyricCandidate(item lyrics.SearchResult) {
 			}
 			a.applyLyricPreview(lines)
 		}
-		if win != nil {
-			win.Update(apply)
-		} else {
-			apply()
-		}
-	}()
+	})
 }
 
 func (a *island) applyLyricPreview(lines lyrics.Lines) {
