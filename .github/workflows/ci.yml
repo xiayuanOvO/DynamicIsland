@@ -52,3 +52,7 @@ jobs:
       - name: Test (Windows)
         if: matrix.os == 'windows'
         run: go test -count=1 ./...
+
+      - name: Build Windows app and native recorder
+        if: matrix.os == 'windows'
+        run: .\scripts\build.ps1

@@ -6,7 +6,6 @@
 #include <d3d11.h>
 #include <dxgi1_2.h>
 #include <fcntl.h>
-#include <functiondiscoverykeys_devpkey.h>
 #include <io.h>
 #include <mfapi.h>
 #include <mfidl.h>
@@ -14,6 +13,9 @@
 #include <mmdeviceapi.h>
 #include <wincodec.h>
 #include <wrl/client.h>
+#include <initguid.h>
+#include <propkeydef.h>
+#include <functiondiscoverykeys_devpkey.h>
 
 #include <algorithm>
 #include <atomic>
