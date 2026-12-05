@@ -7,6 +7,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
+)
+
+const (
+	cacheCleanupMarker   = ".last-cleanup"
+	cacheCleanupInterval = 24 * time.Hour
 )
 
 type Cache struct {
@@ -52,7 +59,7 @@ func (c Cache) Size() (int64, error) {
 	}
 	var size int64
 	for _, entry := range entries {
-		if !entry.Type().IsRegular() {
+		if !entry.Type().IsRegular() || filepath.Ext(entry.Name()) != ".json" {
 			continue
 		}
 		info, err := entry.Info()
@@ -62,6 +69,57 @@ func (c Cache) Size() (int64, error) {
 		size += info.Size()
 	}
 	return size, nil
+}
+
+// CleanupExpired removes cached lyric files downloaded more than one month ago.
+// It skips scanning when the previous cleanup ran less than one day earlier.
+func (c Cache) CleanupExpired(now time.Time) (int, error) {
+	if c.dir == "" {
+		return 0, nil
+	}
+	entries, err := os.ReadDir(c.dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	markerPath := filepath.Join(c.dir, cacheCleanupMarker)
+	if data, err := os.ReadFile(markerPath); err == nil {
+		if last, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(string(data))); err == nil {
+			if !now.Before(last) && now.Sub(last) < cacheCleanupInterval {
+				return 0, nil
+			}
+		}
+	}
+
+	cutoff := now.AddDate(0, -1, 0)
+	removed := 0
+	var firstErr error
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() || filepath.Ext(entry.Name()) != ".json" {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) && firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if !info.ModTime().Before(cutoff) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(c.dir, entry.Name())); err == nil {
+			removed++
+		} else if !errors.Is(err, os.ErrNotExist) && firstErr == nil {
+			firstErr = err
+		}
+	}
+	if err := os.WriteFile(markerPath, []byte(now.UTC().Format(time.RFC3339Nano)), 0600); err != nil && firstErr == nil {
+		firstErr = err
+	}
+	return removed, firstErr
 }
 
 func (c Cache) Delete(song Song) error {

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"dynamicisland/internal/lyrics"
 	"github.com/egoist/mygo"
@@ -33,6 +34,11 @@ func Run(appIcon []byte) {
 		a.media.artworkCacheDir = filepath.Join(cache, "DynamicIsland", "artwork")
 	}
 	a.lyrics.diskCache = lyrics.NewCache(filepath.Dir(statePath))
+	go func(cache lyrics.Cache) {
+		if _, err := cache.CleanupExpired(time.Now()); err != nil {
+			log.Printf("cleanup lyrics cache: %v", err)
+		}
+	}(a.lyrics.diskCache)
 	a.loadLyricOffsets()
 	a.loadTodos()
 	a.loadClipboard()
