@@ -13,7 +13,10 @@ import (
 //go:embed bluetooth_windows.ps1
 var bluetoothScript string
 
-var encodedBluetoothScript = windowsps.Encode(bluetoothScript)
+//go:embed bluetooth_property_windows.ps1
+var bluetoothPropertyScript string
+
+var encodedBluetoothScript = windowsps.Encode(bluetoothPropertyScript + "\n" + bluetoothScript)
 var getSystemPowerStatus = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetSystemPowerStatus")
 
 func Read(ctx context.Context) Snapshot { return ReadIncremental(ctx, nil) }

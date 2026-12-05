@@ -24,7 +24,7 @@ $localProperty = 'System.Devices.LocalMachine'
 $connected = 'System.Devices.Connected:=System.StructuredQueryType.Boolean#True'
 $containers = @{}
 foreach ($container in (Wait-Result ($infoType::FindAllAsync($connected, [string[]]@($categoryProperty, $localProperty), 'DeviceContainer')) $collectionType)) {
-    if (-not $container.Properties.ContainsKey($localProperty) -or -not $container.Properties[$localProperty]) {
+    if (-not (Get-DeviceProperty $container.Properties $localProperty)) {
         $containers[[guid]$container.Id] = $container
     }
 }
@@ -38,12 +38,13 @@ if ($containers.Count -gt 0) {
     $nodes = $nodes | Where-Object { $_.Id -match '^BTH(ENUM|LE|LEDEVICE)\\' } |
         Sort-Object -Property @{ Expression = { $_.Id -notmatch $primaryNode } }, Id
     foreach ($node in $nodes) {
-        if (-not $node.Properties.ContainsKey($containerProperty)) { continue }
-        $id = [guid]$node.Properties[$containerProperty]
+        $nodeContainerID = Get-DeviceProperty $node.Properties $containerProperty
+        if ($null -eq $nodeContainerID) { continue }
+        $id = [guid]$nodeContainerID
         $container = $containers[$id]
         if ($null -eq $container) { continue }
         if (-not $devices.ContainsKey($id)) {
-            $categories = if ($container.Properties.ContainsKey($categoryProperty)) { $container.Properties[$categoryProperty] }
+            $categories = Get-DeviceProperty $container.Properties $categoryProperty
             $devices[$id] = @{
                 ID = $id.ToString('D')
                 Name = $container.Name
@@ -51,7 +52,7 @@ if ($containers.Count -gt 0) {
                 Percent = $null
             }
         }
-        $level = if ($node.Properties.ContainsKey($batteryProperty)) { $node.Properties[$batteryProperty] }
+        $level = Get-DeviceProperty $node.Properties $batteryProperty
         if ($null -eq $devices[$id].Percent -and $level -is [byte] -and $level -le 100) {
             $devices[$id].Percent = [int]$level
         }
@@ -69,8 +70,10 @@ $batteryService = [guid]'0000180f-0000-1000-8000-00805f9b34fb'
 $batteryLevel = [guid]'00002a19-0000-1000-8000-00805f9b34fb'
 $selector = $serviceType::GetDeviceSelectorFromUuid($batteryService)
 $interfaces = Wait-Result ($infoType::FindAllAsync($selector, [string[]]@($containerProperty))) $collectionType
-$byDevice = $interfaces | Where-Object { $_.Properties.ContainsKey($containerProperty) } |
-    Group-Object -Property { [guid]$_.Properties[$containerProperty] }
+$byDevice = $interfaces | Group-Object -Property {
+    $id = Get-DeviceProperty $_.Properties $containerProperty
+    if ($null -ne $id) { [guid]$id }
+} | Where-Object Name
 
 foreach ($group in $byDevice) {
     $reading = $devices[[guid]$group.Name]
