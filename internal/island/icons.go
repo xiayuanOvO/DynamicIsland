@@ -14,7 +14,7 @@ func svg(paths string) *ui.SVG {
 }
 
 var (
-	backIcon     = svg(`<path d="m11 6-6 6 6 6m-6-6h14"/>`)
+	backIcon     = svg(`<path d="M15 6l-6 6 6 6" stroke-width="2"/>`)
 	plusIcon     = svg(`<path d="M12 5v14M5 12h14"/>`)
 	minusIcon    = svg(`<path d="M6 12h12" stroke-width="2.2"/>`)
 	todoIcon     = svg(`<rect x="3" y="3" width="18" height="18" rx="5"/><path d="m7 12 3 3 7-7"/>`)
