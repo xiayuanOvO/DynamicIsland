@@ -17,6 +17,7 @@
 - `internal/island/`：主界面、窗口与布局、状态机、设置、主题、动画及各业务卡片
 - `internal/nowplaying/`：系统媒体会话与播放控制（含 Windows 网易云音乐日志同步）
 - `internal/audiolevel/`：系统音频频谱采集
+- `internal/audioout/`：系统音频输出设备枚举与切换
 - `internal/lyrics/`：歌词加载、缓存、在线多源搜索与逐字/QRC 解析
 - `internal/battery/`：本机与蓝牙设备电量读取
 - `internal/screenrec/`：录屏封装及 Windows 原生录屏组件调用
@@ -29,8 +30,8 @@
 
 - **入口与窗口**：`run.go`、`island.go`、`mode.go`、`view.go`、`stage_view.go`、`display.go`、`dock*.go`、`fullscreen*.go`、`window_*.go`、`backdrop_windows.go`、`glass.go`、`notch.go`、`overlay.go`
 - **动画与空闲态**：`animation*.go`、`idle.go`、`idle_face.go`、`idle_settings.go`、`rim_glow.go`、`capsule_alert.go`、`theme.go`、`icons.go`
-- **媒体与歌词**：`media.go`、`media_artwork.go`、`lyrics.go`、`lyric_manager.go`、`lyric_offset.go`
-- **功能组件**：`weather_*.go`、`china_cities.go`、`battery.go`、`todos.go`、`todo_view.go`、`clipboard*.go`、`screen_record*.go`、`widget_layout.go`
+- **媒体与歌词**：`media.go`、`media_artwork.go`、`audio_output.go`、`lyrics.go`、`lyric_manager.go`、`lyric_offset.go`
+- **功能组件**：`detail_header.go`、`weather_*.go`、`china_cities.go`、`battery.go`、`timer.go`、`todos.go`、`todo_view.go`、`clipboard*.go`、`screen_record*.go`、`widget_layout.go`
 - **设置与运维**：`settings.go`、`settings_view.go`、`updates.go`、`app_log.go`、`preview.go`
 
 ## 本地持久化文件
