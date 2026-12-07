@@ -3,6 +3,7 @@ package island
 import (
 	"errors"
 	"math"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -236,5 +237,52 @@ func TestSystemVolumeCapsuleHUD(t *testing.T) {
 	a.applyObservedVolume(audioout.VolumeState{Level: 0.20, Muted: false}, view.Now(), true)
 	if math.Abs(float64(a.audioOut.volume.Level-0.55)) > 0.001 {
 		t.Fatalf("expected dragging slider to ignore external poll, got %+v", a.audioOut.volume)
+	}
+}
+
+func TestWatchSystemVolumeSkipsUnchangedPolls(t *testing.T) {
+	origInterval := volumeWatchInterval
+	volumeWatchInterval = 10 * time.Millisecond
+	t.Cleanup(func() { volumeWatchInterval = origInterval })
+
+	var polls atomic.Int32
+	var dispatches atomic.Int32
+	var level atomic.Int32
+	level.Store(50)
+
+	done := make(chan struct{})
+	a := island{
+		audioOut: audioOutputComponent{
+			getVolFn: func() (audioout.VolumeState, error) {
+				n := polls.Add(1)
+				if n == 6 {
+					level.Store(70)
+				}
+				return audioout.VolumeState{Level: float32(level.Load()) / 100}, nil
+			},
+			dispatch: func(fn func()) {
+				fn()
+				if dispatches.Add(1) == 2 {
+					select {
+					case <-done:
+					default:
+						close(done)
+					}
+				}
+			},
+		},
+	}
+	a.watchSystemVolume()
+	t.Cleanup(a.audioOut.stopVolumeWatch)
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for changed volume dispatch (polls=%d dispatches=%d)", polls.Load(), dispatches.Load())
+	}
+	a.audioOut.stopVolumeWatch()
+
+	if got := dispatches.Load(); got != 2 {
+		t.Fatalf("expected exactly 2 dispatches (baseline + 1 change), got %d across %d polls", got, polls.Load())
 	}
 }

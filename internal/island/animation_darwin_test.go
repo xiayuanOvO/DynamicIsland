@@ -1,6 +1,7 @@
 package island
 
 import (
+	"runtime"
 	"testing"
 
 	"github.com/ebitengine/purego"
@@ -13,6 +14,8 @@ func TestIslandMetalContentsAnchoredAtTopCenter(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer purego.Dlclose(quartzCore)
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	pool := objc.Send[objc.ID](objc.ID(objc.GetClass("NSAutoreleasePool")), objc.RegisterName("new"))
 	defer objc.Send[objc.ID](pool, objc.RegisterName("drain"))
 	parent := objc.Send[objc.ID](objc.ID(objc.GetClass("CALayer")), cocoaLayer)

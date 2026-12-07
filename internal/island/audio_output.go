@@ -14,10 +14,11 @@ import (
 
 const (
 	audioOutputRefreshTTL = 5 * time.Second
-	volumeWatchInterval   = 180 * time.Millisecond
 	volumeDragSetThrottle = 40 * time.Millisecond
 	volumeChangeEpsilon   = 0.005
 )
+
+var volumeWatchInterval = 180 * time.Millisecond
 
 type audioOutputComponent struct {
 	devices   []audioout.Device
@@ -240,6 +241,10 @@ func formatVolumePercent(vol audioout.VolumeState) string {
 	return fmt.Sprintf("%d%%", pct)
 }
 
+func volumeStateChanged(prev, next audioout.VolumeState) bool {
+	return next.Muted != prev.Muted || math.Abs(float64(next.Level-prev.Level)) >= volumeChangeEpsilon
+}
+
 func (a *island) applyObservedVolume(next audioout.VolumeState, now time.Time, allowHUD bool) {
 	ao := &a.audioOut
 	if next.Level < 0 {
@@ -259,8 +264,7 @@ func (a *island) applyObservedVolume(next audioout.VolumeState, now time.Time, a
 	if ao.volumeDragging {
 		return
 	}
-	changed := next.Muted != ao.volume.Muted || math.Abs(float64(next.Level-ao.volume.Level)) >= volumeChangeEpsilon
-	if !changed {
+	if !volumeStateChanged(ao.volume, next) {
 		return
 	}
 	ao.volume = next
@@ -309,7 +313,10 @@ func (a *island) watchSystemVolume() {
 				win.Update(apply)
 			}
 		}
+		var last audioout.VolumeState
+		var hasLast bool
 		if vol, err := getFn(); err == nil {
+			last, hasLast = vol, true
 			send(vol, false)
 		}
 		ticker := time.NewTicker(volumeWatchInterval)
@@ -320,7 +327,10 @@ func (a *island) watchSystemVolume() {
 				return
 			case <-ticker.C:
 				if vol, err := getFn(); err == nil {
-					send(vol, true)
+					if !hasLast || volumeStateChanged(last, vol) {
+						last, hasLast = vol, true
+						send(vol, true)
+					}
 				}
 			}
 		}

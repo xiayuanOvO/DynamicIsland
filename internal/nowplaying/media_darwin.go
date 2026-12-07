@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -65,6 +66,10 @@ func isAppleMusicRunning() bool {
 	if wsClass == 0 {
 		return false
 	}
+	// NSAutoreleasePool is thread-local; pin the goroutine to one OS thread
+	// so drain always runs on the same thread that created the pool.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	poolClass := objc.GetClass("NSAutoreleasePool")
 	if poolClass != 0 {
 		pool := objc.ID(poolClass).Send(selAlloc).Send(selInit)
