@@ -262,9 +262,9 @@ func (a *island) stageMediaPanel(c *ui.Context, visible bool) bool {
 	}
 	glowColor := s.waveColor(m.artworkColor, c.Theme().Dark)
 
-	panel := ui.Column(c.Key("media")).Fill().Padding(4, 4, 2).Justify(ui.SpaceBetween).Label("媒体卡片")
+	panel := ui.Column(c.Key("media")).Fill().Padding(6, 4, 4).Justify(ui.SpaceBetween).Label("媒体卡片")
 	panel.Children(func() {
-		ui.Row(c.Key("track")).FillWidth().Height(72).Shrink(0).Gap(12).AlignItems(ui.Center).Children(func() {
+		ui.Row(c.Key("track")).FillWidth().Height(76).Shrink(0).Gap(12).AlignItems(ui.Center).Children(func() {
 			renderCover := func() ui.Element {
 				if vinyl {
 					return a.stageVinylDisc(c, 74, track.Playing, onOpen)
@@ -306,31 +306,39 @@ func (a *island) stageMediaPanel(c *ui.Context, visible bool) bool {
 							FontSize(11.5).TextColor(c.Theme().TextMuted)
 					}
 				})
-				ui.Row(c.Key("controls")).FillWidth().Height(32).Gap(8).AlignItems(ui.Center).Children(func() {
-					if iconButton(c.Key("previous"), previousIcon, "上一首").Size(26, 26).Radius(13).
-						Disabled(!track.Previous || m.action != "").Clicked() && control != nil {
-						control(nowplaying.Previous, 0)
-					}
-					playBtn := mediaPlayButton(c, track.Playing, 30).
-						Disabled(!track.Toggle || m.action != "")
-					if bass > 0.02 {
-						playScale := 1 + 0.05*bass
-						playBtn.Scale(playScale, playScale)
-					}
-					if playBtn.Clicked() && control != nil {
-						control(nowplaying.Toggle, 0)
-					}
-					if iconButton(c.Key("next"), nextIcon, "下一首").Size(26, 26).Radius(13).
-						Disabled(!track.Next || m.action != "").Clicked() && control != nil {
-						control(nowplaying.Next, 0)
-					}
-					ui.Box(c).Grow(1)
-					a.mediaAudioOutputButton(c, control != nil)
+				ui.Box(c.Key("controls")).FillWidth().Height(32).Shrink(0).Children(func() {
+					volExpand := a.mediaVolumeExpandProgress(c, control != nil)
+					playOpacity := max(0, min(1, 1-volExpand*1.35))
+					ui.Row(c.Key("controls-row")).Fill().Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Row(c.Key("playback-controls")).Height(32).Gap(8).AlignItems(ui.Center).
+							Opacity(playOpacity).IgnoreInput(volExpand > 0.15).Children(func() {
+							if iconButton(c.Key("previous"), previousIcon, "上一首").Size(26, 26).Radius(13).
+								Disabled(!track.Previous || m.action != "").Clicked() && control != nil {
+								control(nowplaying.Previous, 0)
+							}
+							playBtn := mediaPlayButton(c, track.Playing, 30).
+								Disabled(!track.Toggle || m.action != "")
+							if bass > 0.02 {
+								playScale := 1 + 0.05*bass
+								playBtn.Scale(playScale, playScale)
+							}
+							if playBtn.Clicked() && control != nil {
+								control(nowplaying.Toggle, 0)
+							}
+							if iconButton(c.Key("next"), nextIcon, "下一首").Size(26, 26).Radius(13).
+								Disabled(!track.Next || m.action != "").Clicked() && control != nil {
+								control(nowplaying.Next, 0)
+							}
+						})
+						ui.Box(c).Grow(1)
+						a.mediaAudioOutputButton(c, control != nil)
+					})
+					a.mediaVolumeInline(c, control != nil, glowColor, volExpand)
 				})
 			})
 		})
 
-		ui.Column(c.Key("progress")).FillWidth().Gap(1).Children(func() {
+		ui.Column(c.Key("progress")).FillWidth().Gap(2).Children(func() {
 			var wave ui.Element
 			if control != nil && track.CanSeek() {
 				if !m.scrubbing {
@@ -352,11 +360,11 @@ func (a *island) stageMediaPanel(c *ui.Context, visible bool) bool {
 				wave = ui.Box(c.Key("waveform"))
 				m.scrubbing = false
 			}
-			waveH := float32(24)
+			waveH := float32(26)
 			if effect == waveEffectPeak {
-				waveH = 26
+				waveH = 30
 			} else if effect == waveEffectFluid {
-				waveH = 28
+				waveH = 32
 			}
 			phase := float64(c.Now().UnixNano()) / 1e9
 			if !track.Playing || c.Preferences().ReduceMotion {
@@ -373,7 +381,7 @@ func (a *island) stageMediaPanel(c *ui.Context, visible bool) bool {
 					paintMediaBars(p, r, m.wave[:], 1, fraction, color)
 				}
 			})
-			ui.Row(c.Key("times")).FillWidth().Height(13).Shrink(0).AlignItems(ui.Center).Children(func() {
+			ui.Row(c.Key("times")).FillWidth().Height(14).Shrink(0).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, mediaTime(position)).FontSize(10).FontFeatures("tnum").TextColor(c.Theme().TextMuted)
 				ui.Box(c).Grow(1)
 				if duration > 0 {
@@ -381,8 +389,6 @@ func (a *island) stageMediaPanel(c *ui.Context, visible bool) bool {
 				}
 			})
 		})
-
-		a.mediaVolumeRow(c, control != nil, glowColor)
 	})
 	return visible
 }

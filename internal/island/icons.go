@@ -31,9 +31,10 @@ var (
 	timerIcon     = svg(`<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9 2h6M12 2v3"/>`)
 	stopIcon      = svg(`<rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" stroke="none"/>`)
 	replayIcon    = svg(`<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>`)
-	speakerIcon     = svg(`<path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>`)
-	speakerLowIcon  = svg(`<path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>`)
-	speakerMuteIcon = svg(`<path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="m22 9-6 6"/><path d="m16 9 6 6"/>`)
+	speakerIcon      = svg(`<path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>`)
+	speakerLowIcon   = svg(`<path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>`)
+	speakerMuteIcon  = svg(`<path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="m22 9-6 6"/><path d="m16 9 6 6"/>`)
+	airplayAudioIcon = svg(`<path d="M12 15 7 21h10l-5-6Z" fill="currentColor" stroke="none"/><path d="M6.8 16.2a7 7 0 1 1 10.4 0"/><path d="M9.6 13.6a3.5 3.5 0 1 1 4.8 0"/>`)
 )
 
 const weatherSVGDefs = `<style>` +

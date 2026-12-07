@@ -53,7 +53,7 @@ func TestMediaStageAudioOutputSwitch(t *testing.T) {
 	}, panelWidth, a.stageOverviewHeight()+panelBodyBottomPadding)
 
 	icon, label := a.audioOutputIcon()
-	if icon != speakerIcon || label != "切换音频输出 · MacBook Pro 扬声器" {
+	if icon != airplayAudioIcon || label != "切换音频输出 · MacBook Pro 扬声器" {
 		t.Fatalf("unexpected initial audio output icon/label: %q", label)
 	}
 
@@ -137,8 +137,20 @@ func TestMediaStageVolumeControlAndMute(t *testing.T) {
 		a.stageBody(c, a.shownFrame)
 	}, panelWidth, a.stageOverviewHeight()+panelBodyBottomPadding)
 
+	// Slider and percentage stay collapsed until hovered.
+	if view.HasText("42%") {
+		t.Fatalf("expected inline volume slider hidden before hover, got %v", view.Texts())
+	}
+
+	// Hovering the volume icon expands the inline slider and percentage.
+	muteRect, ok := view.Find("静音")
+	if !ok {
+		t.Fatalf("expected 静音 button in media controls, got %v", view.Texts())
+	}
+	view.Move(muteRect.X+muteRect.W/2, muteRect.Y+muteRect.H/2)
+	view.Advance(volumeExpandDuration + 20*time.Millisecond)
 	if !view.HasText("42%") {
-		t.Fatalf("expected initial 42%% volume label, got %v", view.Texts())
+		t.Fatalf("expected 42%% volume label while hovered, got %v", view.Texts())
 	}
 
 	// Click mute button toggles system mute.
@@ -160,6 +172,13 @@ func TestMediaStageVolumeControlAndMute(t *testing.T) {
 	}
 	if a.audioOut.volume.Muted || !view.HasText("75%") {
 		t.Fatalf("expected unmuted 75%%, got state=%+v texts=%v", a.audioOut.volume, view.Texts())
+	}
+
+	// Moving cursor away retracts the inline slider after hover grace.
+	view.Move(1, 1)
+	view.Advance(volumeHoverCloseGrace + volumeExpandDuration + 40*time.Millisecond)
+	if view.HasText("75%") {
+		t.Fatalf("expected inline volume slider to retract after mouse leaves, got %v", view.Texts())
 	}
 
 	// Failed mute rolls back optimistic mute state.
