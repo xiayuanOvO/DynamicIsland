@@ -17,6 +17,12 @@ type Device struct {
 	Default   bool
 }
 
+// VolumeState describes the volume level (0..1) and mute state of the default output device.
+type VolumeState struct {
+	Level float32
+	Muted bool
+}
+
 // List returns active audio output devices on the current system.
 func List() ([]Device, error) {
 	return listDevices()
@@ -25,6 +31,33 @@ func List() ([]Device, error) {
 // SetDefault switches the system default audio output device to id.
 func SetDefault(id string) error {
 	return setDefaultDevice(id)
+}
+
+// GetVolume returns the volume and mute state of the default audio output device.
+func GetVolume() (VolumeState, error) {
+	return getDefaultVolume()
+}
+
+// SetVolume sets the default audio output device volume (clamped to [0, 1]).
+// Setting a positive volume also unmutes if currently muted.
+func SetVolume(level float32) error {
+	level = clampVolume(level)
+	return setDefaultVolume(level)
+}
+
+// SetMuted sets the mute state of the default audio output device.
+func SetMuted(muted bool) error {
+	return setDefaultMuted(muted)
+}
+
+func clampVolume(v float32) float32 {
+	if v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
 }
 
 // DefaultDevice returns the currently selected output device from a list.

@@ -166,3 +166,69 @@ func setDefaultDevice(id string) error {
 		return firstErr
 	})
 }
+
+func withDefaultEndpointVolume(fn func(*wca.IAudioEndpointVolume) error) error {
+	return withCOM(func() error {
+		var enumerator *wca.IMMDeviceEnumerator
+		if err := wca.CoCreateInstance(wca.CLSID_MMDeviceEnumerator, 0, wca.CLSCTX_ALL, wca.IID_IMMDeviceEnumerator, &enumerator); err != nil {
+			return err
+		}
+		defer enumerator.Release()
+
+		var defaultDev *wca.IMMDevice
+		if err := enumerator.GetDefaultAudioEndpoint(wca.ERender, wca.EConsole, &defaultDev); err != nil || defaultDev == nil {
+			if err != nil {
+				return err
+			}
+			return errors.New("no default audio output device")
+		}
+		defer defaultDev.Release()
+
+		var endpointVolume *wca.IAudioEndpointVolume
+		if err := defaultDev.Activate(wca.IID_IAudioEndpointVolume, wca.CLSCTX_ALL, nil, &endpointVolume); err != nil || endpointVolume == nil {
+			if err != nil {
+				return err
+			}
+			return errors.New("activate audio endpoint volume failed")
+		}
+		defer endpointVolume.Release()
+
+		return fn(endpointVolume)
+	})
+}
+
+func getDefaultVolume() (VolumeState, error) {
+	var state VolumeState
+	err := withDefaultEndpointVolume(func(ev *wca.IAudioEndpointVolume) error {
+		var level float32
+		if err := ev.GetMasterVolumeLevelScalar(&level); err != nil {
+			return err
+		}
+		var muted bool
+		_ = ev.GetMute(&muted)
+		state = VolumeState{
+			Level: clampVolume(level),
+			Muted: muted,
+		}
+		return nil
+	})
+	return state, err
+}
+
+func setDefaultVolume(level float32) error {
+	return withDefaultEndpointVolume(func(ev *wca.IAudioEndpointVolume) error {
+		if err := ev.SetMasterVolumeLevelScalar(level, nil); err != nil {
+			return err
+		}
+		if level > 0 {
+			_ = ev.SetMute(false, nil)
+		}
+		return nil
+	})
+}
+
+func setDefaultMuted(muted bool) error {
+	return withDefaultEndpointVolume(func(ev *wca.IAudioEndpointVolume) error {
+		return ev.SetMute(muted, nil)
+	})
+}

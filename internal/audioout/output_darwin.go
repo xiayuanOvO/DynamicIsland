@@ -40,6 +40,9 @@ var (
 	propObjectName          = fourCC("lnam")
 	propDeviceUID           = fourCC("uid ")
 	propTransportType       = fourCC("tran")
+	propVirtualMainVolume   = fourCC("vmvc")
+	propVolumeScalar        = fourCC("volm")
+	propMute                = fourCC("mute")
 
 	scopeGlobal = fourCC("glob")
 	scopeOutput = fourCC("outp")
@@ -57,6 +60,7 @@ var (
 	caOnce sync.Once
 	caErr  error
 
+	audioObjectHasProperty         func(uint32, *audioObjectPropertyAddress) bool
 	audioObjectGetPropertyDataSize func(uint32, *audioObjectPropertyAddress, uint32, unsafe.Pointer, *uint32) int32
 	audioObjectGetPropertyData     func(uint32, *audioObjectPropertyAddress, uint32, unsafe.Pointer, *uint32, unsafe.Pointer) int32
 	audioObjectSetPropertyData     func(uint32, *audioObjectPropertyAddress, uint32, unsafe.Pointer, uint32, unsafe.Pointer) int32
@@ -78,6 +82,7 @@ func initCoreAudio() error {
 			caErr = err
 			return
 		}
+		purego.RegisterLibFunc(&audioObjectHasProperty, ca, "AudioObjectHasProperty")
 		purego.RegisterLibFunc(&audioObjectGetPropertyDataSize, ca, "AudioObjectGetPropertyDataSize")
 		purego.RegisterLibFunc(&audioObjectGetPropertyData, ca, "AudioObjectGetPropertyData")
 		purego.RegisterLibFunc(&audioObjectSetPropertyData, ca, "AudioObjectSetPropertyData")
@@ -292,5 +297,151 @@ func setDefaultDevice(id string) error {
 		element:  kAudioObjectPropertyMain,
 	}
 	_ = audioObjectSetPropertyData(kAudioObjectSystemObject, &sysAddr, 0, nil, size, unsafe.Pointer(&target))
+	return nil
+}
+
+func getDeviceFloat32Prop(deviceID, selector, element uint32) (float32, bool) {
+	addr := audioObjectPropertyAddress{
+		selector: selector,
+		scope:    scopeOutput,
+		element:  element,
+	}
+	if !audioObjectHasProperty(deviceID, &addr) {
+		return 0, false
+	}
+	var val float32
+	size := uint32(unsafe.Sizeof(val))
+	if audioObjectGetPropertyData(deviceID, &addr, 0, nil, &size, unsafe.Pointer(&val)) != kAudioHardwareNoError {
+		return 0, false
+	}
+	return val, true
+}
+
+func setDeviceFloat32Prop(deviceID, selector, element uint32, val float32) bool {
+	addr := audioObjectPropertyAddress{
+		selector: selector,
+		scope:    scopeOutput,
+		element:  element,
+	}
+	if !audioObjectHasProperty(deviceID, &addr) {
+		return false
+	}
+	size := uint32(unsafe.Sizeof(val))
+	return audioObjectSetPropertyData(deviceID, &addr, 0, nil, size, unsafe.Pointer(&val)) == kAudioHardwareNoError
+}
+
+func getDeviceMuted(deviceID uint32) (bool, bool) {
+	for _, elem := range []uint32{kAudioObjectPropertyMain, 1} {
+		addr := audioObjectPropertyAddress{
+			selector: propMute,
+			scope:    scopeOutput,
+			element:  elem,
+		}
+		if !audioObjectHasProperty(deviceID, &addr) {
+			continue
+		}
+		var muted uint32
+		size := uint32(unsafe.Sizeof(muted))
+		if audioObjectGetPropertyData(deviceID, &addr, 0, nil, &size, unsafe.Pointer(&muted)) == kAudioHardwareNoError {
+			return muted != 0, true
+		}
+	}
+	return false, false
+}
+
+func setDeviceMuted(deviceID uint32, muted bool) bool {
+	var raw uint32
+	if muted {
+		raw = 1
+	}
+	size := uint32(unsafe.Sizeof(raw))
+	for _, elem := range []uint32{kAudioObjectPropertyMain, 1} {
+		addr := audioObjectPropertyAddress{
+			selector: propMute,
+			scope:    scopeOutput,
+			element:  elem,
+		}
+		if !audioObjectHasProperty(deviceID, &addr) {
+			continue
+		}
+		if audioObjectSetPropertyData(deviceID, &addr, 0, nil, size, unsafe.Pointer(&raw)) == kAudioHardwareNoError {
+			return true
+		}
+	}
+	return false
+}
+
+func getDefaultVolume() (VolumeState, error) {
+	if err := initCoreAudio(); err != nil {
+		return VolumeState{}, err
+	}
+	devID := defaultOutputDeviceID()
+	if devID == 0 {
+		return VolumeState{}, errors.New("no default audio output device")
+	}
+
+	var level float32
+	var ok bool
+	if level, ok = getDeviceFloat32Prop(devID, propVirtualMainVolume, kAudioObjectPropertyMain); !ok {
+		if level, ok = getDeviceFloat32Prop(devID, propVolumeScalar, kAudioObjectPropertyMain); !ok {
+			l1, ok1 := getDeviceFloat32Prop(devID, propVolumeScalar, 1)
+			l2, ok2 := getDeviceFloat32Prop(devID, propVolumeScalar, 2)
+			switch {
+			case ok1 && ok2:
+				level, ok = (l1+l2)/2, true
+			case ok1:
+				level, ok = l1, true
+			case ok2:
+				level, ok = l2, true
+			}
+		}
+	}
+	if !ok {
+		return VolumeState{}, errors.New("audio device does not expose output volume")
+	}
+	muted, _ := getDeviceMuted(devID)
+	return VolumeState{
+		Level: clampVolume(level),
+		Muted: muted,
+	}, nil
+}
+
+func setDefaultVolume(level float32) error {
+	if err := initCoreAudio(); err != nil {
+		return err
+	}
+	devID := defaultOutputDeviceID()
+	if devID == 0 {
+		return errors.New("no default audio output device")
+	}
+	ok := setDeviceFloat32Prop(devID, propVirtualMainVolume, kAudioObjectPropertyMain, level)
+	if !ok {
+		ok = setDeviceFloat32Prop(devID, propVolumeScalar, kAudioObjectPropertyMain, level)
+	}
+	if !ok {
+		ok1 := setDeviceFloat32Prop(devID, propVolumeScalar, 1, level)
+		ok2 := setDeviceFloat32Prop(devID, propVolumeScalar, 2, level)
+		ok = ok1 || ok2
+	}
+	if !ok {
+		return errors.New("failed to set audio output volume")
+	}
+	if level > 0 {
+		_ = setDeviceMuted(devID, false)
+	}
+	return nil
+}
+
+func setDefaultMuted(muted bool) error {
+	if err := initCoreAudio(); err != nil {
+		return err
+	}
+	devID := defaultOutputDeviceID()
+	if devID == 0 {
+		return errors.New("no default audio output device")
+	}
+	if !setDeviceMuted(devID, muted) {
+		return errors.New("failed to set audio output mute")
+	}
 	return nil
 }
