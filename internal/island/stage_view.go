@@ -306,26 +306,34 @@ func (a *island) stageMediaPanel(c *ui.Context, visible bool) bool {
 							FontSize(11.5).TextColor(c.Theme().TextMuted)
 					}
 				})
-				ui.Row(c.Key("controls")).FillWidth().Height(32).Gap(8).AlignItems(ui.Center).Children(func() {
-					if iconButton(c.Key("previous"), previousIcon, "上一首").Size(26, 26).Radius(13).
-						Disabled(!track.Previous || m.action != "").Clicked() && control != nil {
-						control(nowplaying.Previous, 0)
-					}
-					playBtn := mediaPlayButton(c, track.Playing, 30).
-						Disabled(!track.Toggle || m.action != "")
-					if bass > 0.02 {
-						playScale := 1 + 0.05*bass
-						playBtn.Scale(playScale, playScale)
-					}
-					if playBtn.Clicked() && control != nil {
-						control(nowplaying.Toggle, 0)
-					}
-					if iconButton(c.Key("next"), nextIcon, "下一首").Size(26, 26).Radius(13).
-						Disabled(!track.Next || m.action != "").Clicked() && control != nil {
-						control(nowplaying.Next, 0)
-					}
-					ui.Box(c).Grow(1)
-					a.mediaAudioOutputButton(c, control != nil)
+				ui.Box(c.Key("controls")).FillWidth().Height(32).Shrink(0).Children(func() {
+					volExpand := a.mediaVolumeExpandProgress(c, control != nil)
+					playOpacity := max(0, min(1, 1-volExpand*1.35))
+					ui.Row(c.Key("controls-row")).Fill().Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Row(c.Key("playback-controls")).Height(32).Gap(8).AlignItems(ui.Center).
+							Opacity(playOpacity).IgnoreInput(volExpand > 0.15).Children(func() {
+							if iconButton(c.Key("previous"), previousIcon, "上一首").Size(26, 26).Radius(13).
+								Disabled(!track.Previous || m.action != "").Clicked() && control != nil {
+								control(nowplaying.Previous, 0)
+							}
+							playBtn := mediaPlayButton(c, track.Playing, 30).
+								Disabled(!track.Toggle || m.action != "")
+							if bass > 0.02 {
+								playScale := 1 + 0.05*bass
+								playBtn.Scale(playScale, playScale)
+							}
+							if playBtn.Clicked() && control != nil {
+								control(nowplaying.Toggle, 0)
+							}
+							if iconButton(c.Key("next"), nextIcon, "下一首").Size(26, 26).Radius(13).
+								Disabled(!track.Next || m.action != "").Clicked() && control != nil {
+								control(nowplaying.Next, 0)
+							}
+						})
+						ui.Box(c).Grow(1)
+						a.mediaAudioOutputButton(c, control != nil)
+					})
+					a.mediaVolumeInline(c, control != nil, glowColor, volExpand)
 				})
 			})
 		})

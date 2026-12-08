@@ -5,6 +5,7 @@ import (
 	"math"
 	"time"
 
+	"dynamicisland/internal/audioout"
 	"dynamicisland/internal/battery"
 	"github.com/egoist/mygo/ui"
 )
@@ -17,15 +18,21 @@ const (
 	capsuleAlertTomorrowRain
 	capsuleAlertTodo
 	capsuleAlertTimer
+	capsuleAlertVolume
 )
 
 const (
-	capsuleAlertEnter     = 320 * time.Millisecond
-	capsuleAlertHold      = 4400 * time.Millisecond
-	capsuleAlertExit      = 320 * time.Millisecond
-	capsuleAlertDuration  = capsuleAlertEnter + capsuleAlertHold + capsuleAlertExit
-	capsuleAlertWidth     = 200
-	capsuleAlertTodoWidth = 220
+	capsuleAlertEnter       = 320 * time.Millisecond
+	capsuleAlertHold        = 4400 * time.Millisecond
+	capsuleAlertExit        = 320 * time.Millisecond
+	capsuleAlertDuration    = capsuleAlertEnter + capsuleAlertHold + capsuleAlertExit
+	capsuleVolumeEnter      = 200 * time.Millisecond
+	capsuleVolumeHold       = 1500 * time.Millisecond
+	capsuleVolumeExit       = 240 * time.Millisecond
+	capsuleVolumeDuration   = capsuleVolumeEnter + capsuleVolumeHold + capsuleVolumeExit
+	capsuleAlertWidth       = 200
+	capsuleAlertTodoWidth   = 220
+	capsuleAlertVolumeWidth = 208
 )
 
 type capsuleAlert struct {
@@ -33,6 +40,7 @@ type capsuleAlert struct {
 	device     battery.Reading
 	todo       todoItem
 	timerLabel string
+	volume     audioout.VolumeState
 	startedAt  time.Time
 	until      time.Time
 }
@@ -73,6 +81,35 @@ func (a *island) showTimerCapsuleAlert(label string, now time.Time) {
 	}
 }
 
+func (a *island) showVolumeCapsuleHUD(vol audioout.VolumeState, now time.Time) {
+	if a.alert.kind == capsuleAlertVolume && now.Before(a.alert.until) {
+		startedAt := a.alert.startedAt
+		if settled := now.Add(-capsuleVolumeEnter); settled.Before(startedAt) {
+			startedAt = settled
+		}
+		a.alert.volume = vol
+		a.alert.startedAt = startedAt
+		a.alert.until = now.Add(capsuleVolumeHold + capsuleVolumeExit)
+	} else {
+		a.alert = capsuleAlert{
+			kind:      capsuleAlertVolume,
+			volume:    vol,
+			startedAt: now,
+			until:     now.Add(capsuleVolumeDuration),
+		}
+	}
+	if a.win != nil {
+		a.win.Invalidate()
+	}
+}
+
+func (a *island) capsuleAlertTimings() (enter, exit time.Duration) {
+	if a.alert.kind == capsuleAlertVolume {
+		return capsuleVolumeEnter, capsuleVolumeExit
+	}
+	return capsuleAlertEnter, capsuleAlertExit
+}
+
 func (a *island) clearCapsuleAlert() {
 	a.alert = capsuleAlert{}
 	if a.win != nil {
@@ -84,14 +121,19 @@ func (a *island) capsuleAlertWantsWidth(now time.Time) bool {
 	if a.alert.kind == capsuleAlertNone {
 		return false
 	}
-	return now.Before(a.alert.until.Add(-capsuleAlertExit))
+	_, exit := a.capsuleAlertTimings()
+	return now.Before(a.alert.until.Add(-exit))
 }
 
 func (a *island) capsuleAlertBaseWidth() float32 {
-	if a.alert.kind == capsuleAlertTodo {
+	switch a.alert.kind {
+	case capsuleAlertTodo:
 		return capsuleAlertTodoWidth
+	case capsuleAlertVolume:
+		return capsuleAlertVolumeWidth
+	default:
+		return capsuleAlertWidth
 	}
-	return capsuleAlertWidth
 }
 
 func (a *island) capsuleAlertTargetWidth() float32 {
@@ -109,12 +151,13 @@ func (a *island) activeCapsuleAlert(now time.Time, reduceMotion bool) (active bo
 	if reduceMotion {
 		return true, 1, false
 	}
-	if elapsed := now.Sub(a.alert.startedAt); elapsed < capsuleAlertEnter {
-		p := max(0, min(1, float32(elapsed)/float32(capsuleAlertEnter)))
+	enter, exit := a.capsuleAlertTimings()
+	if elapsed := now.Sub(a.alert.startedAt); elapsed < enter {
+		p := max(0, min(1, float32(elapsed)/float32(enter)))
 		return true, ui.EaseOut(p), false
 	}
-	if remaining := a.alert.until.Sub(now); remaining < capsuleAlertExit {
-		p := max(0, min(1, float32(remaining)/float32(capsuleAlertExit)))
+	if remaining := a.alert.until.Sub(now); remaining < exit {
+		p := max(0, min(1, float32(remaining)/float32(exit)))
 		return true, ui.EaseOut(p), true
 	}
 	return true, 1, false
@@ -198,6 +241,39 @@ func (a *island) capsuleAlertView(c *ui.Context, opacity, progress float32, exit
 					ui.Text(c.Key("timer-alert-label"), a.alert.timerLabel).Shrink(0).
 						SingleLine().FontSize(11.5).FontWeight(550).TextColor(c.Theme().TextMuted)
 				}
+			})
+		case capsuleAlertVolume:
+			vol := a.alert.volume
+			iconColor := c.Theme().Text.Alpha(0.92)
+			pctColor := c.Theme().Text.Alpha(0.86)
+			fillColor := c.Theme().Text.Alpha(0.92)
+			if vol.Muted {
+				iconColor = c.Theme().TextMuted
+				pctColor = c.Theme().TextMuted
+				fillColor = c.Theme().Text.Alpha(0.28)
+			}
+			ui.Row(c.Key("alert-volume")).Size(contentWidth, idleCapsuleHeight).Shrink(0).
+				Gap(8).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c.Key("volume-hud-icon"), audioVolumeIcon(vol)).Size(16, 16).Shrink(0).
+					TextColor(iconColor).Label("音量提示")
+				ui.Box(c.Key("volume-hud-bar")).Grow(1).MinWidth(0).Height(6).Label("音量进度").
+					Draw(func(p *ui.Painter, r ui.Rect) {
+						const barH = float32(5)
+						y := r.Y + (r.H-barH)/2
+						track := ui.Rect{X: r.X, Y: y, W: r.W, H: barH}
+						p.Fill(track, c.Theme().Text.Alpha(0.16), barH/2)
+						fraction := max(0, min(1, vol.Level))
+						if vol.Muted {
+							fraction = 0
+						}
+						if fraction > 0.005 {
+							fillW := max(barH, r.W*fraction)
+							p.Fill(ui.Rect{X: track.X, Y: track.Y, W: fillW, H: barH}, fillColor, barH/2)
+						}
+					})
+				ui.Text(c.Key("volume-hud-pct"), formatVolumePercent(vol)).Width(32).Shrink(0).
+					SingleLine().TextAlign(ui.End).FontSize(11.5).FontWeight(600).
+					FontFeatures("tnum").TextColor(pctColor)
 			})
 		}
 	})

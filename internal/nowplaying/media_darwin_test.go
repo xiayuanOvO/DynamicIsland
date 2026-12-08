@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -77,6 +78,20 @@ func TestSpotifyArtworkLoaderDownloadsHTTPSArtwork(t *testing.T) {
 func TestIsAppleMusicRunningDoesNotPanic(t *testing.T) {
 	// Smoke test that NSWorkspace.runningApplications via purego/objc succeeds.
 	_ = isAppleMusicRunning()
+}
+
+func TestIsAppleMusicRunningConcurrent(t *testing.T) {
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 25 {
+				_ = isAppleMusicRunning()
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 func TestWatchStreamsUpdatesAndCleansUpProcess(t *testing.T) {

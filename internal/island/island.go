@@ -154,6 +154,7 @@ func (a *island) start() {
 			a.media.stopWatch = nil
 		}
 		a.media.stopWave()
+		a.audioOut.stopVolumeWatch()
 		a.timer.stopWatch()
 		a.shutdownScreenRecord()
 		close(a.previewJobs)
@@ -184,6 +185,7 @@ func (a *island) start() {
 	a.createTray()
 	a.syncClipboardRecording()
 	a.watchMedia()
+	a.watchSystemVolume()
 	a.watchTodoReminders()
 	a.watchFullscreen()
 	a.refreshBattery()
