@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"dynamicisland/internal/battery"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -40,7 +41,7 @@ type idleInfo struct {
 	weatherOpen   bool
 	forecastUntil time.Time
 	rainAlertDate string
-	refreshAt     time.Time
+	refresh       refreshTimer
 	reading       bool
 }
 
@@ -98,29 +99,31 @@ func (a *island) maybeTriggerRainAlert(now time.Time) {
 	a.showCapsuleAlert(capsuleAlertTomorrowRain, battery.Reading{}, now)
 }
 
-func (a *island) updateIdleWeather(c *ui.Context) {
-	info := &a.idle
+func (a *island) weatherVisible() bool {
 	showIdle := a.showsIdleCapsule() && a.settings.showsIdleItem(idleItemWeather)
 	showWidget := a.expanded && (a.idle.weatherOpen || (!a.todos.open && !a.clipboard.open && !a.widgetHidden(widgetWeather)))
-	if (!showIdle && !showWidget) || !a.win.IsVisible() || info.reading {
+	return showIdle || showWidget
+}
+
+func (a *island) updateIdleWeather() {
+	info := &a.idle
+	if info.reading || info.refresh.timer != nil || !a.weatherVisible() || !a.win.IsVisible() {
 		return
 	}
 	if !info.cacheLoaded {
 		info.cacheLoaded = true
 		if cached, err := loadWeatherCache(a.weatherCachePath()); err == nil && cached.CityKey == a.settings.WeatherCity.cacheKey() {
 			info.cache = cached
-			if w, until, ok := weatherFromCache(cached, c.Now()); ok {
+			now := time.Now()
+			if w, until, ok := weatherFromCache(cached, now); ok {
 				info.weather, info.forecastUntil = w, until
-				a.maybeTriggerRainAlert(c.Now())
-				if next := cached.UpdatedAt.Add(weatherRefreshInterval); next.After(c.Now()) {
-					info.refreshAt = next
+				a.maybeTriggerRainAlert(now)
+				if delay := cached.UpdatedAt.Add(weatherRefreshInterval).Sub(now); delay > 0 {
+					info.refresh.schedule(delay, a.updateIdleWeather)
+					return
 				}
 			}
 		}
-	}
-	if delay := info.refreshAt.Sub(c.Now()); delay > 0 {
-		c.After(delay)
-		return
 	}
 	info.reading = true
 	city := a.settings.WeatherCity
@@ -130,29 +133,36 @@ func (a *island) updateIdleWeather(c *ui.Context) {
 		ctx, cancel := context.WithTimeout(context.Background(), weatherFetchTimeout)
 		defer cancel()
 		remote, err := fetchWeatherWithFallback(ctx, source, city)
-		a.win.Update(func() {
+		mygo.RunOnMain(func() {
 			info.reading = false
 			if city != a.settings.WeatherCity || source != a.settings.WeatherSource {
+				a.updateIdleWeather()
 				return
 			}
 			now := time.Now()
+			delay := weatherRefreshInterval
 			if err == nil {
-				if !weatherDataEqual(info.cache, remote) {
+				changed := !weatherDataEqual(info.cache, remote)
+				if changed {
 					info.cache = remote
 					if saveErr := saveWeatherCache(cachePath, remote); saveErr != nil {
 						log.Printf("save weather cache: %v", saveErr)
 					}
 				}
 				if w, until, ok := weatherFromCache(info.cache, now); ok {
+					changed = changed || w.condition != info.weather.condition || w.temperature != info.weather.temperature || w.icon != info.weather.icon
 					info.weather, info.forecastUntil = w, until
 					a.maybeTriggerRainAlert(now)
 				}
-				info.refreshAt = now.Add(weatherRefreshInterval)
+				if changed && a.weatherVisible() && a.win.IsVisible() {
+					a.win.Invalidate()
+				}
 			} else if info.weather.condition == "" {
-				info.refreshAt = now.Add(30 * time.Second)
+				delay = 30 * time.Second
 			} else {
-				info.refreshAt = now.Add(5 * time.Minute)
+				delay = 5 * time.Minute
 			}
+			info.refresh.schedule(delay, a.updateIdleWeather)
 		})
 	}()
 }

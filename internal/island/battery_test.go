@@ -67,6 +67,7 @@ func TestLowBatteryAlertNotifiesOnceAndShowsPlaybackBanner(t *testing.T) {
 	now := view.Now()
 	a.checkLowBattery(now)
 	a.checkLowBattery(now.Add(30 * time.Second))
+	view.Frame() // The real window is invalidated by showCapsuleAlert.
 	if len(notified) != 1 || notified[0].ID != "mouse-1" {
 		t.Fatalf("expected one low-battery notification for bluetooth mouse only, got %+v", notified)
 	}

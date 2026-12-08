@@ -223,23 +223,7 @@ func (a *island) stageMediaPanel(c *ui.Context, visible bool) bool {
 		}
 	}
 
-	var position float64
-	if !track.IsNetEase() || track.HasPosition() {
-		position = track.Elapsed(c.Now())
-	}
-	duration := track.Duration
-	if duration <= 0 && m.catalogDuration > 0 {
-		duration = m.catalogDuration
-		position = min(position, duration)
-	}
-	if m.action == nowplaying.Seek {
-		position = m.scrub
-	} else if m.pending.Action == nowplaying.Seek {
-		position = m.pending.Position
-	}
-	if control != nil && track.Playing && a.expanded {
-		c.After(200 * time.Millisecond)
-	}
+	position, duration := m.playbackProgress(c, visible && control != nil && a.expanded)
 	fraction := float32(0)
 	if duration > 0 {
 		fraction = float32(position / duration)
@@ -258,7 +242,7 @@ func (a *island) stageMediaPanel(c *ui.Context, visible bool) bool {
 		}
 	}
 	if effect == waveEffectPeak {
-		m.updateWavePeaks(c.Now(), s.waveFrameInterval())
+		m.updateWavePeaks(c, s.waveFrameInterval())
 	}
 	glowColor := s.waveColor(m.artworkColor, c.Theme().Dark)
 
@@ -369,6 +353,8 @@ func (a *island) stageMediaPanel(c *ui.Context, visible bool) bool {
 			phase := float64(c.Now().UnixNano()) / 1e9
 			if !track.Playing || c.Preferences().ReduceMotion {
 				phase = 0
+			} else if effect == waveEffectFluid && visible {
+				scheduleWaveFrame(c, s.waveFrameInterval())
 			}
 			wave.FillWidth().Height(waveH).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
 				color := s.waveColor(m.artworkColor, c.Theme().Dark)
@@ -544,9 +530,13 @@ func paintPeakSpectrum(p *ui.Painter, r ui.Rect, levels, peaks []float32, fracti
 	}
 }
 
-func (m *islandMedia) updateWavePeaks(now time.Time, interval time.Duration) {
+func (m *islandMedia) updateWavePeaks(c *ui.Context, interval time.Duration) {
+	now := c.Now()
 	elapsed := now.Sub(m.peakFrameAt)
 	if !m.peakFrameAt.IsZero() && elapsed < interval {
+		if m.wavePeaks != m.wave {
+			c.After(interval - elapsed)
+		}
 		return
 	}
 	if m.peakFrameAt.IsZero() || elapsed > 100*time.Millisecond {
@@ -560,6 +550,9 @@ func (m *islandMedia) updateWavePeaks(now time.Time, interval time.Duration) {
 		} else {
 			m.wavePeaks[i] = max(m.wave[i], m.wavePeaks[i]-0.58*dt)
 		}
+	}
+	if m.wavePeaks != m.wave {
+		scheduleWaveFrame(c, interval)
 	}
 }
 

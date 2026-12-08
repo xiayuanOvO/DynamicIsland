@@ -79,8 +79,8 @@ func (a *island) view(c *ui.Context) {
 	}
 
 	a.updateMedia(c)
-	a.updateBattery(c)
-	a.updateIdleWeather(c)
+	a.updateBattery()
+	a.updateIdleWeather()
 	if !a.moving {
 		a.animation.retarget(a.targetFrame(), c.Now())
 		a.scheduleWindowFrame(time.Now().Add(windowFrameInterval))
@@ -95,7 +95,7 @@ func (a *island) view(c *ui.Context) {
 			showWave = showWave || bodyWave
 		}
 	})
-	needWave := showWave || (a.mode() == islandModePlayback && (a.settings.RimGlow == rimGlowReactive || a.settings.RimGlow == rimGlowGradientWave || a.usesCompactLyricWave()) && !c.Preferences().ReduceMotion)
+	needWave := showWave || (a.mode() == islandModePlayback && (a.settings.RimGlow == rimGlowReactive || a.settings.RimGlow == rimGlowGradientWave) && !c.Preferences().ReduceMotion)
 	a.updateWave(c, needWave && a.win != nil && a.win.IsVisible())
 	a.paintPlaybackRimGlow(c, root, notch)
 	a.shortcuts(c)
@@ -178,11 +178,7 @@ func (a *island) header(c *ui.Context, open float32) bool {
 	showWave := false
 	header.Children(func() {
 		if compactAlpha > 0 && alertActive {
-			if !c.Preferences().ReduceMotion {
-				c.AnimationFrame()
-			} else if remaining := a.alert.until.Sub(now); remaining > 0 {
-				c.After(remaining)
-			}
+			a.scheduleCapsuleAlert(c)
 			if alertProgress > 0.01 {
 				a.capsuleAlertView(c, compactAlpha*alertProgress, alertProgress, alertExiting)
 			}
@@ -210,8 +206,12 @@ func (a *island) header(c *ui.Context, open float32) bool {
 			if docked {
 				mediaHeight = compactHeight
 				mediaWidth, waveInset, bandsPerBar = 18, 0, 13
-			} else if !showLyric {
-				c.After(200 * time.Millisecond)
+			} else if !showLyric && track.Rate > 0 {
+				position := track.Elapsed(now)
+				next := float64(int(position) + 1)
+				if track.Duration <= 0 || next <= track.Duration {
+					c.After(max(time.Millisecond, time.Duration((next-position)/track.Rate*float64(time.Second))))
+				}
 			}
 			ui.Box(c.Key("compact-media")).Absolute().Left(0).Right(0).Top(0).Height(mediaHeight).
 				Opacity(baseAlpha).Translate(offset, baseShiftY).IgnoreInput(true).Center().Children(func() {
@@ -222,7 +222,7 @@ func (a *island) header(c *ui.Context, open float32) bool {
 					}
 					if a.usesCompactLyricWave() {
 						showWave = true
-						a.media.updateWavePeaks(now, a.settings.waveFrameInterval())
+						a.media.updateWavePeaks(c, a.settings.waveFrameInterval())
 						var fraction float32
 						duration := track.Duration
 						if duration <= 0 && a.media.catalogDuration > 0 {
@@ -230,6 +230,9 @@ func (a *island) header(c *ui.Context, open float32) bool {
 						}
 						if duration > 0 {
 							fraction = float32(min(1, max(0, track.Elapsed(now)/duration)))
+							if track.Rate > 0 && fraction < 1 {
+								c.After(200 * time.Millisecond)
+							}
 						}
 						ui.Box(c.Key("compact-lyric-wave")).Absolute().Right(6).Bottom(0).
 							Size(156, 26).IgnoreInput(true).Label("歌词律动").

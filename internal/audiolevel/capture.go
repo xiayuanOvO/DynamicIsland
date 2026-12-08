@@ -9,34 +9,59 @@ import (
 const SampleInterval = 32 * time.Millisecond
 
 type Capture struct {
-	cancel  context.CancelFunc
-	mu      sync.Mutex
-	levels  Bars
-	stopped bool
+	cancel    context.CancelFunc
+	mu        sync.Mutex
+	levels    Bars
+	wake      func()
+	waiting   bool
+	displayed Bars
 }
 
-func Start() *Capture {
+func Start(wake func()) *Capture {
 	ctx, cancel := context.WithCancel(context.Background())
-	capture := &Capture{cancel: cancel}
+	capture := &Capture{cancel: cancel, wake: wake}
 	go func() {
 		var analyzer spectrum
 		captureSystemLevel(ctx, func(samples *[fftSize]float32, rate int) {
-			levels := analyzer.measure(samples, rate)
-			capture.mu.Lock()
-			capture.levels = levels
-			capture.mu.Unlock()
+			capture.publish(analyzer.measure(samples, rate))
 		})
-		capture.mu.Lock()
-		capture.levels, capture.stopped = Bars{}, true
-		capture.mu.Unlock()
+		capture.publish(Bars{})
 	}()
 	return capture
 }
 
-func (c *Capture) Levels() (Bars, bool) {
+func (c *Capture) publish(levels Bars) {
+	c.mu.Lock()
+	c.levels = levels
+	wake := c.waiting && c.changed(c.displayed)
+	if wake {
+		c.waiting = false
+	}
+	c.mu.Unlock()
+	if wake {
+		c.wake()
+	}
+}
+
+func (c *Capture) changed(displayed Bars) bool {
+	for i, level := range c.levels {
+		if barChanged(displayed[i], level) {
+			return true
+		}
+	}
+	return false
+}
+
+// Levels arms one wake-up when the bars settle. Sampling continues without
+// asking the window to redraw until a visible change arrives.
+func (c *Capture) Levels(displayed Bars) (Bars, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.levels, !c.stopped
+	c.waiting = !c.changed(displayed)
+	if c.waiting {
+		c.displayed = displayed
+	}
+	return c.levels, !c.waiting
 }
 
 func (c *Capture) Stop() { c.cancel() }

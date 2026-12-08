@@ -23,6 +23,7 @@ const (
 )
 
 const (
+	wordLiftMinSeconds          = 0.32
 	lyricTransitionDuration     = 520 * time.Millisecond
 	lyricOverlayHeight          = 120
 	lyricOverlayBilingualHeight = 144
@@ -374,7 +375,7 @@ func appleWordMotion(elapsed, duration float64) (liftPx, glow float32) {
 	}
 	sustain := min(1, max(0, (duration-0.25)/0.85))
 	peakLift := 2.2 + 0.8*sustain
-	liftDenom := max(0.32, min(0.75, duration))
+	liftDenom := max(wordLiftMinSeconds, min(0.75, duration))
 	liftT := min(1, elapsed/liftDenom)
 	easedLift := liftT * liftT * (3 - 2*liftT)
 	liftPx = float32(-easedLift * peakLift)
@@ -665,14 +666,8 @@ func (a *island) compactLyricContent(c *ui.Context, line string, width, height f
 		return
 	}
 
-	now := c.Now()
-	pos := overlay.sampledPos + overlay.lyricOffset
-	if !overlay.sampledAt.IsZero() {
-		pos += now.Sub(overlay.sampledAt).Seconds() * overlay.playRate
-	}
-	if overlay.playRate > 0 && pos < overlay.words[len(overlay.words)-1].End+0.35 {
-		c.AnimationFrame()
-	}
+	pos := overlay.positionAt(c.Now())
+	overlay.scheduleWordAnimation(c, pos)
 
 	rows := overlay.compactWordLayout.ensure(c, overlay.rows[1], overlay.words, 10000, fontSize, fontWeight, false, c.Direction())
 	if len(rows) == 0 || len(rows[0].spans) == 0 {
@@ -1012,9 +1007,7 @@ func (o *lyricOverlay) view(c *ui.Context) {
 			}
 			if i == 2 && !reduceMotion && len(o.words) > 0 {
 				pos := o.positionAt(now)
-				if o.playRate > 0 && pos < o.words[len(o.words)-1].End+0.35 {
-					c.AnimationFrame()
-				}
+				o.scheduleWordAnimation(c, pos)
 				baseColor := white.Alpha(0.30 * rowOpacity)
 				activeColor := white.Mix(highlightColor, emphasis).Alpha(0.65 + 0.35*emphasis)
 				// Layout at the settled currentSize/currentWeight so wordLayout stays
@@ -1055,6 +1048,23 @@ func (o *lyricOverlay) view(c *ui.Context) {
 			renderTranslation(top + origRowHeight)
 		}
 	})
+}
+
+func (o *lyricOverlay) scheduleWordAnimation(c *ui.Context, pos float64) {
+	if o.playRate <= 0 {
+		return
+	}
+	for _, word := range o.words {
+		if pos < word.Start {
+			c.After(max(time.Millisecond, time.Duration((word.Start-pos)/o.playRate*float64(time.Second))))
+			return
+		}
+		// Short words finish lifting after their highlight has filled.
+		if pos < max(word.End, word.Start+wordLiftMinSeconds) {
+			c.AnimationFrame()
+			return
+		}
+	}
 }
 
 func (o *lyricOverlay) positionAt(now time.Time) float64 {

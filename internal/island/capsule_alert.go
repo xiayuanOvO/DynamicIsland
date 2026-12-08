@@ -22,6 +22,7 @@ const (
 )
 
 const (
+	bellRingDuration        = 1600 * time.Millisecond
 	capsuleAlertEnter       = 320 * time.Millisecond
 	capsuleAlertHold        = 4400 * time.Millisecond
 	capsuleAlertExit        = 320 * time.Millisecond
@@ -163,14 +164,31 @@ func (a *island) activeCapsuleAlert(now time.Time, reduceMotion bool) (active bo
 	return true, 1, false
 }
 
+func (a *island) scheduleCapsuleAlert(c *ui.Context) {
+	now := c.Now()
+	remaining := a.alert.until.Sub(now)
+	enter, exit := a.capsuleAlertTimings()
+	elapsed := now.Sub(a.alert.startedAt)
+	if a.alert.kind == capsuleAlertTodo {
+		if due := a.alert.todo.Due.Sub(now); due >= 0 && due < remaining {
+			c.After(due + time.Millisecond)
+		}
+	}
+	if c.Preferences().ReduceMotion {
+		c.After(remaining)
+		return
+	}
+	ringing := (a.alert.kind == capsuleAlertTodo || a.alert.kind == capsuleAlertTimer) && elapsed < bellRingDuration
+	if elapsed < enter || remaining <= exit || ringing {
+		c.AnimationFrame()
+		return
+	}
+	c.After(remaining - exit)
+}
+
 func (a *island) capsuleAlertView(c *ui.Context, opacity, progress float32, exiting bool) {
 	now := c.Now()
 	reduceMotion := c.Preferences().ReduceMotion
-	if !reduceMotion {
-		c.AnimationFrame()
-	} else if remaining := a.alert.until.Sub(now); remaining > 0 {
-		c.After(remaining)
-	}
 	slideY := 8 * (1 - progress)
 	if exiting {
 		slideY = -6 * (1 - progress)
@@ -189,7 +207,7 @@ func (a *island) capsuleAlertView(c *ui.Context, opacity, progress float32, exit
 				}
 				ui.Box(c.Key("rain-anim-icon")).Size(22, 22).Shrink(0).Label("下雨动画").
 					Draw(func(p *ui.Painter, r ui.Rect) {
-						paintAnimatedRainIcon(p, r, now, dropColor)
+						paintAnimatedRainIcon(p, r, p.Now(), dropColor)
 					})
 				ui.Text(c.Key("rain-alert-text"), "明日有雨").Shrink(0).SingleLine().
 					FontSize(13).FontWeight(600).TextColor(c.Theme().Text)
@@ -203,7 +221,7 @@ func (a *island) capsuleAlertView(c *ui.Context, opacity, progress float32, exit
 				startedAt := a.alert.startedAt
 				ui.Box(c.Key("battery-anim-icon")).Size(24, 16).Shrink(0).Label("低电量动画").
 					Draw(func(p *ui.Painter, r ui.Rect) {
-						paintDepletingBatteryIcon(p, r, now.Sub(startedAt), lowColor, frameColor)
+						paintDepletingBatteryIcon(p, r, p.Now().Sub(startedAt), lowColor, frameColor)
 					})
 				ui.Text(c.Key("low-battery-name"), batteryDeviceName(alert)).Grow(1).MinWidth(0).
 					SingleLine().Ellipsis("…").FontSize(12).FontWeight(600).TextColor(c.Theme().Text)
@@ -280,11 +298,10 @@ func (a *island) capsuleAlertView(c *ui.Context, opacity, progress float32, exit
 }
 
 func todoBellSwingDegrees(elapsed time.Duration, reduceMotion bool) float32 {
-	const ringDuration = 1600 * time.Millisecond
-	if reduceMotion || elapsed <= 0 || elapsed >= ringDuration {
+	if reduceMotion || elapsed <= 0 || elapsed >= bellRingDuration {
 		return 0
 	}
-	t := float64(elapsed) / float64(ringDuration)
+	t := float64(elapsed) / float64(bellRingDuration)
 	decay := math.Exp(-3.2 * t)
 	return float32(16 * decay * math.Sin(t*math.Pi*5))
 }

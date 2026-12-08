@@ -45,17 +45,18 @@ type idleFaceState struct {
 	hoverAmount    float32
 	hoverAt        time.Time
 	lastHover      bool
+	cursorWatch    refreshTimer
 }
 
-func (f *idleFaceState) lookAt(now time.Time, delta ui.Point) {
+func (f *idleFaceState) lookAt(now time.Time, delta ui.Point) bool {
 	distance := max(72, math.Hypot(float64(delta.X), float64(delta.Y)))
-	f.steerGaze(now, ui.Point{
+	return f.steerGaze(now, ui.Point{
 		X: delta.X / float32(distance),
 		Y: delta.Y / float32(distance),
 	}, 0.085)
 }
 
-func (f *idleFaceState) steerGaze(now time.Time, target ui.Point, tau float64) {
+func (f *idleFaceState) steerGaze(now time.Time, target ui.Point, tau float64) bool {
 	elapsed := now.Sub(f.gazeAt)
 	if f.gazeAt.IsZero() {
 		elapsed = time.Second / 30
@@ -64,6 +65,23 @@ func (f *idleFaceState) steerGaze(now time.Time, target ui.Point, tau float64) {
 	blend := float32(1 - math.Exp(-max(0, elapsed.Seconds())/tau))
 	f.gaze.X += (target.X - f.gaze.X) * blend
 	f.gaze.Y += (target.Y - f.gaze.Y) * blend
+	if math.Hypot(float64(target.X-f.gaze.X), float64(target.Y-f.gaze.Y)) < 0.001 {
+		f.gaze = target
+		return false
+	}
+	return true
+}
+
+// Once the eyes settle, check the pointer outside the window without painting.
+func (a *island) watchIdleCursor(cursor mygo.Point) {
+	const interval = time.Second / 30
+	a.face.cursorWatch.schedule(interval, func() {
+		if mygo.Screen.CursorScreenPoint() == cursor {
+			a.watchIdleCursor(cursor)
+			return
+		}
+		a.win.Invalidate()
+	})
 }
 
 func (a *island) pickNextIdleMood(now time.Time) (idleMood, ui.Point) {
@@ -206,11 +224,8 @@ func (a *island) drawIdleFace(c *ui.Context, slot ui.Element, opacity, offset fl
 			} else {
 				c.After(duration - fall - elapsed)
 			}
-			if face.mood == moodGlance {
-				face.steerGaze(now, face.glanceTarget, 0.065)
-				if elapsed < duration-fall {
-					c.After(time.Second / 30)
-				}
+			if face.mood == moodGlance && face.proximity == 0 && face.steerGaze(now, face.glanceTarget, 0.065) && elapsed < duration-fall {
+				c.After(time.Second / 30)
 			}
 		}
 
@@ -242,14 +257,24 @@ func (a *island) drawIdleFace(c *ui.Context, slot ui.Element, opacity, offset fl
 			hoverSmile = face.hoverAmount
 
 			inRange := dist <= idleProximityRadius && !hovered
-			if inRange || (face.mood == moodLooking && elapsed >= 0) {
-				face.lookAt(now, ui.Point{X: dx, Y: dy})
+			tracking := inRange || (face.mood == moodLooking && elapsed >= 0)
+			if tracking {
+				moving := face.lookAt(now, ui.Point{X: dx, Y: dy})
 				if inRange {
 					targetProx := float32(1 - dist/idleProximityRadius)
 					targetProx = min(1, max(0.35, targetProx*1.35))
 					face.proximity += (targetProx - face.proximity) * 0.25
+					if math.Abs(float64(targetProx-face.proximity)) < 0.001 {
+						face.proximity = targetProx
+					} else {
+						moving = true
+					}
 				}
-				c.After(time.Second / 30)
+				if moving {
+					c.After(time.Second / 30)
+				} else if face.cursorWatch.timer == nil {
+					a.watchIdleCursor(cursor)
+				}
 			} else if face.proximity > 0.01 {
 				face.proximity *= 0.8
 				if face.proximity <= 0.01 {
@@ -262,7 +287,12 @@ func (a *island) drawIdleFace(c *ui.Context, slot ui.Element, opacity, offset fl
 					c.After(time.Second / 30)
 				}
 			}
+			if !tracking {
+				face.cursorWatch.stop()
+			}
 			proximity = face.proximity
+		} else {
+			face.cursorWatch.stop()
 		}
 	} else {
 		*face = idleFaceState{}

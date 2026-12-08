@@ -11,18 +11,24 @@ const fftSize = 4096
 
 type Bars [52]float32
 
+// Ignore changes smaller than a pixel, but always let a silent bar settle at zero.
+func barChanged(height, level float32) bool {
+	const deadband = 0.045
+	delta := level - height
+	return delta <= -deadband || delta >= deadband || (level == 0 && height != 0)
+}
+
 func (b *Bars) Update(levels Bars, elapsed time.Duration) {
 	if elapsed <= 0 {
 		return
 	}
 	attack := float32(-math.Expm1(-float64(elapsed) / float64(24*time.Millisecond)))
 	release := float32(-math.Expm1(-float64(elapsed) / float64(105*time.Millisecond)))
-	const deadband = 0.045 // Less than one pixel across the visible height range.
 	for i, level := range levels {
-		delta := level - b[i]
-		if level > 0 && delta > -deadband && delta < deadband {
+		if !barChanged(b[i], level) {
 			continue
 		}
+		delta := level - b[i]
 		amount := release
 		if delta > 0 {
 			amount = attack
