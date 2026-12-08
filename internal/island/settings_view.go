@@ -2,6 +2,7 @@ package island
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"dynamicisland/internal/battery"
@@ -589,6 +590,16 @@ func (a *island) mediaSettings(c *ui.Context) bool {
 			ui.Text(c, "样式").Grow(1).FontSize(13).TextColor(c.Theme().Text)
 			if ui.Segmented(c.Key("wave-effect"), &a.settings.WaveEffect, "默认", "峰值", "流体").
 				FillEqually().Width(settingsControlWidth).Height(settingsControlHeight).FontSize(12).Label("律动效果").Changed() {
+				changed = true
+			}
+		})
+		settingsDivider(c)
+		settingsRow(c.Key("wave-frame-rate")).Children(func() {
+			ui.Text(c, "帧率").Grow(1).FontSize(13).TextColor(c.Theme().Text).AccessHidden(true)
+			selected := waveFrameRateLabels[slices.Index(waveFrameRates, a.settings.WaveFPS)]
+			if ui.Select(c.Key("wave-fps"), &selected, waveFrameRateLabels).
+				Width(settingsControlWidth).Height(settingsControlHeight).FontSize(12).Label("律动帧率").Changed() {
+				a.settings.WaveFPS = waveFrameRates[slices.Index(waveFrameRateLabels, selected)]
 				changed = true
 			}
 		})

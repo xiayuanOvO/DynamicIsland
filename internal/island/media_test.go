@@ -66,13 +66,50 @@ func TestWaveVisibilityFollowsRenderedMedia(t *testing.T) {
 	}
 }
 
+func TestWaveFrameRateChangesDuringPlayback(t *testing.T) {
+	a := island{}
+	a.media.wave[0] = 1
+	a.settings.WaveFPS = 24
+	view := ui.NewTester(func(c *ui.Context) { a.updateWave(c, true) }, 1, 1)
+	for _, fps := range []int{24, 30, 60, 90, 240} {
+		a.settings.WaveFPS = fps
+		view.Frame()
+		before := a.media.waveFrameAt
+		interval := time.Second / time.Duration(fps)
+		view.Advance(interval - time.Nanosecond)
+		if a.media.waveFrameAt != before {
+			t.Fatalf("%d FPS advanced early", fps)
+		}
+		view.Advance(time.Nanosecond)
+		if elapsed := a.media.waveFrameAt.Sub(before); elapsed != interval {
+			t.Fatalf("%d FPS advanced after %v, want %v", fps, elapsed, interval)
+		}
+	}
+	a.settings.WaveFPS = 0
+	view.Frame()
+	if !view.FramePending() {
+		t.Fatal("unlimited mode should request the next display frame")
+	}
+}
+
 func TestUpdateWaveStopsAnimationWhenSpectrumIsHidden(t *testing.T) {
 	a := island{media: islandMedia{track: nowplaying.Track{Title: "测试曲目"}}}
+	a.settings.WaveFPS = 30
 	a.media.wave[0] = 1
 	showWave := true
 	view := ui.NewTester(func(c *ui.Context) { a.updateWave(c, showWave) }, 1, 1)
-	if !view.FramePending() || a.media.wave == (audiolevel.Bars{}) {
-		t.Fatal("visible bars should animate while settling after pause")
+	first := a.media.wave[0]
+	if view.FramePending() || first <= 0 {
+		t.Fatal("settling bars should wait for the next 30 FPS tick")
+	}
+	view.Advance(20 * time.Millisecond)
+	view.Frame() // An unrelated interaction redraws the window.
+	if a.media.wave[0] != first {
+		t.Fatal("an early redraw advanced the spectrum")
+	}
+	view.Advance(14 * time.Millisecond)
+	if a.media.wave[0] >= first {
+		t.Fatal("the spectrum did not advance on its original deadline")
 	}
 
 	showWave = false

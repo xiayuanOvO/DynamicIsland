@@ -317,6 +317,21 @@ func dominantArtworkColor(img image.Image) ui.Color {
 	return ui.RGB(uint8(dominant.red/dominant.weight), uint8(dominant.green/dominant.weight), uint8(dominant.blue/dominant.weight))
 }
 
+func (s *appSettings) waveFrameInterval() time.Duration {
+	if s.WaveFPS == 0 {
+		return 0
+	}
+	return time.Second / time.Duration(s.WaveFPS)
+}
+
+func scheduleWaveFrame(c *ui.Context, delay time.Duration) {
+	if delay == 0 {
+		c.AnimationFrame()
+		return
+	}
+	c.After(delay)
+}
+
 func (a *island) updateWave(c *ui.Context, showWave bool) {
 	m := &a.media
 	if !showWave {
@@ -339,13 +354,17 @@ func (a *island) updateWave(c *ui.Context, showWave bool) {
 		return
 	}
 	now := c.Now()
+	interval := a.settings.waveFrameInterval()
 	elapsed := now.Sub(m.waveFrameAt)
 	if m.waveFrameAt.IsZero() {
 		elapsed = time.Second / 60
+	} else if elapsed < interval {
+		c.After(interval - elapsed)
+		return
 	}
 	m.wave.Update(levels, elapsed)
 	m.waveFrameAt = now
-	c.AnimationFrame()
+	scheduleWaveFrame(c, interval)
 }
 
 func (m *islandMedia) stopWave() {

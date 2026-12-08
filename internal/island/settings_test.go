@@ -67,6 +67,45 @@ func TestSettingsSidebarNavigationAndSave(t *testing.T) {
 	}
 }
 
+func TestWaveFrameRateSetting(t *testing.T) {
+	a := island{statePath: filepath.Join(t.TempDir(), "settings.json"), settingsPage: settingsPageMedia}
+	for _, data := range []string{`{}`, `{"waveFPS":120}`} {
+		if err := os.WriteFile(a.settingsPath(), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		settings, err := loadSettings(a.settingsPath())
+		if err != nil || settings.WaveFPS != 24 {
+			t.Fatalf("loading %s: got %d FPS, %v", data, settings.WaveFPS, err)
+		}
+		a.settings = settings
+	}
+	view := ui.NewTester(a.settingsView, settingsWidth, settingsHeight)
+	view.Scroll(settingsSidebarWidth+100, settingsHeight-30, 0, 900)
+	view.Advance(300 * time.Millisecond)
+	for _, tc := range []struct {
+		label string
+		fps   int
+	}{{"30 FPS", 30}, {"60 FPS", 60}, {"90 FPS", 90}, {"240 FPS", 240}, {"无上限", 0}, {"24 FPS", 24}} {
+		if err := view.Click("律动帧率"); err != nil {
+			t.Fatal(err)
+		}
+		if tc.fps == 30 {
+			view.Key(0, ui.KeyDown)
+			view.Key(0, ui.KeyEnter)
+		} else if err := view.Click(tc.label); err != nil {
+			t.Fatal(err)
+		}
+		if a.settings.WaveFPS != tc.fps {
+			t.Fatalf("selecting %s gave %d FPS", tc.label, a.settings.WaveFPS)
+		}
+		view.Advance(400 * time.Millisecond)
+		saved, err := loadSettings(a.settingsPath())
+		if err != nil || saved.WaveFPS != tc.fps {
+			t.Fatalf("reloading %s: got %d FPS, %v", tc.label, saved.WaveFPS, err)
+		}
+	}
+}
+
 func TestThemeSettingCanBeChangedAndSaved(t *testing.T) {
 	a := island{statePath: filepath.Join(t.TempDir(), "settings.json")}
 	for _, data := range []string{`{"hideLyrics":true}`, `{"hideLyrics":true,"theme":99}`} {

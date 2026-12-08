@@ -24,7 +24,7 @@ type playbackRimGlowState struct {
 	frameAt   time.Time
 }
 
-func (s *playbackRimGlowState) update(now time.Time, active, reactive, reduceMotion bool, target [3]ui.Color, wave audiolevel.Bars) (visible, animate bool) {
+func (s *playbackRimGlowState) update(now time.Time, interval time.Duration, active, reactive, reduceMotion bool, target [3]ui.Color, wave audiolevel.Bars) (visible, animate bool) {
 	if !active && s.intensity <= 0.005 {
 		s.intensity = 0
 		s.energy = 0
@@ -34,6 +34,9 @@ func (s *playbackRimGlowState) update(now time.Time, active, reactive, reduceMot
 	}
 
 	elapsed := now.Sub(s.frameAt)
+	if !reduceMotion && !s.frameAt.IsZero() && elapsed < interval {
+		return s.intensity > 0.005, true
+	}
 	if s.frameAt.IsZero() || elapsed <= 0 || elapsed > 200*time.Millisecond {
 		elapsed = time.Second / 60
 	}
@@ -171,9 +174,10 @@ func (a *island) paintPlaybackRimGlow(c *ui.Context, root ui.Element, notch floa
 	}
 	target := rimGlowPalette(base, dark)
 
-	show, animate := a.media.rimGlow.update(c.Now(), active && visible, reactive, reduceMotion, target, a.media.wave)
+	interval := a.settings.waveFrameInterval()
+	show, animate := a.media.rimGlow.update(c.Now(), interval, active && visible, reactive, reduceMotion, target, a.media.wave)
 	if animate && visible {
-		c.AnimationFrame()
+		scheduleWaveFrame(c, interval - c.Now().Sub(a.media.rimGlow.frameAt))
 	}
 	if !show {
 		return

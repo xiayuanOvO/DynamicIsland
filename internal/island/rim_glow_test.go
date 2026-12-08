@@ -14,14 +14,14 @@ func TestPlaybackRimGlowLifecycle(t *testing.T) {
 	palette := rimGlowPalette(ui.Hex("#3b82f6"), true)
 	now := time.Date(2026, 12, 4, 17, 0, 0, 0, time.UTC)
 
-	visible, animate := state.update(now, false, true, false, palette, audiolevel.Bars{})
+	visible, animate := state.update(now, time.Second/30, false, true, false, palette, audiolevel.Bars{})
 	if visible || animate {
 		t.Fatalf("expected inactive rim glow to stay idle, got visible=%v animate=%v", visible, animate)
 	}
 
 	// Fade in while playing.
 	for i := range 10 {
-		visible, animate = state.update(now.Add(time.Duration(i+1)*16*time.Millisecond), true, false, false, palette, audiolevel.Bars{})
+		visible, animate = state.update(now.Add(time.Duration(i+1)*16*time.Millisecond), time.Second/30, true, false, false, palette, audiolevel.Bars{})
 	}
 	if !visible || !animate {
 		t.Fatalf("expected active rim glow to render and animate, got visible=%v animate=%v", visible, animate)
@@ -37,7 +37,7 @@ func TestPlaybackRimGlowLifecycle(t *testing.T) {
 	tCursor := now.Add(160 * time.Millisecond)
 	for range 200 {
 		tCursor = tCursor.Add(16 * time.Millisecond)
-		visible, animate = state.update(tCursor, false, false, false, palette, audiolevel.Bars{})
+		visible, animate = state.update(tCursor, time.Second/30, false, false, false, palette, audiolevel.Bars{})
 		if !visible && !animate {
 			break
 		}
@@ -63,8 +63,8 @@ func TestPlaybackRimGlowReactiveVsFlow(t *testing.T) {
 
 	for i := range 12 {
 		ts := now.Add(time.Duration(i+1) * 16 * time.Millisecond)
-		flowState.update(ts, true, false, false, palette, loud)
-		reactiveState.update(ts, true, true, false, palette, loud)
+		flowState.update(ts, time.Second/30, true, false, false, palette, loud)
+		reactiveState.update(ts, time.Second/30, true, true, false, palette, loud)
 	}
 
 	if reactiveState.pulse <= 0.4 {
@@ -83,7 +83,7 @@ func TestPlaybackRimGlowReduceMotion(t *testing.T) {
 	palette := rimGlowPalette(ui.Hex("#22c55e"), false)
 	now := time.Date(2026, 12, 4, 17, 0, 0, 0, time.UTC)
 
-	visible, animate := state.update(now, true, true, true, palette, audiolevel.Bars{})
+	visible, animate := state.update(now, time.Second/30, true, true, true, palette, audiolevel.Bars{})
 	if !visible || animate {
 		t.Fatalf("expected reduce-motion rim glow to be static and visible, got visible=%v animate=%v", visible, animate)
 	}
@@ -91,7 +91,7 @@ func TestPlaybackRimGlowReduceMotion(t *testing.T) {
 		t.Fatalf("expected static angle %v, got %v", rimGlowStaticAngleDeg, state.angle)
 	}
 
-	visible, animate = state.update(now.Add(16*time.Millisecond), false, true, true, palette, audiolevel.Bars{})
+	visible, animate = state.update(now.Add(16*time.Millisecond), time.Second/30, false, true, true, palette, audiolevel.Bars{})
 	if visible || animate {
 		t.Fatalf("expected reduce-motion rim glow to turn off immediately when inactive, got visible=%v animate=%v", visible, animate)
 	}

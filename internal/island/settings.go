@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"dynamicisland/internal/screenrec"
@@ -53,10 +54,14 @@ const (
 	settingsHeight = 560
 )
 
+var waveFrameRates = []int{24, 30, 60, 90, 240, 0}
+var waveFrameRateLabels = []string{"24 FPS", "30 FPS", "60 FPS", "90 FPS", "240 FPS", "无上限"}
+
 type appSettings struct {
 	Theme            int              `json:"theme,omitempty"`
 	Mode             int              `json:"waveColorMode"`
 	WaveEffect       int              `json:"waveEffect,omitempty"`
+	WaveFPS          int              `json:"waveFPS"`
 	RimGlow          int              `json:"rimGlow,omitempty"`
 	CoverStyle       int              `json:"coverStyle,omitempty"`
 	Color            ui.Color         `json:"waveColor"`
@@ -136,7 +141,7 @@ func (s appSettings) waveColor(artwork ui.Color, dark bool) ui.Color {
 }
 
 func loadSettings(path string) (appSettings, error) {
-	defaults := appSettings{Color: accent, HideInFullscreen: true, LowBatteryAlert: true}
+	defaults := appSettings{Color: accent, WaveFPS: 24, HideInFullscreen: true, LowBatteryAlert: true}
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return defaults, nil
@@ -153,6 +158,9 @@ func loadSettings(path string) (appSettings, error) {
 	}
 	if settings.WaveEffect < waveEffectDefault || settings.WaveEffect > waveEffectFluid {
 		settings.WaveEffect = waveEffectDefault
+	}
+	if !slices.Contains(waveFrameRates, settings.WaveFPS) {
+		settings.WaveFPS = defaults.WaveFPS
 	}
 	if settings.RimGlow < rimGlowReactive || settings.RimGlow > rimGlowOff {
 		settings.RimGlow = rimGlowReactive
