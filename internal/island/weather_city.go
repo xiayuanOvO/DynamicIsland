@@ -198,7 +198,8 @@ func (a *island) weatherSettings(c *ui.Context) bool {
 		return false
 	}
 	a.settings.WeatherCity = selected
-	a.idle.weather, a.idle.cache, a.idle.forecastUntil, a.idle.refreshAt = idleWeather{}, weatherCache{}, time.Time{}, time.Time{}
+	a.idle.refresh.stop()
+	a.idle.weather, a.idle.cache, a.idle.forecastUntil = idleWeather{}, weatherCache{}, time.Time{}
 	if a.win != nil {
 		a.win.Invalidate()
 	}

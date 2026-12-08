@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"dynamicisland/internal/battery"
@@ -20,7 +21,7 @@ const (
 
 type islandBattery struct {
 	readings    []battery.Reading
-	refreshAt   time.Time
+	refresh     refreshTimer
 	reading     bool
 	notifiedLow map[string]bool
 	notifyLow   func(battery.Reading)
@@ -47,34 +48,38 @@ func (a *island) refreshBattery() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		snapshot := battery.ReadIncremental(ctx, func(partial battery.Snapshot) {
-			a.win.Update(func() {
-				b.readings = partial.Merge(b.readings)
-				a.checkLowBattery(time.Now())
-			})
-		})
-		a.win.Update(func() {
-			b.reading = false
-			b.readings = snapshot.Merge(b.readings)
+		apply := func(snapshot battery.Snapshot) {
+			readings := snapshot.Merge(b.readings)
+			if !slices.Equal(readings, b.readings) {
+				b.readings = readings
+				if a.batteryVisible() && a.win.IsVisible() {
+					a.win.Invalidate()
+				}
+			}
 			a.checkLowBattery(time.Now())
-			b.refreshAt = time.Now().Add(30 * time.Second)
+		}
+		snapshot := battery.ReadIncremental(ctx, func(partial battery.Snapshot) {
+			mygo.RunOnMain(func() { apply(partial) })
+		})
+		mygo.RunOnMain(func() {
+			b.reading = false
+			apply(snapshot)
+			b.refresh.schedule(30*time.Second, a.updateBattery)
 		})
 	}()
 }
 
-func (a *island) updateBattery(c *ui.Context) {
-	b := &a.battery
+func (a *island) batteryVisible() bool {
 	showOverview := a.expanded && !a.todos.open && !a.clipboard.open && !a.idle.weatherOpen
 	showIdle := a.showsIdleCapsule() && a.settings.showsIdleItem(idleItemBattery)
+	return showOverview || showIdle
+}
+
+func (a *island) updateBattery() {
 	watchLow := a.settings.LowBatteryAlert && a.mode() == islandModePlayback
-	if !battery.Supported || (!showOverview && !showIdle && !watchLow) || !a.win.IsVisible() || b.reading {
-		return
+	if a.battery.refresh.timer == nil && (a.batteryVisible() || watchLow) && a.win.IsVisible() {
+		a.refreshBattery()
 	}
-	if delay := b.refreshAt.Sub(c.Now()); delay > 0 {
-		c.After(delay)
-		return
-	}
-	a.refreshBattery()
 }
 
 func batteryDeviceName(reading battery.Reading) string {

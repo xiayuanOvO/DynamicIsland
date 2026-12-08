@@ -22,6 +22,31 @@ const (
 	recordHotkey      = "Alt+Shift+R"
 )
 
+// Background checks run on the UI thread without scheduling a paint.
+type refreshTimer struct {
+	timer *time.Timer
+}
+
+func (r *refreshTimer) schedule(delay time.Duration, check func()) {
+	var timer *time.Timer
+	timer = time.AfterFunc(delay, func() {
+		mygo.RunOnMain(func() {
+			if r.timer == timer {
+				r.timer = nil
+				check()
+			}
+		})
+	})
+	r.timer = timer
+}
+
+func (r *refreshTimer) stop() {
+	if r.timer != nil {
+		r.timer.Stop()
+		r.timer = nil
+	}
+}
+
 type island struct {
 	win                   *mygo.Window
 	hasWindowBackdrop     bool
@@ -154,6 +179,9 @@ func (a *island) start() {
 			a.media.stopWatch = nil
 		}
 		a.media.stopWave()
+		a.battery.refresh.stop()
+		a.idle.refresh.stop()
+		a.face.cursorWatch.stop()
 		a.audioOut.stopVolumeWatch()
 		a.timer.stopWatch()
 		a.shutdownScreenRecord()

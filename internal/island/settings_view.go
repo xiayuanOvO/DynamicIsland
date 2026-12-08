@@ -195,7 +195,7 @@ func (a *island) settingsView(c *ui.Context) {
 							ui.Text(c, label).Grow(1).FontSize(13).TextColor(c.Theme().Text).AccessHidden(true)
 							if ui.Segmented(c.Key("weather-source"), &a.settings.WeatherSource, "Open-Meteo", "wttr.in").
 								FillEqually().Width(settingsControlWidth).Height(settingsControlHeight).FontSize(12).Label(label).Changed() {
-								a.idle.refreshAt = time.Time{}
+								a.idle.refresh.stop()
 								changed = true
 							}
 						})
@@ -689,7 +689,7 @@ func (a *island) appDebugSettings(c *ui.Context) {
 				a.idle.rainAlertDate = ""
 				a.idle.weather.rainDates = nil
 				a.idle.forecastUntil = time.Time{}
-				a.idle.refreshAt = time.Time{}
+				a.idle.refresh.stop()
 			}
 		})
 	})

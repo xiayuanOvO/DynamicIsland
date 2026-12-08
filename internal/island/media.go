@@ -339,18 +339,23 @@ func (a *island) updateWave(c *ui.Context, showWave bool) {
 		return
 	}
 	var levels audiolevel.Bars
-	var running bool
+	var changing bool
 	if a.mode() == islandModePlayback {
 		if m.capture == nil {
-			m.capture = audiolevel.Start()
+			m.capture = audiolevel.Start(a.win.Invalidate)
 		}
-		levels, running = m.capture.Levels()
-	} else if m.capture != nil {
-		m.capture.Stop()
-		m.capture = nil
+		levels, changing = m.capture.Levels(m.wave)
+	} else {
+		if m.capture != nil {
+			m.capture.Stop()
+			m.capture = nil
+		}
+		changing = m.wave != (audiolevel.Bars{})
 	}
-	if !running && m.wave == (audiolevel.Bars{}) {
-		m.waveFrameAt = time.Time{}
+	if !changing {
+		if m.wave == (audiolevel.Bars{}) {
+			m.waveFrameAt = time.Time{}
+		}
 		return
 	}
 	now := c.Now()
@@ -372,8 +377,8 @@ func (m *islandMedia) stopWave() {
 		m.capture.Stop()
 		m.capture = nil
 	}
-	m.wave = audiolevel.Bars{}
-	m.waveFrameAt = time.Time{}
+	m.wave, m.wavePeaks = audiolevel.Bars{}, audiolevel.Bars{}
+	m.waveFrameAt, m.peakFrameAt = time.Time{}, time.Time{}
 }
 
 func (a *island) openMediaSource() {
@@ -506,25 +511,31 @@ func (a *island) mediaWidget(c *ui.Context, size widgetSize, width, height float
 	}
 }
 
-func (s appSettings) renderSmallMediaCard(c *ui.Context, m *islandMedia, expanded bool, width, height float32, control func(nowplaying.Action, float64), onOpen func()) {
+func (m *islandMedia) playbackProgress(c *ui.Context, visible bool) (position, duration float64) {
 	track := m.track
-	var position float64
-	if !track.IsNetEase() || track.HasPosition() {
+	hasPosition := !track.IsNetEase() || track.HasPosition()
+	if hasPosition {
 		position = track.Elapsed(c.Now())
 	}
-	duration := track.Duration
+	duration = track.Duration
 	if duration <= 0 && m.catalogDuration > 0 {
 		duration = m.catalogDuration
 		position = min(position, duration)
 	}
-	if m.action == nowplaying.Seek {
+	switch {
+	case m.action == nowplaying.Seek:
 		position = m.scrub
-	} else if m.pending.Action == nowplaying.Seek {
+	case m.pending.Action == nowplaying.Seek:
 		position = m.pending.Position
-	}
-	if control != nil && track.Playing && expanded {
+	case visible && hasPosition && track.Playing && track.Rate > 0 && !m.scrubbing && (duration <= 0 || position < duration):
 		c.After(200 * time.Millisecond)
 	}
+	return position, duration
+}
+
+func (s appSettings) renderSmallMediaCard(c *ui.Context, m *islandMedia, expanded bool, width, height float32, control func(nowplaying.Action, float64), onOpen func()) {
+	track := m.track
+	position, duration := m.playbackProgress(c, control != nil && expanded)
 	fraction := float32(0)
 	if duration > 0 {
 		fraction = float32(position / duration)
@@ -598,23 +609,7 @@ func (s appSettings) renderSmallMediaCard(c *ui.Context, m *islandMedia, expande
 
 func (s appSettings) renderLargeMediaCard(c *ui.Context, m *islandMedia, expanded bool, width, height float32, control func(nowplaying.Action, float64), onOpen func()) {
 	track := m.track
-	var position float64
-	if !track.IsNetEase() || track.HasPosition() {
-		position = track.Elapsed(c.Now())
-	}
-	duration := track.Duration
-	if duration <= 0 && m.catalogDuration > 0 {
-		duration = m.catalogDuration
-		position = min(position, duration)
-	}
-	if m.action == nowplaying.Seek {
-		position = m.scrub
-	} else if m.pending.Action == nowplaying.Seek {
-		position = m.pending.Position
-	}
-	if control != nil && track.Playing && expanded {
-		c.After(200 * time.Millisecond)
-	}
+	position, duration := m.playbackProgress(c, control != nil && expanded)
 	fraction := float32(0)
 	if duration > 0 {
 		fraction = float32(position / duration)
@@ -707,23 +702,7 @@ func (s appSettings) renderMediaCard(c *ui.Context, m *islandMedia, expanded boo
 func (s appSettings) renderMediaCardWithHeight(c *ui.Context, m *islandMedia, expanded bool, height float32, control func(nowplaying.Action, float64), onOpen func()) bool {
 	track := m.track
 	large := s.MediaCardStyle == mediaCardLargeCover
-	var position float64
-	if !track.IsNetEase() || track.HasPosition() {
-		position = track.Elapsed(c.Now())
-	}
-	duration := track.Duration
-	if duration <= 0 && m.catalogDuration > 0 {
-		duration = m.catalogDuration
-		position = min(position, duration)
-	}
-	if m.action == nowplaying.Seek {
-		position = m.scrub
-	} else if m.pending.Action == nowplaying.Seek {
-		position = m.pending.Position
-	}
-	if control != nil && track.Playing && expanded {
-		c.After(200 * time.Millisecond)
-	}
+	position, duration := m.playbackProgress(c, control != nil && expanded)
 	metadata := func() {
 		details := ui.Column(c.Key("metadata")).Grow(1).MinWidth(0).Gap(3).Clip()
 		titleSize, artistSize := float32(15.5), float32(12)
