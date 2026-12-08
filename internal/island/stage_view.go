@@ -258,7 +258,7 @@ func (a *island) stageMediaPanel(c *ui.Context, visible bool) bool {
 		}
 	}
 	if effect == waveEffectPeak {
-		m.updateWavePeaks(c.Now())
+		m.updateWavePeaks(c.Now(), s.waveFrameInterval())
 	}
 	glowColor := s.waveColor(m.artworkColor, c.Theme().Dark)
 
@@ -544,11 +544,15 @@ func paintPeakSpectrum(p *ui.Painter, r ui.Rect, levels, peaks []float32, fracti
 	}
 }
 
-func (m *islandMedia) updateWavePeaks(now time.Time) {
-	dt := float32(now.Sub(m.peakFrameAt).Seconds())
-	if m.peakFrameAt.IsZero() || dt <= 0 || dt > 0.1 {
-		dt = 1.0 / 60.0
+func (m *islandMedia) updateWavePeaks(now time.Time, interval time.Duration) {
+	elapsed := now.Sub(m.peakFrameAt)
+	if !m.peakFrameAt.IsZero() && elapsed < interval {
+		return
 	}
+	if m.peakFrameAt.IsZero() || elapsed > 100*time.Millisecond {
+		elapsed = time.Second / 60
+	}
+	dt := float32(elapsed.Seconds())
 	m.peakFrameAt = now
 	for i := range m.wave {
 		if m.wave[i] >= m.wavePeaks[i] {

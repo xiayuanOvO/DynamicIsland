@@ -222,7 +222,7 @@ func (a *island) header(c *ui.Context, open float32) bool {
 					}
 					if a.usesCompactLyricWave() {
 						showWave = true
-						a.media.updateWavePeaks(now)
+						a.media.updateWavePeaks(now, a.settings.waveFrameInterval())
 						var fraction float32
 						duration := track.Duration
 						if duration <= 0 && a.media.catalogDuration > 0 {
