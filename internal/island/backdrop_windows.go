@@ -22,7 +22,7 @@ func compositionCall(object *ole.IUnknown, slot int, args ...uintptr) bool {
 
 // Use a child HWND for the system blur. Its visual sits beneath MyGo's UI
 // target and follows the parent window's position and visibility.
-func startWindowBackdrop(win *mygo.Window) func(width, height, radius float32) {
+func startWindowBackdrop(win *mygo.Window) func(x, y int32, width, height, radius float32) {
 	if runtime.GOARCH != "amd64" {
 		// The by-value Vector2 and DispatcherQueueOptions calls below use the x64 ABI.
 		return nil
@@ -131,9 +131,9 @@ func startWindowBackdrop(win *mygo.Window) func(width, height, radius float32) {
 	}
 	installed = true
 	mygo.App.OnQuit(release)
-	return func(width, height, radius float32) {
-		const swpNoMove, swpNoZOrder, swpNoActivate = 0x0002, 0x0004, 0x0010
-		setWindowPos.Call(hwnd, 0, 0, 0, uintptr(width), uintptr(height), swpNoMove|swpNoZOrder|swpNoActivate)
+	return func(x, y int32, width, height, radius float32) {
+		const swpNoZOrder, swpNoActivate = 0x0004, 0x0010
+		setWindowPos.Call(hwnd, 0, uintptr(x), uintptr(y), uintptr(width), uintptr(height), swpNoZOrder|swpNoActivate)
 		vector := func(x, y float32) uintptr {
 			return uintptr(uint64(math.Float32bits(x)) | uint64(math.Float32bits(y))<<32)
 		}
