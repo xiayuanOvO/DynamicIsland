@@ -145,9 +145,17 @@ func (a *island) windowMoved() {
 	if bounds.X == expected.X && bounds.Y == expected.Y {
 		return
 	}
+	if a.refreshWindowRegion != nil && a.canvas.bounds.Width > 0 {
+		// The canvas may be clamped to the work area. Move the visible
+		// capsule by the actual drag distance when leaving the top edge.
+		visible := a.windowBounds(int(a.shownFrame.width), int(a.shownFrame.height))
+		a.centerX = visible.X + visible.Width/2 + bounds.X - a.canvas.bounds.X
+	} else {
+		a.centerX = bounds.X + bounds.Width/2
+	}
 	wasTop := a.dock.side.isTop() || a.shownFrame.notch > 0
 	a.dock = edgeDock{}
-	a.centerX, a.top = bounds.X+bounds.Width/2, bounds.Y
+	a.top = bounds.Y
 	if !a.moving && (runtime.GOOS == "darwin" || runtime.GOOS == "windows") {
 		a.moving = true
 		a.animation.pause(time.Now())
@@ -161,7 +169,7 @@ func (a *island) windowMoved() {
 		// The expanded panel can retain a canvas whose reshape still uses
 		// the docked outline. Restore it before drawing the floating panel.
 		a.applyWindowFrame(a.shownFrame, false)
-	} else if a.canvas.restore != nil {
+	} else if a.canvas.bounds.Width > 0 {
 		a.canvas.bounds = bounds
 	}
 	a.win.Invalidate()
@@ -178,6 +186,9 @@ func (a *island) finishMove(c *ui.Context) {
 	a.moving = false
 	a.animation.resume(c.Now())
 	bounds := a.win.Bounds()
+	if a.refreshWindowRegion != nil && a.canvas.bounds.Width > 0 {
+		bounds = a.windowBounds(int(a.shownFrame.width), int(a.shownFrame.height))
+	}
 	display := mygo.Screen.DisplayMatching(bounds)
 	if side := dockFor(bounds, display); side != dockNone {
 		a.dock = edgeDock{side: side, display: display}
