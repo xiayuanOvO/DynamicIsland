@@ -520,6 +520,16 @@ func TestScreenRecordRemembersScopeAndSelection(t *testing.T) {
 
 func TestScreenRecordPrepareEscapeAndEnterShortcuts(t *testing.T) {
 	started := make(chan screenrec.Options, 1)
+	uiUpdates := make(chan func(), 16)
+	runNextUI := func() {
+		t.Helper()
+		select {
+		case fn := <-uiUpdates:
+			fn()
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for UI update")
+		}
+	}
 	display := mygo.Display{
 		ID:       1,
 		Bounds:   mygo.Rectangle{X: 0, Y: 0, Width: 1280, Height: 800},
@@ -542,12 +552,13 @@ func TestScreenRecordPrepareEscapeAndEnterShortcuts(t *testing.T) {
 					return "/tmp/demo.mp4", nil
 				}, done), nil
 			},
-			dispatch: func(fn func()) { fn() },
+			dispatch: func(fn func()) { uiUpdates <- fn },
 		},
 	}
 
 	// Escape exits prepare phase.
 	a.triggerScreenRecord()
+	runNextUI()
 	view := ui.NewTester(a.recordPrepareView, 1280, 800)
 	toolbar := ui.NewTester(a.recordToolbarView, 446, 50)
 	view.Key(0, ui.KeyEscape)
@@ -557,6 +568,7 @@ func TestScreenRecordPrepareEscapeAndEnterShortcuts(t *testing.T) {
 
 	// Area mode without selection ignores Enter; Escape from toolbar exits.
 	a.triggerScreenRecord()
+	runNextUI()
 	if err := toolbar.Click("范围"); err != nil {
 		t.Fatal(err)
 	}
@@ -571,6 +583,7 @@ func TestScreenRecordPrepareEscapeAndEnterShortcuts(t *testing.T) {
 
 	// Area mode with selection starts recording on Enter.
 	a.triggerScreenRecord()
+	runNextUI()
 	view.Press(120, 140)
 	view.Move(420, 340)
 	view.Release(420, 340)
@@ -584,5 +597,7 @@ func TestScreenRecordPrepareEscapeAndEnterShortcuts(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for Enter to start recording")
 	}
+	runNextUI()
 	a.stopScreenRecording()
+	runNextUI()
 }
