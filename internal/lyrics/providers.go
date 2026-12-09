@@ -1,10 +1,9 @@
 package lyrics
 
 import (
+	"cmp"
 	"context"
-	"encoding/base64"
 	"encoding/json"
-	"html"
 	"math"
 	"net/http"
 	"net/url"
@@ -42,6 +41,31 @@ func NetEaseDuration(ctx context.Context, song Song) float64 {
 	return duration
 }
 
+const maxLyricCandidates = 3
+
+// Keep the best plain lyrics while looking for word timing. Providers that
+// download in match order can stop once we have words in the right language.
+func (best *scoredLyrics) consider(song Song, lines Lines, score float64) bool {
+	if len(lines) == 0 {
+		return false
+	}
+	matches := lyricsMatchSongLanguage(song, lines)
+	if len(best.lines) > 0 && matches != lyricsMatchSongLanguage(song, best.lines) {
+		if !matches {
+			return false
+		}
+		best.lines = nil
+	}
+	candidate := scoredLyrics{lines: lines, score: score, priority: best.priority}
+	if len(best.lines) == 0 || betterOnlineCandidate(candidate, *best) {
+		candidate.lines = fillTranslations(lines, best.lines)
+		*best = candidate
+	} else {
+		best.lines = fillTranslations(best.lines, lines)
+	}
+	return matches && best.lines.HasWords()
+}
+
 type netEaseCandidate struct {
 	id       int64
 	duration float64
@@ -73,15 +97,7 @@ func findNetEaseCandidates(ctx context.Context, client *http.Client, song Song) 
 			matched = append(matched, netEaseCandidate{id: candidate.ID, duration: seconds, score: score})
 		}
 	}
-	slices.SortStableFunc(matched, func(a, b netEaseCandidate) int {
-		if a.score < b.score {
-			return -1
-		}
-		if a.score > b.score {
-			return 1
-		}
-		return 0
-	})
+	slices.SortStableFunc(matched, func(a, b netEaseCandidate) int { return cmp.Compare(a.score, b.score) })
 	return matched
 }
 
@@ -100,15 +116,13 @@ func searchNetEase(ctx context.Context, client *http.Client, song Song) Lines {
 
 func searchNetEaseScored(ctx context.Context, client *http.Client, song Song) scoredLyrics {
 	matched := findNetEaseCandidates(ctx, client, song)
-	for i := 0; i < len(matched) && i < 3; i++ {
-		if ctx.Err() != nil {
+	best := scoredLyrics{priority: providerPriorityNetEase, score: math.Inf(1)}
+	for _, c := range matched[:min(len(matched), maxLyricCandidates)] {
+		if ctx.Err() != nil || best.consider(song, fetchNetEaseLyrics(ctx, client, c.id), c.score) {
 			break
 		}
-		if lines := fetchNetEaseLyrics(ctx, client, matched[i].id); len(lines) > 0 {
-			return scoredLyrics{lines: lines, score: matched[i].score, priority: providerPriorityNetEase}
-		}
 	}
-	return scoredLyrics{score: math.Inf(1)}
+	return best
 }
 
 func searchQQScored(ctx context.Context, client *http.Client, song Song) scoredLyrics {
@@ -199,52 +213,24 @@ func searchQQScored(ctx context.Context, client *http.Client, song Song) scoredL
 			matched = append(matched, qqCandidate{id: songID, mid: mid, score: score})
 		}
 	}
-	slices.SortStableFunc(matched, func(a, b qqCandidate) int {
-		if a.score < b.score {
-			return -1
-		}
-		if a.score > b.score {
-			return 1
-		}
-		return 0
-	})
-	for i := 0; i < len(matched) && i < 3; i++ {
+	slices.SortStableFunc(matched, func(a, b qqCandidate) int { return cmp.Compare(a.score, b.score) })
+	best := scoredLyrics{priority: providerPriorityQQ, score: math.Inf(1)}
+	for _, c := range matched[:min(len(matched), maxLyricCandidates)] {
 		if ctx.Err() != nil {
 			break
 		}
-		c := matched[i]
+		var lines Lines
 		if c.id > 0 {
-			if lines := fetchQQPlayLyrics(ctx, client, c.id); len(lines) > 0 {
-				return scoredLyrics{lines: lines, score: c.score, priority: providerPriorityQQ}
-			}
+			lines = fetchQQPlayLyrics(ctx, client, c.id)
 		}
-		if c.mid == "" {
-			continue
+		if len(lines) == 0 && c.mid != "" {
+			lines = fetchQQLegacyLyrics(ctx, client, c.mid)
 		}
-		params := url.Values{"songmid": {c.mid}, "format": {"json"}, "nobase64": {"0"}}
-		var legacy struct {
-			Code  int
-			Lyric string
-			Trans string `json:"trans"`
-		}
-		if !fetchJSON(ctx, client, "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?"+params.Encode(), referer, nil, &legacy) || legacy.Code != 0 {
-			continue
-		}
-		text, err := base64.StdEncoding.DecodeString(legacy.Lyric)
-		if err != nil {
-			continue
-		}
-		base := Parse(html.UnescapeString(string(text)))
-		if legacy.Trans != "" {
-			if transBytes, err := base64.StdEncoding.DecodeString(legacy.Trans); err == nil {
-				base = MergeTranslation(base, Parse(html.UnescapeString(string(transBytes))))
-			}
-		}
-		if len(base) > 0 {
-			return scoredLyrics{lines: base, score: c.score, priority: providerPriorityQQ}
+		if best.consider(song, lines, c.score) {
+			break
 		}
 	}
-	return scoredLyrics{score: math.Inf(1)}
+	return best
 }
 
 func fetchQQPlayLyrics(ctx context.Context, client *http.Client, songID int64) Lines {
@@ -311,46 +297,60 @@ func searchKugouScored(ctx context.Context, client *http.Client, song Song) scor
 		return scoredLyrics{score: math.Inf(1)}
 	}
 
-	var hash, trackAlbum string
-	var albumAudioID int64
-	best := math.Inf(1)
+	type recording struct {
+		hash, album  string
+		albumAudioID int64
+		score        float64
+	}
+	var tracks []recording
 	for _, track := range result.Data.Info {
-		if score := matchScore(song, track.SongName, []string{track.SingerName}, track.AlbumName, track.Duration); track.Hash != "" && score < best {
-			hash, trackAlbum, albumAudioID, best = track.Hash, track.AlbumName, track.AlbumAudioID, score
+		score := matchScore(song, track.SongName, []string{track.SingerName}, track.AlbumName, track.Duration)
+		if track.Hash != "" && !math.IsInf(score, 1) {
+			tracks = append(tracks, recording{track.Hash, track.AlbumName, track.AlbumAudioID, score})
 		}
 	}
-	if hash == "" {
-		return scoredLyrics{score: math.Inf(1)}
-	}
-
-	params = url.Values{"ver": {"1"}, "man": {"yes"}, "client": {"mobi"}, "hash": {hash}}
-	if albumAudioID > 0 {
-		params.Set("album_audio_id", strconv.FormatInt(albumAudioID, 10))
-	}
-	var matches struct {
-		Status     int
-		Candidates []struct {
-			ID, AccessKey, Song, Singer string
-			Duration                    float64
+	slices.SortStableFunc(tracks, func(a, b recording) int { return cmp.Compare(a.score, b.score) })
+	best := scoredLyrics{priority: providerPriorityKugou, score: math.Inf(1)}
+	downloads := 0
+	for _, track := range tracks[:min(len(tracks), maxLyricCandidates)] {
+		if ctx.Err() != nil || downloads >= maxLyricCandidates {
+			break
+		}
+		params = url.Values{"ver": {"1"}, "man": {"yes"}, "client": {"mobi"}, "hash": {track.hash}}
+		if track.albumAudioID > 0 {
+			params.Set("album_audio_id", strconv.FormatInt(track.albumAudioID, 10))
+		}
+		var matches struct {
+			Status     int
+			Candidates []struct {
+				ID, AccessKey, Song, Singer string
+				Duration                    float64
+			}
+		}
+		if !fetchJSON(ctx, client, "https://krcs.kugou.com/search?"+params.Encode(), "", nil, &matches) || matches.Status != 200 {
+			continue
+		}
+		type candidate struct {
+			id, key string
+			score   float64
+		}
+		var matched []candidate
+		for _, c := range matches.Candidates {
+			score := matchScore(song, c.Song, []string{c.Singer}, track.album, c.Duration/1000)
+			if c.ID != "" && c.AccessKey != "" && !math.IsInf(score, 1) {
+				matched = append(matched, candidate{c.ID, c.AccessKey, score})
+			}
+		}
+		slices.SortStableFunc(matched, func(a, b candidate) int { return cmp.Compare(a.score, b.score) })
+		for _, c := range matched {
+			if ctx.Err() != nil || downloads >= maxLyricCandidates {
+				return best
+			}
+			downloads++
+			if best.consider(song, downloadKugouLyrics(ctx, client, c.id, c.key), c.score) {
+				return best
+			}
 		}
 	}
-	if !fetchJSON(ctx, client, "https://krcs.kugou.com/search?"+params.Encode(), "", nil, &matches) || matches.Status != 200 {
-		return scoredLyrics{score: math.Inf(1)}
-	}
-
-	var id, accessKey string
-	best = math.Inf(1)
-	for _, candidate := range matches.Candidates {
-		if score := matchScore(song, candidate.Song, []string{candidate.Singer}, trackAlbum, candidate.Duration/1000); candidate.ID != "" && candidate.AccessKey != "" && score < best {
-			id, accessKey, best = candidate.ID, candidate.AccessKey, score
-		}
-	}
-	if id == "" {
-		return scoredLyrics{score: math.Inf(1)}
-	}
-	lines := downloadKugouLyrics(ctx, client, id, accessKey)
-	if len(lines) == 0 {
-		return scoredLyrics{score: math.Inf(1)}
-	}
-	return scoredLyrics{lines: lines, score: best, priority: providerPriorityKugou}
+	return best
 }

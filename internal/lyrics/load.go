@@ -263,6 +263,12 @@ func chooseBestOnline(candidates []scoredLyrics) Lines {
 			best = c
 		}
 	}
+	// Results are collected in provider order, independent of response time.
+	for _, c := range candidates {
+		if c.priority != best.priority {
+			best.lines = fillTranslations(best.lines, c.lines)
+		}
+	}
 	return best.lines
 }
 
@@ -293,20 +299,15 @@ func searchLRCLIBScored(ctx context.Context, client *http.Client, endpoint strin
 	if !fetchJSON(ctx, client, endpoint+"?"+params.Encode(), "", nil, &matches) {
 		return scoredLyrics{score: math.Inf(1)}
 	}
-	var best Lines
-	bestScore := math.Inf(1)
+	best := scoredLyrics{score: math.Inf(1), priority: providerPriorityLRCLIB}
 	for _, match := range matches {
 		score := matchScore(song, match.TrackName, []string{match.ArtistName}, match.AlbumName, match.Duration)
-		if score < bestScore {
-			if lines := Parse(match.SyncedLyrics); len(lines) > 0 {
-				best, bestScore = lines, score
-			}
+		if math.IsInf(score, 1) {
+			continue
 		}
+		best.consider(song, Parse(match.SyncedLyrics), score)
 	}
-	if len(best) == 0 {
-		return scoredLyrics{score: math.Inf(1)}
-	}
-	return scoredLyrics{lines: best, score: bestScore, priority: providerPriorityLRCLIB}
+	return best
 }
 
 func matchScore(song Song, title string, artists []string, album string, duration float64) float64 {

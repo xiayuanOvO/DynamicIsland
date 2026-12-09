@@ -2,6 +2,7 @@ package lyrics
 
 import (
 	"log"
+	"math"
 	"slices"
 	"sort"
 	"strconv"
@@ -129,6 +130,66 @@ func MergeTranslation(base, translation Lines) Lines {
 		if bestIdx >= 0 {
 			result[i].Translation = strings.TrimSpace(translation[bestIdx].Text)
 		}
+	}
+	return result
+}
+
+// fillTranslations keeps the selected recording's text and timing. A repeated
+// phrase must be the unique nearest match in both directions.
+func fillTranslations(base, source Lines) Lines {
+	if len(base) == 0 || !source.HasTranslation() {
+		return base
+	}
+	key := func(text string) string {
+		text = strings.Map(func(r rune) rune {
+			if unicode.IsPunct(r) {
+				return -1
+			}
+			return unicode.ToLower(r)
+		}, simplifyText(text))
+		return strings.Join(strings.Fields(text), " ")
+	}
+	nearest := func(lines Lines, at float64, original string) int {
+		const tolerance = 0.35
+		start := sort.Search(len(lines), func(i int) bool { return lines[i].At >= at-tolerance })
+		best, distance := -1, math.Inf(1)
+		for i := start; i < len(lines) && lines[i].At <= at+tolerance; i++ {
+			if key(lines[i].Text) != original {
+				continue
+			}
+			d := math.Abs(lines[i].At - at)
+			if math.Abs(d-distance) < 0.001 {
+				best = -1
+			} else if d < distance {
+				best, distance = i, d
+			}
+		}
+		return best
+	}
+	var result Lines
+	for i, line := range base {
+		if base.TranslationAt(i) != "" {
+			continue
+		}
+		original := key(line.Text)
+		if original == "" {
+			continue
+		}
+		j := nearest(source, line.At, original)
+		if j < 0 || nearest(base, source[j].At, original) != i {
+			continue
+		}
+		translation := source.TranslationAt(j)
+		if translation == "" || key(translation) == original {
+			continue
+		}
+		if result == nil {
+			result = slices.Clone(base)
+		}
+		result[i].Translation = translation
+	}
+	if result == nil {
+		return base
 	}
 	return result
 }

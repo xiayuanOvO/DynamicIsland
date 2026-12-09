@@ -78,7 +78,7 @@ func TestParseEnhancedLRCAndSimplifiedWords(t *testing.T) {
 	}
 }
 
-func TestLoadOnlinePrefersQQWordTimedLyricsOverLineSynced(t *testing.T) {
+func TestLoadOnlinePrefersLaterQQWordsAndAddsNetEaseTranslation(t *testing.T) {
 	song := Song{Title: "晴天", Artist: "周杰伦", Album: "叶惠美", Duration: 269}
 	qrcXML := `<?xml version="1.0"?><QrcInfos><LyricInfo LyricCount="1"><Lyric_1 LyricType="1" LyricContent="[1000,2000]故(1000,500)事(1500,500)的(2000,500)小(2500,500)"/></LyricInfo></QrcInfos>`
 	encrypted, err := encryptQRCForTest(qrcXML)
@@ -95,14 +95,16 @@ func TestLoadOnlinePrefersQQWordTimedLyricsOverLineSynced(t *testing.T) {
 			if r.URL.Path == "/api/search/get/web" {
 				body = `{"code":200,"result":{"songs":[{"id":186016,"name":"晴天","duration":269000,"album":{"name":"叶惠美"},"artists":[{"name":"周杰伦"}]}]}}`
 			} else {
-				body = `{"code":200,"lrc":{"lyric":"[00:01.00]故事的小"}}`
+				body = `{"code":200,"lrc":{"lyric":"[00:01.20]故事的小"},"tlyric":{"lyric":"[00:01.20]A little story"}}`
 			}
 		case "u.y.qq.com":
 			if r.URL.Path == "/cgi-bin/musics.fcg" {
 				if r.URL.Query().Get("sign") == "" {
 					t.Fatal("expected zzc sign on QQ search request")
 				}
-				body = `{"code":0,"music.search.SearchCgiService":{"code":0,"data":{"body":{"song":{"list":[{"songid":97773,"songmid":"0039MnYb0qxYhV","songname":"晴天","interval":269,"albumname":"叶惠美","singer":[{"name":"周杰伦"}]}]}}}}}`
+				body = `{"code":0,"music.search.SearchCgiService":{"code":0,"data":{"body":{"song":{"list":[{"songid":1,"songname":"晴天","interval":269,"albumname":"叶惠美","singer":[{"name":"周杰伦"}]},{"songid":97773,"songmid":"0039MnYb0qxYhV","songname":"晴天","interval":269,"albumname":"叶惠美","singer":[{"name":"周杰伦"}]}]}}}}}`
+			} else if strings.Contains(r.URL.Query().Get("data"), `"songID":1`) {
+				body = `{"code":0,"req":{"code":0,"data":{"lyric":"[00:01.00]故事的小"}}}`
 			} else {
 				body = `{"code":0,"req":{"code":0,"data":{"lyric":"` + encrypted + `","trans":""}}}`
 			}
@@ -115,5 +117,8 @@ func TestLoadOnlinePrefersQQWordTimedLyricsOverLineSynced(t *testing.T) {
 	got := loadOnline(t.Context(), client, song)
 	if len(got) != 1 || !got.HasWords() || len(got[0].Words) != 4 {
 		t.Fatalf("expected QQ word-timed lyrics to win, got %+v", got)
+	}
+	if got[0].At != 1 || got[0].Translation != "A little story" {
+		t.Fatalf("expected NetEase translation on the QQ timeline, got %+v", got)
 	}
 }

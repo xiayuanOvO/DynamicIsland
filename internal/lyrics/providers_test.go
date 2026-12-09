@@ -1,6 +1,7 @@
 package lyrics
 
 import (
+	"context"
 	"encoding/base64"
 	"io"
 	"net/http"
@@ -137,5 +138,84 @@ func TestLoadOnlineFallsBackToKugou(t *testing.T) {
 				t.Errorf("called %v, want %v", calls, wantCalls)
 			}
 		})
+	}
+}
+
+func TestProviderLooksPastPlainLyrics(t *testing.T) {
+	song := Song{Title: "Song", Artist: "Artist", Duration: 180}
+	krc := encryptKRCForTest(t, "[1000,1500]<0,500,0>One<500,1000,0>more\n")
+	for _, provider := range []string{"NetEase", "Kugou"} {
+		t.Run(provider, func(t *testing.T) {
+			var ids []string
+			client := &http.Client{Transport: lyricTransport(func(r *http.Request) (*http.Response, error) {
+				id := r.URL.Query().Get("id")
+				var body string
+				switch r.URL.Path {
+				case "/api/search/get/web":
+					body = `{"code":200,"result":{"songs":[{"id":2,"name":"Song","duration":181000,"artists":[{"name":"Artist"}]},{"id":1,"name":"Song","duration":180000,"artists":[{"name":"Artist"}]},{"id":3,"name":"Song","duration":182000,"artists":[{"name":"Artist"}]}]}}`
+				case "/api/song/lyric/v1":
+					ids = append(ids, id)
+					body = `{"code":200,"lrc":{"lyric":"[00:01.00]Onemore"}}`
+					if id == "2" {
+						body = `{"code":200,"yrc":{"lyric":"[1000,1500](1000,500,0)One(1500,1000,0)more"}}`
+					}
+				case "/api/v3/search/song":
+					body = `{"status":1,"data":{"info":[{"hash":"first","songname":"Song","singername":"Artist","duration":180}]}}`
+				case "/search":
+					body = `{"status":200,"candidates":[{"id":"2","accesskey":"k","song":"Song","singer":"Artist","duration":181000},{"id":"1","accesskey":"k","song":"Song","singer":"Artist","duration":180000}]}`
+				case "/download":
+					ids = append(ids, id)
+					data := base64.StdEncoding.EncodeToString([]byte("[00:01.00]Onemore"))
+					if id == "2" {
+						data = krc
+					}
+					body = `{"status":200,"content":"` + data + `"}`
+				default:
+					t.Fatalf("unexpected request: %s", r.URL)
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})}
+			search := searchNetEaseScored
+			if provider == "Kugou" {
+				search = searchKugouScored
+			}
+			got := search(t.Context(), client, song)
+			if !got.lines.HasWords() || !slices.Equal(ids, []string{"1", "2"}) {
+				t.Fatalf("downloads %v, got %+v", ids, got)
+			}
+		})
+	}
+}
+
+func TestOnlineTranslationFallbackOrder(t *testing.T) {
+	qq := Lines{{At: 1, Text: "First"}, {At: 2, Text: "Second"}}
+	netease := Lines{{At: 1, Text: "First", Translation: "第一句"}}
+	kugou := Lines{{At: 1, Text: "First", Translation: "另一个译文"}, {At: 2, Text: "Second", Translation: "第二句"}}
+	got := chooseBestOnline([]scoredLyrics{
+		{lines: qq, priority: providerPriorityQQ},
+		{lines: netease, priority: providerPriorityNetEase},
+		{lines: kugou, priority: providerPriorityKugou},
+	})
+	if got.TranslationAt(0) != "第一句" || got.TranslationAt(1) != "第二句" || qq.HasTranslation() {
+		t.Fatalf("unexpected translation fallback: %+v", got)
+	}
+}
+
+func TestNetEaseKeepsPlainLyricsAfterTimeout(t *testing.T) {
+	client := &http.Client{Transport: lyricTransport(func(r *http.Request) (*http.Response, error) {
+		var body string
+		switch r.URL.Query().Get("id") {
+		case "":
+			body = `{"code":200,"result":{"songs":[{"id":1,"name":"Song","duration":180000,"artists":[{"name":"Artist"}]},{"id":2,"name":"Song","duration":181000,"artists":[{"name":"Artist"}]}]}}`
+		case "1":
+			body = `{"code":200,"lrc":{"lyric":"[00:01.00]Keep me"}}`
+		case "2":
+			return nil, context.DeadlineExceeded
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	got := searchNetEase(t.Context(), client, Song{Title: "Song", Artist: "Artist", Duration: 180})
+	if len(got) != 1 || got[0].Text != "Keep me" {
+		t.Fatalf("lost plain lyrics after timeout: %+v", got)
 	}
 }

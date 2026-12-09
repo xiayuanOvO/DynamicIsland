@@ -57,3 +57,42 @@ func TestLyricsMatchSongLanguage(t *testing.T) {
 		t.Fatal("non-Chinese song should accept English lyrics")
 	}
 }
+
+func TestFillTranslationsRequiresMatchingOriginalAndTime(t *testing.T) {
+	base := Lines{
+		{At: 1, End: 2, Text: "Hello, world!", Words: []Word{{Text: "Hello", Start: 1, End: 1.5}}},
+		{At: 3, Text: "風起", Translation: "原有译文"},
+		{At: 4, Text: "Different"},
+		{At: 5, Text: "Too late"},
+		{At: 6, Text: "Again"},
+		{At: 6.3, Text: "Again"},
+		{At: 7, Text: "Echo"},
+		{At: 8, Text: "Echo"},
+		{At: 9, Text: "Missing"},
+		{At: 10, Text: "風過", Translation: "//"},
+		{At: 11, Text: "No translation"},
+	}
+	source := Lines{
+		{At: 0.2, Text: "Credits"},
+		{At: 1.2, Text: "HELLO world", Translation: "你好世界"},
+		{At: 3, Text: "风起", Translation: "不能覆盖"},
+		{At: 4, Text: "Different line", Translation: "原文不同"},
+		{At: 5.36, Text: "Too late", Translation: "时间偏差过大"},
+		{At: 6.29, Text: "Again", Translation: "再来"},
+		{At: 6.9, Text: "Echo", Translation: "有歧义一"},
+		{At: 7.1, Text: "Echo", Translation: "有歧义二"},
+		{At: 8.1, Text: "Echo", Translation: "回声"},
+		{At: 9, Text: "Missing", Translation: "//"},
+		{At: 10, Text: "风过", Translation: "Wind passes"},
+		{At: 11, Text: "No translation", Translation: "NO TRANSLATION!"},
+	}
+	want := slices.Clone(base)
+	want[0].Translation = "你好世界"
+	want[5].Translation = "再来"
+	want[7].Translation = "回声"
+	want[9].Translation = "Wind passes"
+	got := fillTranslations(base, source)
+	if !slices.EqualFunc(got, want, Line.Equal) || base[0].Translation != "" {
+		t.Fatalf("unexpected aligned lyrics: %+v", got)
+	}
+}
