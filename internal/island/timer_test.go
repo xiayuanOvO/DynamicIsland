@@ -13,26 +13,29 @@ func TestTimerLifecycleAndCompletionAlert(t *testing.T) {
 	var notifiedTitle, notifiedBody string
 	a := island{
 		timer: timerComponent{
-			notifyFn: func(title, body string) {
+			notifyFn: func(title, body string, chime bool) {
+				if chime {
+					t.Error("ordinary countdown requested a Pomodoro chime")
+				}
 				notifiedTitle, notifiedBody = title, body
 			},
 		},
 	}
 
-	a.startTimer(25*time.Minute, now)
+	a.startTimer(24*time.Minute, now)
 	if a.timer.phase != timerRunning || !a.timer.active() {
 		t.Fatalf("expected timerRunning, got %v", a.timer.phase)
 	}
 	if a.mode() != islandModeTimer {
 		t.Fatalf("expected islandModeTimer while running, got %v", a.mode())
 	}
-	if got := a.timer.timeLeft(now.Add(10 * time.Minute)); got != 15*time.Minute {
-		t.Fatalf("timeLeft = %v, want 15m", got)
+	if got := a.timer.timeLeft(now.Add(10 * time.Minute)); got != 14*time.Minute {
+		t.Fatalf("timeLeft = %v, want 14m", got)
 	}
 
 	// Pause preserves remaining duration and keeps islandModeTimer.
 	a.pauseTimer(now.Add(10 * time.Minute))
-	if a.timer.phase != timerPaused || a.timer.timeLeft(now.Add(20*time.Minute)) != 15*time.Minute {
+	if a.timer.phase != timerPaused || a.timer.timeLeft(now.Add(20*time.Minute)) != 14*time.Minute {
 		t.Fatalf("paused timer state invalid: phase=%v left=%v", a.timer.phase, a.timer.timeLeft(now.Add(20*time.Minute)))
 	}
 	if a.mode() != islandModeTimer {
@@ -41,27 +44,27 @@ func TestTimerLifecycleAndCompletionAlert(t *testing.T) {
 
 	// +1 minute while paused extends both total and remaining.
 	a.addTimerDuration(time.Minute, now.Add(20*time.Minute))
-	if a.timer.total != 26*time.Minute || a.timer.remaining != 16*time.Minute {
+	if a.timer.total != 25*time.Minute || a.timer.remaining != 15*time.Minute {
 		t.Fatalf("after +1m paused: total=%v remaining=%v", a.timer.total, a.timer.remaining)
 	}
 
 	// Resume and advance past end triggers completion, capsule alert, and notification.
 	resumeAt := now.Add(20 * time.Minute)
 	a.resumeTimer(resumeAt)
-	if a.checkTimer(resumeAt.Add(15 * time.Minute)) {
+	if a.checkTimer(resumeAt.Add(14 * time.Minute)) {
 		t.Fatal("timer should not finish before endAt")
 	}
-	finishAt := resumeAt.Add(16 * time.Minute)
+	finishAt := resumeAt.Add(15 * time.Minute)
 	if !a.checkTimer(finishAt) {
 		t.Fatal("expected timer to finish at endAt")
 	}
 	if a.timer.phase != timerDone {
 		t.Fatalf("expected timerDone, got %v", a.timer.phase)
 	}
-	if a.alert.kind != capsuleAlertTimer || a.alert.timerLabel != "26 分钟" {
+	if a.alert.kind != capsuleAlertTimer || a.alert.timerLabel != "25 分钟" {
 		t.Fatalf("expected timer capsule alert, got kind=%v label=%q", a.alert.kind, a.alert.timerLabel)
 	}
-	if notifiedTitle != "倒计时结束" || notifiedBody != "26 分钟倒计时已完成" {
+	if notifiedTitle != "倒计时结束" || notifiedBody != "25 分钟倒计时已完成" {
 		t.Fatalf("unexpected notification: %q / %q", notifiedTitle, notifiedBody)
 	}
 
@@ -100,7 +103,7 @@ func TestTimerStageAndCompactViewInteractions(t *testing.T) {
 		expanded:    true,
 		activeStage: widgetTimer,
 		timer: timerComponent{
-			notifyFn: func(string, string) {},
+			notifyFn: func(string, string, bool) {},
 		},
 	}
 	a.shownFrame = a.targetFrame()
@@ -127,7 +130,7 @@ func TestTimerStageAndCompactViewInteractions(t *testing.T) {
 	if err := view.Click("暂停"); err != nil {
 		t.Fatal(err)
 	}
-	if a.timer.phase != timerPaused || !view.HasText("已暂停") {
+	if a.timer.phase != timerPaused || !view.HasText("专注已暂停") {
 		t.Fatalf("paused timer state/UI mismatch: phase=%v texts=%v", a.timer.phase, view.Texts())
 	}
 
@@ -137,7 +140,7 @@ func TestTimerStageAndCompactViewInteractions(t *testing.T) {
 	compact := ui.NewTester(func(c *ui.Context) {
 		a.header(c, 0)
 	}, compactTimerWidth, idleCapsuleHeight)
-	if !compact.HasText("25:00") {
+	if !compact.HasText("专注") || !compact.HasText("25:00") {
 		t.Fatalf("compact timer capsule missing readout: %v", compact.Texts())
 	}
 }
@@ -157,5 +160,60 @@ func TestFormatTimerClock(t *testing.T) {
 		if got := formatTimerClock(tc.d); got != tc.want {
 			t.Errorf("formatTimerClock(%v) = %q, want %q", tc.d, got, tc.want)
 		}
+	}
+}
+
+func TestPomodoroStageTransitionsAndReplay(t *testing.T) {
+	var notices []string
+	a := island{timer: timerComponent{notifyFn: func(title, body string, chime bool) {
+		if !chime {
+			t.Errorf("missing chime for %q", title)
+		}
+		notices = append(notices, title)
+	}}}
+	view := ui.NewTester(a.stageTimerPanel, 320, 150)
+	if err := view.Click("开始倒计时"); err != nil {
+		t.Fatal(err)
+	}
+	a.addTimerDuration(time.Minute, view.Now())
+	view.Advance(25 * time.Minute)
+	if len(notices) != 0 || !view.HasText("01:00") {
+		t.Fatalf("focus ended early: %v, %v", notices, view.Texts())
+	}
+	view.Advance(time.Minute)
+	if !view.HasText("休息 5 分钟") || !view.HasText("05:00") || a.timer.progress(view.Now()) != 1 {
+		t.Fatalf("expected a full break: %v", view.Texts())
+	}
+	if a.checkTimer(view.Now()) || len(notices) != 1 || notices[0] != "专注结束" || a.alert.timerLabel != "休息 5 分钟" {
+		t.Fatalf("unexpected focus alerts: %v, %+v", notices, a.alert)
+	}
+	view.Advance(time.Minute)
+	a.pauseTimer(view.Now())
+	a.addTimerDuration(time.Minute, view.Now())
+	view.Advance(10 * time.Minute)
+	if !view.HasText("休息已暂停") || !view.HasText("05:00") {
+		t.Fatalf("paused break: %v", view.Texts())
+	}
+	if err := view.Click("继续"); err != nil {
+		t.Fatal(err)
+	}
+	view.Advance(5 * time.Minute)
+	view.Advance(time.Hour)
+	if a.timer.phase != timerDone || !view.HasText("番茄钟已完成") || len(notices) != 2 || notices[1] != "休息结束" || a.alert.timerTitle != "休息结束" {
+		t.Fatalf("unexpected completion: %v, %v", notices, view.Texts())
+	}
+	if err := view.Click("再来一次"); err != nil {
+		t.Fatal(err)
+	}
+	if !view.HasText("专注 25 分钟") || !view.HasText("25:00") {
+		t.Fatalf("replay should start a fresh focus: %v", view.Texts())
+	}
+	view.Advance(25 * time.Minute)
+	if err := view.Click("取消倒计时"); err != nil {
+		t.Fatal(err)
+	}
+	view.Advance(5 * time.Minute)
+	if a.timer.phase != timerIdle || a.timer.stage != timerCountdown || len(notices) != 3 {
+		t.Fatalf("cancelled break: phase=%v stage=%q notices=%v", a.timer.phase, a.timer.stage, notices)
 	}
 }

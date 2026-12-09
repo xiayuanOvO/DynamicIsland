@@ -11,7 +11,9 @@ import (
 
 const (
 	compactTimerWidth  = 148
-	defaultCustomMins  = 25
+	pomodoroFocus      = 25 * time.Minute
+	defaultCustomMins  = int(pomodoroFocus / time.Minute)
+	pomodoroBreak      = 5 * time.Minute
 	minCustomTimerMins = 1
 	maxCustomTimerMins = 180
 	dialSliderMaxMins  = 60
@@ -26,7 +28,16 @@ const (
 	timerDone
 )
 
+type timerStage string
+
+const (
+	timerCountdown timerStage = ""
+	timerFocus     timerStage = "专注"
+	timerBreak     timerStage = "休息"
+)
+
 type timerComponent struct {
+	stage      timerStage
 	phase      timerPhase
 	total      time.Duration
 	remaining  time.Duration
@@ -34,7 +45,7 @@ type timerComponent struct {
 	customMins int
 	watch      *time.Timer
 	seq        uint64
-	notifyFn   func(title, body string)
+	notifyFn   func(title, body string, chime bool)
 }
 
 func (t *timerComponent) active() bool {
@@ -108,10 +119,19 @@ func (a *island) scheduleTimerWatch(d time.Duration, seq uint64) {
 }
 
 func (a *island) startTimer(d time.Duration, now time.Time) {
+	stage := timerCountdown
+	if d == pomodoroFocus {
+		stage = timerFocus
+	}
+	a.startTimerStage(stage, d, now)
+}
+
+func (a *island) startTimerStage(stage timerStage, d time.Duration, now time.Time) {
 	if d <= 0 {
 		return
 	}
 	t := &a.timer
+	t.stage = stage
 	t.seq++
 	t.phase = timerRunning
 	t.total = d
@@ -190,6 +210,7 @@ func (a *island) cancelTimer() {
 	t.seq++
 	t.stopWatch()
 	t.phase = timerIdle
+	t.stage = timerCountdown
 	t.total = 0
 	t.remaining = 0
 	t.endAt = time.Time{}
@@ -212,28 +233,41 @@ func (a *island) checkTimer(now time.Time) bool {
 
 func (a *island) finishTimer(now time.Time) {
 	t := &a.timer
-	t.seq++
-	t.stopWatch()
-	t.phase = timerDone
-	t.remaining = 0
-	t.endAt = time.Time{}
 	label := formatTimerDurationLabel(t.total)
-	a.showTimerCapsuleAlert(label, now)
 	title := "倒计时结束"
 	body := label + "倒计时已完成"
-	if t.notifyFn != nil {
-		t.notifyFn(title, body)
+	chime := t.stage != timerCountdown
+	if t.stage == timerFocus {
+		a.startTimerStage(timerBreak, pomodoroBreak, now)
+		title = "专注结束"
+		label = "休息 " + formatTimerDurationLabel(pomodoroBreak)
+		body = "接下来" + label
 	} else {
+		t.seq++
+		t.stopWatch()
+		t.phase = timerDone
+		t.remaining = 0
+		t.endAt = time.Time{}
+		if t.stage == timerBreak {
+			title = "休息结束"
+			label = "番茄钟已完成"
+			body = "本轮番茄钟已完成"
+		}
+	}
+	a.showTimerCapsuleAlert(title, label, now)
+	if t.notifyFn != nil {
+		t.notifyFn(title, body, chime)
+		return
+	}
+	go func() {
 		notice := mygo.NewNotification(mygo.NotificationOptions{
-			ID:    fmt.Sprintf("timer-done-%d", now.UnixNano()),
-			Title: title,
-			Body:  body,
+			ID:     fmt.Sprintf("timer-done-%d", now.UnixNano()),
+			Title:  title,
+			Body:   body,
+			Silent: chime && playTimerChime(),
 		})
-		go func() { _ = notice.Show() }()
-	}
-	if a.win != nil {
-		a.win.Invalidate()
-	}
+		_ = notice.Show()
+	}()
 }
 
 func (a *island) openTimer() {
@@ -428,23 +462,29 @@ func (a *island) stageTimerPanel(c *ui.Context) {
 	switch t.phase {
 	case timerIdle:
 		clockText = formatTimerClock(time.Duration(custom) * time.Minute)
-		if custom == 25 {
-			statusText = "番茄钟"
+		if time.Duration(custom)*time.Minute == pomodoroFocus {
+			statusText = fmt.Sprintf("番茄钟 · 休息 %d 分", pomodoroBreak/time.Minute)
 		}
 		dialFrac = min(1, float32(custom)/float32(dialSliderMaxMins))
 	case timerRunning:
 		rem := t.timeLeft(now)
 		clockText = formatTimerClock(rem)
 		statusText = formatTimerDurationLabel(t.total)
+		if t.stage != timerCountdown {
+			statusText = string(t.stage) + " " + statusText
+		}
 		dialFrac = t.progress(now)
 	case timerPaused:
 		rem := t.timeLeft(now)
 		clockText = formatTimerClock(rem)
-		statusText = "已暂停"
+		statusText = string(t.stage) + "已暂停"
 		dialFrac = t.progress(now)
 	case timerDone:
 		clockText = "00:00"
 		statusText = formatTimerDurationLabel(t.total) + "已完成"
+		if t.stage == timerBreak {
+			statusText = "番茄钟已完成"
+		}
 		dialFrac = 1
 	}
 
@@ -552,11 +592,11 @@ func (a *island) stageTimerPanel(c *ui.Context) {
 
 					case timerDone:
 						if timerPrimaryButton(c, "timer-again", replayIcon, "再来一次", true).Clicked() {
-							d := t.total
-							if d <= 0 {
-								d = time.Duration(custom) * time.Minute
+							if t.stage == timerBreak {
+								a.startTimer(pomodoroFocus, now)
+							} else {
+								a.startTimerStage(timerCountdown, t.total, now)
 							}
-							a.startTimer(d, now)
 							a.extendHoverGrace()
 						}
 						if iconButton(c.Key("timer-close"), backIcon, "返回").Size(26, 26).Radius(13).Clicked() {
@@ -584,7 +624,7 @@ func (a *island) stageTimerPanel(c *ui.Context) {
 
 				ui.Row(c.Key("timer-presets")).FillWidth().Height(18).Shrink(0).
 					Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-					for _, mins := range []int{5, 15, 25, 45} {
+					for _, mins := range []int{5, 15, int(pomodoroFocus / time.Minute), 45} {
 						selected := custom == mins
 						btn := ui.ButtonBase(c.Key(fmt.Sprintf("timer-preset-%d", mins))).
 							Height(18).Padding(0, 7).Radius(9).Center().Cursor(ui.CursorPointer).
@@ -660,6 +700,9 @@ func (a *island) compactTimerView(c *ui.Context, docked bool, alpha, offset, shi
 			ui.Box(c.Key("compact-timer-ring")).Size(18, 18).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
 				drawTimerRing(p, r, 7, 2.3, frac, ringColor, trackColor)
 			})
+			if t.stage != timerCountdown {
+				ui.Text(c.Key("compact-timer-stage"), string(t.stage)).SingleLine().FontSize(11.5).TextColor(text)
+			}
 			ui.Text(c.Key("compact-timer-text"), formatTimerClock(rem)).Shrink(0).SingleLine().
 				FontSize(13.5).FontWeight(650).FontFeatures("tnum").TextColor(text)
 		})

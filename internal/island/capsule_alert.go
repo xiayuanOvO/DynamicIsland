@@ -40,6 +40,7 @@ type capsuleAlert struct {
 	kind       capsuleAlertKind
 	device     battery.Reading
 	todo       todoItem
+	timerTitle string
 	timerLabel string
 	volume     audioout.VolumeState
 	startedAt  time.Time
@@ -70,9 +71,10 @@ func (a *island) showTodoCapsuleAlert(item todoItem, now time.Time) {
 	}
 }
 
-func (a *island) showTimerCapsuleAlert(label string, now time.Time) {
+func (a *island) showTimerCapsuleAlert(title, label string, now time.Time) {
 	a.alert = capsuleAlert{
 		kind:       capsuleAlertTimer,
+		timerTitle: title,
 		timerLabel: label,
 		startedAt:  now,
 		until:      now.Add(capsuleAlertDuration),
@@ -252,8 +254,8 @@ func (a *island) capsuleAlertView(c *ui.Context, opacity, progress float32, exit
 			ui.Row(c.Key("alert-timer")).Size(contentWidth, idleCapsuleHeight).Shrink(0).
 				Gap(7).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 				ui.Icon(c.Key("timer-alert-icon"), timerIcon).Size(16, 16).Shrink(0).
-					TextColor(c.Theme().Accent).Rotate(angle).Label("倒计时结束")
-				ui.Text(c.Key("timer-alert-title"), "倒计时结束").Shrink(0).
+					TextColor(c.Theme().Accent).Rotate(angle).Label(a.alert.timerTitle)
+				ui.Text(c.Key("timer-alert-title"), a.alert.timerTitle).Shrink(0).
 					SingleLine().FontSize(12.5).FontWeight(650).TextColor(c.Theme().Text)
 				if a.alert.timerLabel != "" {
 					ui.Text(c.Key("timer-alert-label"), a.alert.timerLabel).Shrink(0).
