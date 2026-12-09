@@ -858,8 +858,8 @@ func TestRecordWholeWindowAtTop(t *testing.T) {
 	r := &a.recording
 	view := ui.NewTester(a.recordPrepareView, 720, 480)
 	view.Move(80, 56)
-	if r.hoverWindow != sidebar || !view.HasText("160 × 400  ·  移到窗口顶部选整窗") {
-		t.Fatalf("missing sidebar preview or guidance: %+v %v", r.hoverWindow, view.Texts())
+	if r.hoverWindow != sidebar || !view.HasText("160 × 400") {
+		t.Fatalf("missing sidebar preview or dimensions: %+v %v", r.hoverWindow, view.Texts())
 	}
 	view.Move(80, 55)
 	select {
@@ -868,7 +868,7 @@ func TestRecordWholeWindowAtTop(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for sidebar lookup")
 	}
-	if r.hoverWindow != window || r.probe != nil || !view.HasText("600 × 400  ·  整窗") {
+	if r.hoverWindow != window || r.probe != nil || !view.HasText("600 × 400") {
 		t.Fatalf("top should keep whole window: %+v %v", r.hoverWindow, view.Texts())
 	}
 	view.Move(600, 21)

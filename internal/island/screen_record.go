@@ -90,7 +90,6 @@ type screenRecordComponent struct {
 	selection     screenrec.Rect
 	windowTargets []recordWindowTarget
 	probe         *recordSnapProbe
-	hoverBounds   screenrec.Rect
 	hoverWindow   screenrec.Rect
 
 	audioSources []screenrec.AudioSource
@@ -435,7 +434,6 @@ func (a *island) snapTarget(x, y float32, refine bool) screenrec.Rect {
 		if !containsRecordPoint(w.bounds, x, y) {
 			continue
 		}
-		r.hoverBounds = w.bounds
 		// Reserve the title bar even when a custom toolbar or sidebar reaches the top.
 		const wholeWindowHeight = 36
 		if y < float32(w.bounds.Y+wholeWindowHeight) {
@@ -952,13 +950,6 @@ func (a *island) recordPrepareView(c *ui.Context) {
 					badgeY = float32(sel.Y + 8)
 				}
 				label := fmt.Sprintf("%d × %d", sel.Width, sel.Height)
-				if r.hoverWindow.Valid() && r.hoverBounds.Valid() {
-					if sel == r.hoverBounds {
-						label += "  ·  整窗"
-					} else {
-						label += "  ·  移到窗口顶部选整窗"
-					}
-				}
 				textWidth, _ := c.MeasureText(0, ui.Span{Text: label, Size: 12, Weight: 600})
 				badgeX := min(float32(sel.X), max(0, float32(r.display.Bounds.Width)-textWidth-24))
 				ui.Box(c.Key("record-size-badge")).IgnoreInput(true).Absolute().Left(badgeX).Top(badgeY).
