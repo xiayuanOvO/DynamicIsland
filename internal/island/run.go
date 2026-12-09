@@ -69,6 +69,9 @@ func Run(appIcon []byte) {
 		a.startUpdates()
 	})
 	if err := mygo.App.Run(); err != nil {
-		log.Fatal(err)
+		log.Print(err)
+		flushLogs()
+		os.Exit(1)
 	}
+	flushLogs()
 }

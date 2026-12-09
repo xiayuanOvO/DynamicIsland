@@ -20,6 +20,7 @@ var focusWave = sync.OnceValue(func() *shader.Shader {
 
 // Anchor the blur to playback time so seeking never animates through skipped lines.
 func (p *fullscreenPlayer) focusLayout(c *ui.Context, a *island, w, h float32) ui.Point {
+	defer measurePerformance().finish("构建/全屏聚焦歌词")
 	l := a.playerLyrics(c)
 	track := a.media.track
 	line, _ := l.lines.LineAt(l.index)

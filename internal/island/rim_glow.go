@@ -210,6 +210,7 @@ func (a *island) paintPlaybackRimGlow(c *ui.Context, root ui.Element, notch floa
 }
 
 func paintBottomGradientWave(p *ui.Painter, r ui.Rect, notch float32, topNotch, dark bool, intensity, pulse float32, phase float64, palette [3]ui.Color, wave audiolevel.Bars) {
+	defer measurePerformance().finish("绘制/渐变波")
 	if r.W <= 4 || r.H <= 4 || intensity <= 0.005 {
 		return
 	}
@@ -351,6 +352,7 @@ func buildBottomWavePath(r ui.Rect, samples []float32, maxHeight, baseHeight flo
 }
 
 func paintRimGlowLayers(p *ui.Painter, r ui.Rect, notch float32, topNotch, dark bool, intensity, angle, pulse float32, palette [3]ui.Color) {
+	defer measurePerformance().finish("绘制/边框光效")
 	if r.W <= 2 || r.H <= 2 || intensity <= 0.005 {
 		return
 	}

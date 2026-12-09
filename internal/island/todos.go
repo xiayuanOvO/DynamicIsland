@@ -149,6 +149,7 @@ func (a *island) changeTodo(item todoItem, remove bool) bool {
 }
 
 func (a *island) changeTodoAt(item todoItem, remove bool, now time.Time) (bool, time.Time) {
+	defer measurePerformance().finish("操作/修改待办")
 	t := &a.todos
 	index := slices.IndexFunc(t.items, func(other todoItem) bool { return other.ID == item.ID })
 	items := slices.Clone(t.items)

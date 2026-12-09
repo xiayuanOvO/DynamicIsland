@@ -236,6 +236,7 @@ func (a *island) saveSettings() {
 }
 
 func (s appSettings) save(path string) error {
+	defer measurePerformance().finish("操作/保存设置")
 	return saveJSON(path, s)
 }
 
@@ -260,6 +261,7 @@ func saveStateFile(path string, data []byte) error {
 }
 
 func (a *island) openSettings() {
+	defer measurePerformance().finish("操作/打开设置")
 	a.refreshLyricCacheSize()
 	a.refreshOpenAtLogin()
 	if a.settingsWindow == nil {
@@ -280,7 +282,7 @@ func (a *island) openSettings() {
 			a.recording.editingShortcut, a.recording.shortcutProblem = false, ""
 			a.editingHotkey, a.hotkeyProblem = false, ""
 			a.openAtLoginErr = ""
-			a.showLogs, a.logClearErr = false, ""
+			a.appLogViewer, a.performanceViewer = logViewer{}, logViewer{}
 			a.versionClicks, a.debugUnlocked = 0, false
 			if a.updates.phase == updateLatest {
 				a.updates.phase = updateIdle

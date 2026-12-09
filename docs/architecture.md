@@ -33,18 +33,30 @@
 - **媒体与歌词**：`media.go`、`media_artwork.go`、`audio_output.go`、`lyrics.go`、`lyric_manager.go`、`lyric_offset.go`
 - **全屏播放**：`fullscreen_player.go` 管理窗口、频谱采集与帧率，`fullscreen_player_controls.go` 提供共享播放控件，进度条下方左侧的「…」菜单可直接选择布局与背景效果。`fullscreen_player_layouts.go` 中的 `playerLayouts` 注册布局及背景焦点，默认使用「分栏歌词」，按 `L` 循环切换，布局 ID 保存在 `settings.json` 的 `playerLayout`。`fullscreen_player_lyrics.go` 复用逐字歌词，处理滚动、边缘渐隐和跳转时的歌词偏移。`fullscreen_player_artwork.go` 仅在全屏时异步读取缓存原图，提取暗部、中间色与亮部，用于默认的「封面氛围」效果。新增效果时，在 `shaders/<id>.kage` 实现 `scene`，并在 `fullscreen_player_effects.go` 的 `playerEffects` 注册。效果 ID 写入 `settings.json` 的 `playerEffect`，应保持稳定。`fullscreen_player_focus.go` 实现「聚焦歌词」，根据播放时间控制换句虚化，使用 `shaders/focus.kage` 让相邻两行反向起伏。该布局默认搭配「暮色云雾」，背景偏好单独保存到 `playerFocusEffect`。
 - **功能组件**：`detail_header.go`、`weather_*.go`、`china_cities.go`、`battery.go`、`timer.go`、`todos.go`、`todo_view.go`、`clipboard*.go`、`screen_record*.go`、`widget_layout.go`
-- **设置与运维**：`settings.go`、`settings_view.go`、`updates.go`、`app_log.go`、`preview.go`
+- **设置与运维**：`settings.go`、`settings_view.go`、`updates.go`、`app_log.go`、`performance*.go`、`preview.go`
 
 ## 本地持久化文件
 
 | 路径 | 位置 | 用途 |
 | --- | --- | --- |
+| `app.log` | 应用配置目录 | 应用运行日志 |
+| `performance.log` | 应用配置目录 | 性能采样、操作耗时与 MyGo 帧统计 |
 | `settings.json` | 应用配置目录 | 应用与外观设置 |
 | `todos.json` | 应用配置目录 | 待办事项与提醒记录 |
 | `clipboard.db` | 应用配置目录 | 剪贴板历史（SQLite） |
 | `lyrics/` | 应用配置目录 | 用户手动放置的本地 `.lrc` 文件 |
 | `lyrics-cache/` | 应用配置目录 | 在线歌词缓存 |
 | `DynamicIsland/artwork` | 系统用户缓存目录 | 专辑封面缓存（上限 64 MiB） |
+
+## 性能调试
+
+在「设置 → 应用 → 软件更新」下连续点击版本号 5 次，打开「调试 → 性能日志」。关闭设置窗口后继续采样，关闭开关或退出应用时结束，重启默认关闭。可在「调试 → 性能日志 → 查看日志」中查看，或在 macOS 使用 `tail -f "$HOME/Library/Application Support/DynamicIsland/performance.log"`。比较空闲占用时建议关掉设置窗口，保持两轮的播放状态、律动帧率和显示内容一致。
+
+- 每 5 秒输出一组 `[性能]` 记录，停止时补齐最后一段。CPU 按单个逻辑核心为 100% 计算。macOS、Windows 记录主进程及界面线程的 CPU、其余线程中最忙的 3 个线程 ID 和 CPU。仅比较两个采样点均存在的线程，不含辅助进程。Go 协程可在不同线程间调度。
+- RSS 是进程常驻内存。Go 堆为采样时的堆对象占用，分配量与 GC 次数为区间增量。界面构建次数可用于排查静止时的意外刷新。
+- 构建、绘制、动画、操作和后台任务按名称汇总调用次数、总耗时、平均及最长耗时。计时包含等待，嵌套操作可能重叠。绘制项测量应用的自定义绘图回调，不包含 GPU 呈现。需要逐帧查看布局、绘制和提交耗时时，可在启动前设置 `MYGO_FRAME_STATS=8`，由 MyGo 记录超过 8 毫秒的帧。
+- 新增计时点使用 `defer measurePerformance().finish("分类/动作")`，只使用固定的功能名称或内部枚举。异步任务应在真正执行工作的地方计时，避免记录剪贴板内容、歌名和文件路径。
+- 两份日志分别缓存、查看、清理和滚动。各自满 32 行或首条等待 5 秒后批量写入。关闭性能开关时写完性能日志，正常退出时写完两份日志。每个查看器保留最近 300 行，每个文件超过 128 KiB 时保留近期记录。异常终止可能丢失尚未写入的批次。
 
 ## 常用检查命令
 

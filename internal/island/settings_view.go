@@ -123,6 +123,7 @@ func settingsSidebarGlass(c *ui.Context, el ui.Element, vibrant bool) {
 }
 
 func (a *island) settingsView(c *ui.Context) {
+	defer measurePerformance().finish("构建/设置")
 	settingsTheme := settingsThemes[a.resolvedTheme()]
 	c.SetTheme(settingsTheme)
 	vibrant := c.Vibrancy()
@@ -175,7 +176,7 @@ func (a *island) settingsView(c *ui.Context) {
 		if a.settingsPage != settingsPageApp {
 			a.editingHotkey, a.hotkeyProblem = false, ""
 			a.openAtLoginErr = ""
-			a.showLogs, a.logClearErr = false, ""
+			a.appLogViewer, a.performanceViewer = logViewer{}, logViewer{}
 		}
 		ui.Box(c).Width(1).Shrink(0).FillHeight().Background(c.Theme().Border)
 		ui.Column(c.Key("settings-content")).Grow(1).FillHeight().MinWidth(0).Background(settingsTheme.Background).Children(func() {
@@ -282,9 +283,9 @@ func (a *island) settingsView(c *ui.Context) {
 							a.updateControl(c)
 						})
 						settingsDivider(c)
-						a.appLogSettings(c)
+						a.appLogViewer.settings(c.Key("app-log"), appLogs, "运行日志")
 					})
-					if a.debugUnlocked {
+					if a.debugUnlocked || activePerformance.Load() != nil {
 						a.appDebugSettings(c)
 					}
 				}
@@ -643,6 +644,8 @@ func (a *island) mediaSettings(c *ui.Context) bool {
 
 func (a *island) appDebugSettings(c *ui.Context) {
 	settingsSection(c.Key("debug-settings"), "调试", func() {
+		a.performanceViewer.settings(c.Key("performance-log"), performanceLogs, "性能日志")
+		settingsDivider(c)
 		settingsRow(c.Key("debug-low-battery")).Children(func() {
 			ui.Text(c, "蓝牙低电量提醒").Grow(1).FontSize(13).TextColor(c.Theme().Text)
 			if ui.Button(c.Key("trigger-debug-low-battery"), "模拟触发").Height(settingsControlHeight).FontSize(12).Clicked() {

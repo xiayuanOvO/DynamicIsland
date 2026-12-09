@@ -490,6 +490,7 @@ func (a *island) stageVinylDisc(c *ui.Context, size float32, playing bool, onOpe
 }
 
 func paintPeakSpectrum(p *ui.Painter, r ui.Rect, levels, peaks []float32, fraction float32, color ui.Color) {
+	defer measurePerformance().finish("绘制/峰值频谱")
 	n := len(levels)
 	if n == 0 || r.W <= 0 || r.H <= 0 {
 		return
@@ -562,6 +563,7 @@ func (m *islandMedia) updateWavePeaks(c *ui.Context, interval time.Duration) {
 }
 
 func paintCompactBlurredPeakSpectrum(p *ui.Painter, r ui.Rect, levels, peaks []float32, fraction float32, color ui.Color) {
+	defer measurePerformance().finish("绘制/歌词律动")
 	const bandsPerBar = 2
 	n := len(levels) / bandsPerBar
 	if n == 0 || r.W <= 0 || r.H <= 0 {
@@ -653,6 +655,7 @@ func paintCompactBlurredPeakSpectrum(p *ui.Painter, r ui.Rect, levels, peaks []f
 }
 
 func paintFluidAuroraWave(p *ui.Painter, r ui.Rect, levels []float32, fraction float32, phase float64, color ui.Color) {
+	defer measurePerformance().finish("绘制/流体频谱")
 	if r.W <= 0 || r.H <= 0 {
 		return
 	}

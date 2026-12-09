@@ -157,6 +157,7 @@ func (a *island) selectAudioOutput(id string) {
 	ao.switching = true
 	setFn := a.audioOutSetFunc()
 	a.runAudioOutAsync(func() func() {
+		defer measurePerformance().finish("操作/切换音频输出")
 		err := setFn(id)
 		return func() {
 			ao.switching = false

@@ -68,6 +68,7 @@ type islandAnimation struct {
 	started, pausedAt time.Time
 	lastTick          time.Time
 	duration          time.Duration
+	transition        performanceTimer
 }
 
 func (a *island) scheduleWindowFrame(deadline time.Time) {
@@ -95,6 +96,7 @@ func (a *island) scheduleWindowFrame(deadline time.Time) {
 }
 
 func (a *island) advanceWindowFrame(now time.Time) bool {
+	defer measurePerformance().finish("动画/窗口单帧")
 	if a.moving || !a.win.IsVisible() {
 		return false
 	}
@@ -108,7 +110,18 @@ func (a *island) advanceWindowFrame(now time.Time) bool {
 		a.applyWindowFrame(frame, true)
 		a.win.Invalidate()
 	}
-	return a.shownFrame != a.animation.to
+	if a.shownFrame != a.animation.to {
+		return true
+	}
+	if a.animation.transition.session != nil {
+		if a.expanded {
+			a.animation.transition.finish("操作/展开动画")
+		} else {
+			a.animation.transition.finish("操作/收起动画")
+		}
+		a.animation.transition = performanceTimer{}
+	}
+	return false
 }
 
 func (a *island) targetFrame() islandFrame {
@@ -171,6 +184,9 @@ func (m *islandAnimation) retarget(target islandFrame, now time.Time) {
 	}
 	if target == m.to {
 		return
+	}
+	if target.open != m.to.open {
+		m.transition = measurePerformance()
 	}
 	frame, velocity := m.sample(now)
 	m.from, m.to, m.velocity, m.started = frame, target, velocity, now

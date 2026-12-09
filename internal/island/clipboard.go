@@ -172,6 +172,7 @@ func (a *island) saveClipboardSettings(next clipboardState) bool {
 }
 
 func (a *island) refreshClipboardEntries(reset bool) {
+	defer measurePerformance().finish("操作/查询剪贴板")
 	history := &a.clipboard
 	if reset {
 		history.entries, history.hasMore = nil, false
@@ -282,6 +283,7 @@ func readClipboard(formats []transfer.Format, read func(...transfer.Format) (tra
 
 // The watcher and the panel both update history on the main thread.
 func (a *island) recordClipboard(data transfer.Data, copiedAt time.Time) bool {
+	defer measurePerformance().finish("操作/记录剪贴板")
 	history := &a.clipboard
 	if !history.Recording {
 		return false

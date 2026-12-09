@@ -19,6 +19,7 @@ const (
 )
 
 func (a *island) view(c *ui.Context) {
+	defer measurePerformance().finish("构建/主窗")
 	c.SetTheme(islandThemes[a.resolvedTheme()])
 	c.Root().Background(ui.Transparent)
 	frame := a.shownFrame

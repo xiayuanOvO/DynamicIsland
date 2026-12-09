@@ -305,6 +305,7 @@ func (a *island) drawIdleFace(c *ui.Context, slot ui.Element, opacity, offset fl
 }
 
 func paintIdleFaceWithEffects(p *ui.Painter, r ui.Rect, mood idleMood, amount, eyeHeight float32, gaze ui.Point, blinkSquash, hoverSmile, proximity float32) {
+	defer measurePerformance().finish("绘制/表情")
 	const ellipseKappa = 0.55228475
 	centerX, centerY := r.X+r.W/2, r.Y+r.H/2
 	eyeColor := colorsFor(p.Theme().Dark).eyes

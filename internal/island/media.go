@@ -202,7 +202,9 @@ func (a *island) requestMedia(command nowplaying.Command) {
 	readAfter := strings.HasPrefix(command.Source, "applescript:")
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		timer := measurePerformance()
 		controlErr := nowplaying.Control(ctx, adapter, command)
+		timer.finish("操作/媒体控制/" + string(command.Action))
 		cancel()
 
 		var (
@@ -253,6 +255,7 @@ func (a *island) setArtwork(cover ui.ImageSource, color ui.Color, hash [32]byte)
 }
 
 func decodeArtwork(data []byte) (ui.ImageSource, ui.Color) {
+	defer measurePerformance().finish("后台/封面解码")
 	if len(data) == 0 || len(data) > maxArtworkBytes {
 		return nil, ui.Transparent
 	}
@@ -848,6 +851,7 @@ func (s appSettings) renderMediaCardWithHeight(c *ui.Context, m *islandMedia, ex
 }
 
 func paintMediaBars(p *ui.Painter, r ui.Rect, levels []float32, bandsPerBar int, fraction float32, color ui.Color) {
+	defer measurePerformance().finish("绘制/频谱")
 	bars := float32(len(levels) / bandsPerBar)
 	step := r.W / bars
 	played, remaining := color.Alpha(0.88), color.Alpha(0.30)

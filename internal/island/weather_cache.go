@@ -309,6 +309,7 @@ func fetchOpenMeteoWeather(ctx context.Context, endpoint string, lat, lon float6
 }
 
 func fetchWeatherWithFallback(ctx context.Context, primary int, city weatherCity) (weatherCache, error) {
+	defer measurePerformance().finish("后台/天气查询")
 	order := []int{weatherSourceOpenMeteo, weatherSourceWttr}
 	if primary == weatherSourceWttr {
 		order = []int{weatherSourceWttr, weatherSourceOpenMeteo}

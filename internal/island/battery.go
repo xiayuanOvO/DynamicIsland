@@ -58,9 +58,11 @@ func (a *island) refreshBattery() {
 			}
 			a.checkLowBattery(time.Now())
 		}
+		timer := measurePerformance()
 		snapshot := battery.ReadIncremental(ctx, func(partial battery.Snapshot) {
 			mygo.RunOnMain(func() { apply(partial) })
 		})
+		timer.finish("后台/电量查询")
 		mygo.RunOnMain(func() {
 			b.reading = false
 			apply(snapshot)

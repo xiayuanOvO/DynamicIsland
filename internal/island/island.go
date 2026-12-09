@@ -108,8 +108,8 @@ type island struct {
 	setOpenAtLogin     func(bool) error
 	isSystemDark       func() bool
 	listDisplays       func() ([]mygo.Display, mygo.Display)
-	showLogs           bool
-	logClearErr        string
+	appLogViewer       logViewer
+	performanceViewer  logViewer
 	versionClicks      int
 	versionClickAt     time.Time
 	debugUnlocked      bool
@@ -167,6 +167,8 @@ func (a *island) start() {
 		}
 	})
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
+		defer flushLogs()
+		defer setPerformanceLogging(false)
 		a.saveSettings()
 		if a.clipboard.stop != nil {
 			a.clipboard.stop()

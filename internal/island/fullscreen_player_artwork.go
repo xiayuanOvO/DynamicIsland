@@ -30,6 +30,7 @@ func (p *fullscreenPlayer) updateArtwork(m *islandMedia) {
 	}
 	path := artworkCachePath(m.artworkCacheDir, m.track.ArtworkKey())
 	go func() {
+		defer measurePerformance().finish("后台/全屏封面")
 		data, err := os.ReadFile(path)
 		if err != nil || sha256.Sum256(data) != hash {
 			return

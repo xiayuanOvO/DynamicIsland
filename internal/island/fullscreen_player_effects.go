@@ -176,6 +176,7 @@ func (p *fullscreenPlayer) drawBackground(painter *ui.Painter, r ui.Rect, frame 
 }
 
 func (s *playerScene) draw(p *ui.Painter, r ui.Rect, frame playerFrame, fade float32, interval time.Duration) {
+	defer measurePerformance().finish("绘制/全屏音乐/" + playerEffects[frame.effect].name)
 	limit := float32(1280)
 	// The diffuse mist has no sharp detail and is upscaled under the full-resolution artwork.
 	if playerEffects[frame.effect].id == "mist" {

@@ -105,6 +105,7 @@ func (p *fullscreenPlayer) selectEffect(a *island, index int, now time.Time) {
 }
 
 func (p *fullscreenPlayer) view(c *ui.Context, a *island) {
+	defer measurePerformance().finish("构建/全屏音乐")
 	if c.WindowHidden() {
 		p.stylesOpen = false
 		p.stopCapture()

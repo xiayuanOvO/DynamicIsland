@@ -1263,7 +1263,9 @@ func (a *island) startScreenRecording() {
 	}
 
 	go func() {
+		timer := measurePerformance()
 		sess, err := startFn(context.Background(), opts)
+		timer.finish("操作/启动录屏")
 		onDone := func() {
 			if r.preview != preview {
 				if sess != nil {
@@ -1405,7 +1407,9 @@ func (a *island) stopScreenRecording() {
 	a.closeRecordActiveUI()
 
 	go func() {
+		timer := measurePerformance()
 		path, err := sess.Stop()
+		timer.finish("操作/停止录屏")
 		finish := func() {
 			if err != nil {
 				log.Printf("stop screen record: %v", err)

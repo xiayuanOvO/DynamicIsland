@@ -167,7 +167,9 @@ func (a *island) playbackLines(c *ui.Context, song lyrics.Song) lyrics.Lines {
 		}
 		requestedAt := now
 		go func() {
+			timer := measurePerformance()
 			lines, downloaded := loader(context.Background(), folder, song)
+			timer.finish("后台/歌词加载")
 			displayLines := lines.Simplified()
 			apply := func() {
 				overlay.loading = false
@@ -663,6 +665,7 @@ func renderCachedWordRow(
 }
 
 func (a *island) compactLyricContent(c *ui.Context, line string, width, height float32) {
+	defer measurePerformance().finish("构建/胶囊歌词")
 	overlay := &a.lyrics
 	const fontSize = float32(12.5)
 	const fontWeight = 600
@@ -755,6 +758,7 @@ func (a *island) compactLyricContent(c *ui.Context, line string, width, height f
 }
 
 func (o *lyricOverlay) view(c *ui.Context) {
+	defer measurePerformance().finish("构建/桌面歌词")
 	c.SetTheme(islandThemes[themeLight])
 	c.Root().Background(ui.Transparent)
 	align, originX := ui.Center, float32(0.5)

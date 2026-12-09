@@ -715,14 +715,14 @@ func TestAppLogViewerAndClearInSettings(t *testing.T) {
 	if err := view.Click("查看日志"); err != nil {
 		t.Fatal(err)
 	}
-	if !a.showLogs || !view.HasText("2026/11/24 weather wttr.in failed: timeout") {
+	if !a.appLogViewer.open || !view.HasText("2026/11/24 weather wttr.in failed: timeout") {
 		t.Fatalf("log viewer should display recorded log lines: %v", view.Texts())
 	}
 	if err := view.Click("清理日志"); err != nil {
 		t.Fatal(err)
 	}
-	if appLogs.count() != 0 || !view.HasText("暂无日志") {
-		t.Fatalf("clearing logs should empty the store and show empty state: count=%d texts=%v", appLogs.count(), view.Texts())
+	if count, _ := appLogs.status(); count != 0 || !view.HasText("暂无日志") {
+		t.Fatalf("clearing logs should empty the store and show empty state: count=%d texts=%v", count, view.Texts())
 	}
 }
 

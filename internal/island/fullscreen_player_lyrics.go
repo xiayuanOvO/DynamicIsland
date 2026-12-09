@@ -64,6 +64,7 @@ func (p *fullscreenPlayer) currentLyric(c *ui.Context, line lyrics.Line, pos flo
 }
 
 func (p *fullscreenPlayer) scrollingLyrics(c *ui.Context, a *island, l playerLyricState, box ui.Rect, align ui.Align, size, opacity float32) {
+	defer measurePerformance().finish("构建/全屏滚动歌词")
 	p.lyricArea = box
 	viewport := ui.Box(c.Key("lyric-viewport")).Absolute().Left(box.X).Top(box.Y).Size(box.W, box.H).Clip().Opacity(opacity).
 		MaskLinearGradient(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
