@@ -448,6 +448,9 @@ func TestLyricTransitionSettingCanBeChangedAndSaved(t *testing.T) {
 	if !a.settings.HideLyricOverlay || view.HasText("歌词过渡") || view.HasText("歌词偏移") {
 		t.Fatal("desktop effects and timing should be hidden with both lyric displays off")
 	}
+	if _, ok := view.Find("显示翻译歌词"); !ok {
+		t.Fatal("fullscreen translation setting should remain available without desktop lyrics")
+	}
 	a.settings.CompactMediaStyle = compactMediaLyric
 	view.Frame()
 	if view.HasText("歌词过渡") || !view.HasText("歌词偏移") {

@@ -132,7 +132,7 @@ func parseKRC(raw string) Lines {
 	if len(translations) > 0 {
 		for i := range lines {
 			if i < len(translations) {
-				t := strings.TrimSpace(translations[i])
+				t := translationText(translations[i])
 				if t != "" && !strings.EqualFold(t, lines[i].Text) {
 					lines[i].Translation = t
 				}

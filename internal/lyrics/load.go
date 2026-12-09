@@ -202,15 +202,6 @@ type scoredLyrics struct {
 	priority int
 }
 
-func (s scoredLyrics) hasTranslation() bool {
-	for _, line := range s.lines {
-		if line.Translation != "" {
-			return true
-		}
-	}
-	return false
-}
-
 func loadOnline(ctx context.Context, client *http.Client, song Song) Lines {
 	sources := []func(context.Context, *http.Client, Song) scoredLyrics{
 		searchQQScored,
@@ -302,7 +293,7 @@ func betterOnlineCandidate(a, b scoredLyrics) bool {
 	if a.score != b.score {
 		return a.score < b.score
 	}
-	at, bt := a.hasTranslation(), b.hasTranslation()
+	at, bt := a.lines.HasTranslation(), b.lines.HasTranslation()
 	return at && !bt
 }
 

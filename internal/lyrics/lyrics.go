@@ -86,6 +86,15 @@ func (l Lines) Simplified() Lines {
 	return result
 }
 
+// Some lyric providers use "//" for lines without a translation.
+func translationText(text string) string {
+	text = strings.TrimSpace(text)
+	if text == "//" {
+		return ""
+	}
+	return text
+}
+
 // MergeTranslation attaches translated lyric lines to base lines with matching timestamps.
 func MergeTranslation(base, translation Lines) Lines {
 	if len(base) == 0 || len(translation) == 0 {
@@ -104,7 +113,7 @@ func MergeTranslation(base, translation Lines) Lines {
 		bestIdx := -1
 		bestDiff := tolerance + 1
 		for j := ti; j < len(translation) && translation[j].At <= line.At+tolerance; j++ {
-			t := strings.TrimSpace(translation[j].Text)
+			t := translationText(translation[j].Text)
 			if t == "" || strings.EqualFold(t, strings.TrimSpace(line.Text)) {
 				continue
 			}
@@ -142,12 +151,22 @@ func (l Lines) HasWords() bool {
 	return false
 }
 
+// HasTranslation reports whether any line has a translation.
+func (l Lines) HasTranslation() bool {
+	for i := range l {
+		if l.TranslationAt(i) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // TranslationAt returns the translation for the line at index, if any.
 func (l Lines) TranslationAt(index int) string {
 	if index < 0 || index >= len(l) {
 		return ""
 	}
-	return l[index].Translation
+	return translationText(l[index].Translation)
 }
 
 func parseStamp(tag string) (float64, bool) {

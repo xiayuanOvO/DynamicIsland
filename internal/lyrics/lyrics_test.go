@@ -5,6 +5,18 @@ import (
 	"testing"
 )
 
+func TestTranslationPlaceholder(t *testing.T) {
+	cached := Lines{{Text: "编曲：Kei Lim", Translation: " // "}}
+	if cached.HasTranslation() || cached.TranslationAt(0) != "" {
+		t.Fatal("cached placeholder counted as a translation")
+	}
+	base := Lines{{Text: "A/B"}, {At: 1, Text: "Song"}}
+	merged := MergeTranslation(base, Lines{{Text: "//"}, {At: 1, Text: "甲 // 乙"}})
+	if merged[0].Translation != "" || merged[0].Text != "A/B" || merged[1].Translation != "甲 // 乙" {
+		t.Fatalf("unexpected translations: %+v", merged)
+	}
+}
+
 func TestSimplifiedLyrics(t *testing.T) {
 	original := Lines{
 		{At: 1.5, Text: "風把頭髮吹亂了，Hello! 🎵"},

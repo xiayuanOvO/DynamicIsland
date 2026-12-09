@@ -69,21 +69,21 @@ func (p *fullscreenPlayer) focusLayout(c *ui.Context, a *island, w, h float32) u
 			color = ui.Hex("#e2e0ff")
 		}
 		box.Children(func() {
-			group := ui.Box(c.Key("focus-wave")).Width(width)
+			group := ui.Column(c.Key("focus-wave")).Width(width)
 			if blur > 0 {
 				group.Blur(size * 0.035 * blur).Opacity(1 - 0.66*blur*blur)
 			}
 			group.Children(func() {
-				if l.effect != wordDefault && p.timedLyric(c, line, l, width, size, ui.Center, weight, color) {
-					return
+				if l.effect == wordDefault || !p.timedLyric(c, line, l, width, size, ui.Center, weight, color) {
+					label := ui.Text(c, text).Width(width).TextAlign(ui.Center).Balance().FontWeight(weight).FontSize(size).LineHeight(1.28).MaxLines(3).Ellipsis("…").TextColor(color.Alpha(0.85))
+					if amplitude > 0 {
+						label.Effect(focusWave().Effect(shader.Options{
+							Uniforms:        map[string]any{"Phase": phase, "Amplitude": amplitude, "FontSize": size},
+							MaxSampleOffset: ui.Point{Y: amplitude},
+						}))
+					}
 				}
-				label := ui.Text(c, text).Width(width).TextAlign(ui.Center).Balance().FontWeight(weight).FontSize(size).LineHeight(1.28).MaxLines(3).Ellipsis("…").TextColor(color.Alpha(0.85))
-				if amplitude > 0 {
-					label.Effect(focusWave().Effect(shader.Options{
-						Uniforms:        map[string]any{"Phase": phase, "Amplitude": amplitude, "FontSize": size},
-						MaxSampleOffset: ui.Point{Y: amplitude},
-					}))
-				}
+				a.playerTranslation(c, l.lines.TranslationAt(l.index), width, size, ui.Center, color)
 			})
 		})
 	}

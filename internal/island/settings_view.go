@@ -471,16 +471,16 @@ func (a *island) mediaSettings(c *ui.Context) bool {
 				changed = true
 			}
 		})
+		settingsDivider(c)
+		settingsRow(c.Key("lyric-translation-settings")).Children(func() {
+			const label = "显示翻译歌词"
+			ui.Text(c, label).Grow(1).FontSize(13).TextColor(c.Theme().Text).AccessHidden(true)
+			if ui.Switch(c.Key("show-lyric-translation"), &a.settings.ShowLyricTranslation).Label(label).Changed() {
+				changed = true
+			}
+		})
 		if !a.settings.HideLyricOverlay {
 			style := &a.settings.LyricStyle
-			settingsDivider(c)
-			settingsRow(c.Key("lyric-translation-settings")).Children(func() {
-				const label = "显示翻译歌词"
-				ui.Text(c, label).Grow(1).FontSize(13).TextColor(c.Theme().Text).AccessHidden(true)
-				if ui.Switch(c.Key("show-lyric-translation"), &a.settings.ShowLyricTranslation).Label(label).Changed() {
-					changed = true
-				}
-			})
 			settingsDivider(c)
 			settingsRow(c.Key("lyric-size-settings")).Children(func() {
 				ui.Text(c, "歌词字号").Grow(1).FontSize(13).TextColor(c.Theme().Text).AccessHidden(true)

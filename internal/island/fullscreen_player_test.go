@@ -401,6 +401,45 @@ func TestPlayerLayoutFallback(t *testing.T) {
 	}
 }
 
+func TestPlayerTranslations(t *testing.T) {
+	for i, layout := range playerLayouts {
+		t.Run(layout.id, func(t *testing.T) {
+			p, a := testPlayer(t)
+			playerVerse(a)
+			p.layout = i
+			a.settings.HideLyricOverlay = true
+			lines := a.lyrics.cache[songForTrack(a.media.track)].lines
+			lines[4].Translation = "The sea breeze blows"
+			lines[5].Translation = "The boat sails away"
+			lines[6].Translation = "//"
+			v := ui.NewTester(func(c *ui.Context) { layout.render(p, c, a, 960, 640) }, 960, 640)
+			if v.HasText(lines[4].Translation) || v.HasText(lines[5].Translation) {
+				t.Fatal("translation shown while disabled")
+			}
+			a.settings.ShowLyricTranslation = true
+			for _, effect := range []wordEffect{wordDefault, wordLens} {
+				a.settings.PlayerWordEffect = effect
+				v.Frame()
+				if !v.HasText(lines[4].Translation) {
+					t.Fatalf("missing current translation with effect %q", effect)
+				}
+				scrolling := layout.id == "split" || layout.id == "lyrics"
+				if v.HasText(lines[5].Translation) != scrolling {
+					t.Fatalf("unexpected next translation visibility with effect %q", effect)
+				}
+			}
+			a.media.track.Position = 87
+			v.Frame()
+			if v.HasText("//") {
+				t.Fatal("placeholder rendered as a translation")
+			}
+			if v.HasText(lines[4].Translation) && (layout.id == "center" || layout.id == "focus") {
+				t.Fatal("translation persisted on an untranslated line")
+			}
+		})
+	}
+}
+
 func TestPlayerLyricSeekingAndWheel(t *testing.T) {
 	p, a := testPlayer(t)
 	playerVerse(a)
@@ -419,6 +458,19 @@ func TestPlayerLyricSeekingAndWheel(t *testing.T) {
 	}
 	if got := a.media.pending; got.Action != nowplaying.Seek || got.Position != 82.5 {
 		t.Fatalf("lyric seek: %+v", got)
+	}
+	a.media.pending = nowplaying.Command{}
+	a.settings.ShowLyricTranslation = true
+	const translation = "The boat sails away"
+	a.lyrics.cache[songForTrack(a.media.track)].lines[5].Translation = translation
+	v.Frame()
+	tr, ok := v.Find(translation)
+	if !ok {
+		t.Fatal("next translation missing with reduced motion")
+	}
+	v.ClickAt(tr.X+tr.W/2, tr.Y+tr.H/2)
+	if got := a.media.pending; got.Action != nowplaying.Seek || got.Position != 82.5 {
+		t.Fatalf("translation seek: %+v", got)
 	}
 	a.media.pending = nowplaying.Command{}
 	a.media.track.Seek = false

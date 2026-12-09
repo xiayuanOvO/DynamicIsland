@@ -61,6 +61,14 @@ func (a *island) playerLyrics(c *ui.Context) playerLyricState {
 	return playerLyricState{lines: lines, index: index, pos: pos, offset: offset, playing: track.Playing, effect: a.settings.PlayerWordEffect}
 }
 
+func (a *island) playerTranslation(c *ui.Context, translation string, width, size float32, align ui.Align, color ui.Color) {
+	if !a.settings.ShowLyricTranslation || translation == "" {
+		return
+	}
+	ui.Text(c.Key("translation"), translation).Width(width).SingleLine().Ellipsis("…").TextAlign(align).
+		FontSize(max(14, size*0.62)).FontWeight(500).TextColor(color.Alpha(0.76)).TextShadow(0, 1, 4, ink.Alpha(0.22))
+}
+
 func (p *fullscreenPlayer) currentLyric(c *ui.Context, line lyrics.Line, l playerLyricState, width, size float32, align ui.Align) {
 	if !p.timedLyric(c, line, l, width, size, align, 600, white) {
 		ui.Text(c, line.Text).Width(width).MaxLines(2).Ellipsis("…").TextAlign(align).FontSize(size).FontWeight(600).TextColor(white).TextShadow(0, 1, 5, ink.Alpha(0.34))
@@ -139,6 +147,10 @@ func (p *fullscreenPlayer) scrollingLyrics(c *ui.Context, a *island, l playerLyr
 		focus = viewport.Jump("line", target)
 	}
 	pitch := size * 2.30
+	// Keep a stable stride through gaps in a partially translated song.
+	if a.settings.ShowLyricTranslation && l.lines.HasTranslation() {
+		pitch = size * 3.8
+	}
 	anchor := box.H * 0.43
 	first := max(0, int(focus-anchor/pitch)-1)
 	last := min(len(l.lines), int(focus+(box.H-anchor)/pitch)+2)
@@ -180,12 +192,13 @@ func (p *fullscreenPlayer) scrollingLyrics(c *ui.Context, a *island, l playerLyr
 			}
 			row.Absolute().Left(0).Top(y-pitch/2).Size(box.W, pitch).Center().Opacity(alpha).Children(func() {
 				scale := 0.94 + 0.06*emphasis
-				ui.Box(c.Key("line")).Width(box.W).Height(pitch).Center().Scale(scale, scale).TransformOrigin(origin, 0.5).Children(func() {
+				ui.Column(c.Key("line")).Width(box.W).Height(pitch).Center().Scale(scale, scale).TransformOrigin(origin, 0.5).Children(func() {
 					if i == l.index {
 						p.currentLyric(c, line, l, box.W, size, align)
 					} else {
 						ui.Text(c, line.Text).Width(box.W).MaxLines(2).Ellipsis("…").TextAlign(align).FontSize(size).FontWeight(600).TextColor(white).TextShadow(0, 1, 4, ink.Alpha(0.22))
 					}
+					a.playerTranslation(c, l.lines.TranslationAt(i), box.W, size, align, white)
 				})
 			})
 		}
