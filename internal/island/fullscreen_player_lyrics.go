@@ -174,7 +174,7 @@ func (p *fullscreenPlayer) scrollingLyrics(c *ui.Context, a *island, l playerLyr
 		}
 	}
 	viewport.HandleInput(func(ev ui.InputEvent) bool {
-		if ev.Kind != ui.InputScroll || ev.DY == 0 || p.stylesOpen {
+		if ev.Kind != ui.InputScroll || ev.DY == 0 || p.menuOpen || p.volumeOpen {
 			return false
 		}
 		scroll.focus = clamp32(scroll.focus+ev.DY/pitch, 0, end)

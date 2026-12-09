@@ -26,10 +26,11 @@ const (
 var volumeWatchInterval = 180 * time.Millisecond
 
 type audioOutputComponent struct {
-	devices   []audioout.Device
-	loadedAt  time.Time
-	loading   bool
-	switching bool
+	devices    []audioout.Device
+	loadedAt   time.Time
+	loading    bool
+	listFailed bool
+	switching  bool
 
 	volume         audioout.VolumeState
 	volumeLoaded   bool
@@ -133,6 +134,8 @@ func (a *island) refreshAudioOutputs(now time.Time, force bool, onLoaded func([]
 		devices, err := listFn()
 		return func() {
 			ao.loading = false
+			ao.listFailed = err != nil
+			a.invalidatePlayer()
 			if err != nil {
 				log.Printf("list audio outputs: %v", err)
 				return
@@ -161,6 +164,7 @@ func (a *island) selectAudioOutput(id string) {
 		err := setFn(id)
 		return func() {
 			ao.switching = false
+			a.invalidatePlayer()
 			if err != nil {
 				log.Printf("set audio output %q: %v", id, err)
 				return
@@ -263,6 +267,7 @@ func (a *island) applyObservedVolume(next audioout.VolumeState, now time.Time, a
 		next.Level = 1
 	}
 	if !ao.volumeLoaded {
+		a.invalidatePlayer()
 		ao.volume = next
 		ao.volumeLoaded = true
 		ao.volumeSlider = float64(next.Level * 100)
@@ -277,6 +282,7 @@ func (a *island) applyObservedVolume(next audioout.VolumeState, now time.Time, a
 	if !volumeStateChanged(ao.volume, next) {
 		return
 	}
+	a.invalidatePlayer()
 	ao.volume = next
 	ao.volumeSlider = float64(next.Level * 100)
 	if allowHUD && !a.expanded && !a.hiddenForFullscreen {
@@ -388,6 +394,7 @@ func (a *island) toggleSystemMute(now time.Time) {
 		log.Printf("set system mute %v: %v", next, err)
 		return func() {
 			ao.volume.Muted = prev
+			a.invalidatePlayer()
 			if a.win != nil {
 				a.win.Invalidate()
 			}
@@ -453,9 +460,6 @@ func (a *island) mediaVolumeInline(c *ui.Context, interactive bool, accent ui.Co
 		a.refreshSystemVolume(false)
 	}
 	vol := ao.volume
-	if !ao.volumeDragging {
-		ao.volumeSlider = float64(vol.Level * 100)
-	}
 	muteLabel := "静音"
 	if vol.Muted {
 		muteLabel = "取消静音"
@@ -475,55 +479,7 @@ func (a *island) mediaVolumeInline(c *ui.Context, interactive bool, accent ui.Co
 					SingleLine().TextAlign(ui.End).FontSize(10).FontFeatures("tnum").
 					TextColor(c.Theme().TextMuted)
 
-				slider := ui.SliderBase(c.Key("volume-slider"), &ao.volumeSlider, 0, 100).
-					Width(volumeInlineSliderW).Shrink(0).Height(20).Cursor(ui.CursorPointer).Label("系统音量").
-					Disabled(!interactive || !a.expanded)
-				changed := slider.Changed()
-				button, pressed := slider.PressedButton()
-				held := pressed && button == 0
-				hovered := slider.Hovered()
-				if changed || (ao.volumeDragging && !held) {
-					a.extendHoverGrace()
-					level := float32(ao.volumeSlider / 100)
-					if !held || ao.lastVolumeSet.IsZero() || c.Now().Sub(ao.lastVolumeSet) >= volumeDragSetThrottle {
-						a.setSystemVolume(level, c.Now())
-					} else {
-						ao.volume.Level = level
-						if level > 0 {
-							ao.volume.Muted = false
-						}
-					}
-				}
-				ao.volumeDragging = held
-
-				slider.Draw(func(p *ui.Painter, r ui.Rect) {
-					fraction := float32(ao.volumeSlider / 100)
-					if vol.Muted {
-						fraction = 0
-					}
-					fraction = max(0, min(1, fraction))
-					trackH := float32(4)
-					if hovered || held {
-						trackH = 5
-					}
-					cy := r.Y + r.H/2
-					track := ui.Rect{X: r.X, Y: cy - trackH/2, W: r.W, H: trackH}
-					p.Fill(track, c.Theme().Text.Alpha(0.14), trackH/2)
-					if fraction > 0.005 {
-						fillW := max(trackH, r.W*fraction)
-						fillColor := accent.Alpha(0.88)
-						if !interactive {
-							fillColor = c.Theme().Text.Alpha(0.45)
-						}
-						p.Fill(ui.Rect{X: track.X, Y: track.Y, W: fillW, H: trackH}, fillColor, trackH/2)
-					}
-					if hovered || held {
-						knob := float32(9)
-						kx := track.X + r.W*fraction
-						kx = max(track.X+knob/2, min(track.X+r.W-knob/2, kx))
-						p.Fill(ui.Rect{X: kx - knob/2, Y: cy - knob/2, W: knob, H: knob}, c.Theme().Text.Alpha(0.95), knob/2)
-					}
-				})
+				a.volumeControl(c, interactive && a.expanded, accent, volumeInlineSliderW, 20)
 			})
 		}
 
@@ -550,4 +506,63 @@ func (a *island) mediaVolumeInline(c *ui.Context, interactive bool, accent ui.Co
 			c.After(volumeHoverCloseGrace)
 		}
 	}
+}
+
+func (a *island) volumeControl(c *ui.Context, interactive bool, accent ui.Color, width, height float32) ui.Element {
+	ao := &a.audioOut
+	if !ao.volumeDragging {
+		ao.volumeSlider = float64(ao.volume.Level * 100)
+	}
+	slider := ui.SliderBase(c.Key("volume-slider"), &ao.volumeSlider, 0, 100).
+		Width(width).Shrink(0).Height(height).Cursor(ui.CursorPointer).Label("系统音量").
+		Disabled(!interactive)
+	changed := slider.Changed()
+	button, pressed := slider.PressedButton()
+	held := pressed && button == 0
+	hovered := slider.Hovered()
+	if changed || (ao.volumeDragging && !held) {
+		if a.expanded {
+			a.extendHoverGrace()
+		}
+		level := float32(ao.volumeSlider / 100)
+		if !held || ao.lastVolumeSet.IsZero() || c.Now().Sub(ao.lastVolumeSet) >= volumeDragSetThrottle {
+			a.setSystemVolume(level, c.Now())
+		} else {
+			ao.volume.Level = level
+			if level > 0 {
+				ao.volume.Muted = false
+			}
+		}
+	}
+	ao.volumeDragging = held
+
+	slider.Draw(func(p *ui.Painter, r ui.Rect) {
+		fraction := float32(ao.volumeSlider / 100)
+		if ao.volume.Muted {
+			fraction = 0
+		}
+		fraction = max(0, min(1, fraction))
+		trackH := float32(4)
+		if hovered || held {
+			trackH = 5
+		}
+		cy := r.Y + r.H/2
+		track := ui.Rect{X: r.X, Y: cy - trackH/2, W: r.W, H: trackH}
+		p.Fill(track, c.Theme().Text.Alpha(0.14), trackH/2)
+		if fraction > 0.005 {
+			fillW := max(trackH, r.W*fraction)
+			fillColor := accent.Alpha(0.88)
+			if !interactive {
+				fillColor = c.Theme().Text.Alpha(0.45)
+			}
+			p.Fill(ui.Rect{X: track.X, Y: track.Y, W: fillW, H: trackH}, fillColor, trackH/2)
+		}
+		if hovered || held {
+			knob := float32(9)
+			kx := track.X + r.W*fraction
+			kx = max(track.X+knob/2, min(track.X+r.W-knob/2, kx))
+			p.Fill(ui.Rect{X: kx - knob/2, Y: cy - knob/2, W: knob, H: knob}, c.Theme().Text.Alpha(0.95), knob/2)
+		}
+	})
+	return slider
 }

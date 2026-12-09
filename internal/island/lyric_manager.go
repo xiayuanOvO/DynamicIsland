@@ -113,9 +113,16 @@ func (a *island) openLyricManager() {
 	}
 
 	a.initLyricManagerSession(song)
+	var parent *mygo.Window
+	if a.player != nil {
+		parent = a.player.win
+	}
 	area := mygo.Screen.PrimaryDisplay().WorkArea
+	if parent != nil {
+		area = mygo.Screen.DisplayMatching(parent.Bounds()).WorkArea
+	}
 	m.win = mygo.NewWindow(mygo.WindowOptions{
-		Title: "歌词管理", Content: ui.View(a.lyricManagerView),
+		Title: "歌词管理", Parent: parent, Content: ui.View(a.lyricManagerView),
 		Width: lyricManagerWidth, Height: min(lyricManagerHeight, area.Height-48), UseContentSize: true,
 		DisableMaximize: true, DisableFullScreen: true,
 		BackgroundColor: "light-dark(" + settingsBackgroundLight + ", " + settingsBackgroundDark + ")",
@@ -299,6 +306,7 @@ func (a *island) cancelLyricManager() {
 }
 
 func (a *island) resetLyricOverlayState() {
+	a.invalidatePlayer()
 	overlay := &a.lyrics
 	overlay.index = -1
 	overlay.rows = [3]string{}

@@ -28,7 +28,7 @@ type fullscreenPlayer struct {
 	pointer                         ui.Point
 	opacity, clock, mistClock       float32
 	layout                          int
-	stylesOpen                      bool
+	menuOpen, volumeOpen            bool
 	animatingWords                  bool
 	lyricArea                       ui.Rect
 	words                           cachedWordLayout
@@ -60,6 +60,7 @@ func (a *island) openPlayer() {
 		p.stopCapture()
 		p.scene = playerScene{}
 		a.media.scrubbing = false
+		a.audioOut.volumeDragging = false
 		a.player = nil
 		a.syncFullscreenVisibility()
 	})
@@ -75,7 +76,7 @@ func (p *fullscreenPlayer) windowOptions(a *island, b mygo.Rectangle) mygo.Windo
 }
 
 func (a *island) invalidatePlayer() {
-	if a.player != nil {
+	if a.player != nil && a.player.win != nil {
 		a.player.win.Invalidate()
 	}
 }
@@ -104,7 +105,8 @@ func (p *fullscreenPlayer) selectEffect(a *island, index int, now time.Time) {
 func (p *fullscreenPlayer) view(c *ui.Context, a *island) {
 	defer measurePerformance().finish("构建/全屏音乐")
 	if c.WindowHidden() {
-		p.stylesOpen = false
+		p.menuOpen, p.volumeOpen = false, false
+		a.audioOut.volumeDragging = false
 		p.stopCapture()
 		p.lastFrame = time.Time{}
 		p.lastPaint = time.Time{}
@@ -118,7 +120,7 @@ func (p *fullscreenPlayer) view(c *ui.Context, a *island) {
 	track := a.media.track
 	root := ui.Box(c.Key("player")).Fill().Background(ui.Hex("#080a12"))
 	x, y, over := root.PointerPosition()
-	if p.lastFrame.IsZero() || (over && p.pointer != (ui.Point{X: x, Y: y})) || a.media.scrubbing || p.stylesOpen {
+	if p.lastFrame.IsZero() || (over && p.pointer != (ui.Point{X: x, Y: y})) || a.media.scrubbing || p.menuOpen || p.volumeOpen {
 		p.lastInput = now
 		p.pointer = ui.Point{X: x, Y: y}
 	}
@@ -130,7 +132,7 @@ func (p *fullscreenPlayer) view(c *ui.Context, a *island) {
 		if ev.Kind != ui.InputScroll || ev.Momentum || ev.DY == 0 {
 			return false
 		}
-		if p.stylesOpen || p.lyricArea.Contains(ev.X, ev.Y) {
+		if p.menuOpen || p.volumeOpen || p.lyricArea.Contains(ev.X, ev.Y) {
 			return false
 		}
 		if ev.Time.Sub(p.lastWheel) >= 320*time.Millisecond {
@@ -167,7 +169,7 @@ func (p *fullscreenPlayer) view(c *ui.Context, a *island) {
 		p.lastInput = now
 		a.requestMedia(nowplaying.Command{Action: nowplaying.Toggle, Source: track.Source})
 	}
-	if !p.stylesOpen && c.Shortcut(0, ui.KeyL) {
+	if !p.menuOpen && !p.volumeOpen && c.Shortcut(0, ui.KeyL) {
 		p.selectLayout(a, (p.layout+1)%len(playerLayouts), now)
 	}
 	dt := min(now.Sub(p.lastFrame), 200*time.Millisecond)

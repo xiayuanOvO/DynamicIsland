@@ -23,6 +23,10 @@ func playerButton(c *ui.Context, icon *ui.SVG, label string) ui.Element {
 	return b
 }
 
+func playerPopup(panel ui.Element) ui.Element {
+	return panel.Radius(14).Background(ui.Hex("#202024").Alpha(0.96)).Border(1, white.Alpha(0.12))
+}
+
 func (p *fullscreenPlayer) transport(c *ui.Context, a *island, width float32, inline bool) {
 	if p.opacity <= 0 {
 		return
@@ -76,15 +80,39 @@ func (p *fullscreenPlayer) transport(c *ui.Context, a *island, width float32, in
 			})
 		}
 		ui.Row(c.Key("playback")).FillWidth().Height(44).Gap(4).Center().Opacity(0.86).Children(func() {
-			more := playerButton(c.Key("style"), playerMoreIcon, "播放样式").Absolute().Left(-10).Top(0)
+			more := playerButton(c.Key("more"), playerMoreIcon, "更多选项").Absolute().Left(-10).Top(0)
+			wasOpen := p.menuOpen
 			more.PopoverMenuButton(func(menu *ui.Menu) {
-				menu.Item("播放布局").Disabled(true)
-				for i, layout := range playerLayouts {
-					if menu.Item(layout.name).Radio(i == p.layout).Chosen() {
-						p.selectLayout(a, i, c.Now())
+				ao := &a.audioOut
+				menu.Submenu("音频输出", func(sub *ui.Menu) {
+					sub.MaxWidth(320)
+					switch {
+					case ao.loading:
+						sub.Item("正在查找设备…").Disabled(true)
+					case ao.listFailed:
+						sub.Item("无法读取设备，请重新打开菜单").Disabled(true)
+					case len(ao.devices) == 0:
+						sub.Item("暂无可用设备").Disabled(true)
+					default:
+						for _, device := range ao.devices {
+							if sub.Item(device.Name).ID(device.ID).Radio(device.Default).Disabled(ao.switching).Chosen() && !device.Default {
+								a.selectAudioOutput(device.ID)
+							}
+						}
 					}
+				})
+				song := songForTrack(track)
+				if song.Title != "" {
+					a.lyricMenu(menu, track.HasPosition() && len(a.lyrics.cache[song].lines) > 0)
 				}
 				menu.Separator()
+				menu.Submenu("播放布局", func(sub *ui.Menu) {
+					for i, layout := range playerLayouts {
+						if sub.Item(layout.name).Radio(i == p.layout).Chosen() {
+							p.selectLayout(a, i, c.Now())
+						}
+					}
+				})
 				if !c.Preferences().ReduceMotion {
 					menu.Submenu("逐字效果", func(sub *ui.Menu) {
 						for _, option := range playerWordEffects {
@@ -97,20 +125,23 @@ func (p *fullscreenPlayer) transport(c *ui.Context, a *island, width float32, in
 							}
 						}
 					})
-					menu.Separator()
 				}
-				menu.Item("背景效果").Disabled(true)
-				for i, effect := range playerEffects {
-					if menu.Item(effect.name).Radio(i == p.effect).Chosen() {
-						p.selectEffect(a, i, c.Now())
+				menu.Submenu("背景效果", func(sub *ui.Menu) {
+					for i, effect := range playerEffects {
+						if sub.Item(effect.name).Radio(i == p.effect).Chosen() {
+							p.selectEffect(a, i, c.Now())
+						}
 					}
-				}
+				})
 			}, ui.PopoverMenuButtonOptions{
-				Open: &p.stylesOpen, At: ui.AnchorTopStart, Self: ui.AnchorBottomStart,
+				Open: &p.menuOpen, At: ui.AnchorTopStart, Self: ui.AnchorBottomStart,
 				Panel: func(panel ui.Element) {
-					panel.MinWidth(168).Radius(14).Background(ui.Hex("#202024").Alpha(0.96)).Border(1, white.Alpha(0.12))
+					playerPopup(panel).MinWidth(168)
 				},
 			})
+			if p.menuOpen && !wasOpen {
+				a.refreshAudioOutputs(c.Now(), true, nil)
+			}
 			if playerButton(c.Key("prev"), playerPreviousIcon, "上一首").Disabled(!track.Previous || m.action != "").Clicked() {
 				control(nowplaying.Previous, 0)
 			}
@@ -124,6 +155,29 @@ func (p *fullscreenPlayer) transport(c *ui.Context, a *island, width float32, in
 			}
 			if playerButton(c.Key("next"), playerNextIcon, "下一首").Disabled(!track.Next || m.action != "").Clicked() {
 				control(nowplaying.Next, 0)
+			}
+			vol := a.audioOut.volume
+			volume := playerButton(c.Key("volume"), audioVolumeIcon(vol), "调节音量").Absolute().Right(-10).Top(0)
+			if volume.Clicked() {
+				p.volumeOpen = !p.volumeOpen
+			}
+			panel := ui.PopoverBase(c, volume, &p.volumeOpen, func(panel ui.Element) {
+				playerPopup(panel).AttachTo(volume, ui.AnchorTopEnd, ui.AnchorBottomEnd)
+				ui.Row(c).AlignItems(ui.Center).Padding(2, 12, 2, 2).Gap(6).Children(func() {
+					mute := "静音"
+					if vol.Muted {
+						mute = "取消静音"
+					}
+					if playerButton(c.Key("mute"), audioVolumeIcon(vol), mute).Clicked() {
+						a.toggleSystemMute(c.Now())
+					}
+					a.volumeControl(c, true, white, 112, 44).AutoFocus()
+					ui.Text(c, formatVolumePercent(vol)).Width(38).TextAlign(ui.End).FontSize(12).FontFeatures("tnum").TextColor(white)
+				})
+			})
+			if panel.Dismissed() && a.audioOut.volumeDragging {
+				a.audioOut.volumeDragging = false
+				a.setSystemVolume(a.audioOut.volume.Level, c.Now())
 			}
 		})
 	})

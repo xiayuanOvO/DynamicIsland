@@ -7,10 +7,12 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"dynamicisland/internal/audiolevel"
+	"dynamicisland/internal/audioout"
 	"dynamicisland/internal/lyrics"
 	"dynamicisland/internal/nowplaying"
 	"github.com/egoist/mygo"
@@ -33,6 +35,7 @@ func TestPlayerEffects(t *testing.T) {
 func testPlayer(t *testing.T) (*fullscreenPlayer, *island) {
 	t.Helper()
 	a := &island{statePath: filepath.Join(t.TempDir(), "state.json"), expanded: true}
+	a.audioOut.listFn = func() ([]audioout.Device, error) { return nil, nil }
 	a.media.track = nowplaying.Track{Title: "潮汐", Artist: "示例歌手", Duration: 240, Position: 80, Toggle: true, Previous: true, Next: true, Seek: true}
 	line := lyrics.Line{At: 79, Text: "海风吹过", Words: []lyrics.Word{
 		{Text: "海风", Start: 79, End: 79.5},
@@ -94,10 +97,10 @@ func TestPlayerInteraction(t *testing.T) {
 	if p.effect != 2 {
 		t.Fatalf("wheel: %d", p.effect)
 	}
-	if err := v.Click("播放样式"); err != nil {
+	if err := v.Click("更多选项"); err != nil {
 		t.Fatal(err)
 	}
-	if err := v.ChooseMenuItem("星云脉冲"); err != nil {
+	if err := v.ChooseMenuItem("背景效果", "星云脉冲"); err != nil {
 		t.Fatal(err)
 	}
 	loaded, err := loadSettings(a.settingsPath())
@@ -306,12 +309,12 @@ func TestPlayerLayouts(t *testing.T) {
 		if playerLayoutIndex(l.id) != i || p.layout != i || l.name == "" {
 			t.Fatalf("layout %d: %s", i, l.name)
 		}
-		for _, label := range []string{"播放", "上一首", "下一首", "播放进度", "退出全屏", "播放样式"} {
+		for _, label := range []string{"播放", "上一首", "下一首", "播放进度", "退出全屏", "更多选项"} {
 			if _, ok := v.Find(label); !ok {
 				t.Errorf("%s missing %s", l.id, label)
 			}
 		}
-		more, _ := v.Find("播放样式")
+		more, _ := v.Find("更多选项")
 		prev, _ := v.Find("上一首")
 		play, _ := v.Find("播放")
 		next, _ := v.Find("下一首")
@@ -340,10 +343,10 @@ func TestPlayerLayouts(t *testing.T) {
 			t.Errorf("%s current line: %v", l.id, v.Texts())
 		}
 		if l.id == "split" {
-			if err := v.Click("播放样式"); err != nil {
+			if err := v.Click("更多选项"); err != nil {
 				t.Fatal(err)
 			}
-			if err := v.ChooseMenuItem("纯歌词"); err != nil {
+			if err := v.ChooseMenuItem("播放布局", "纯歌词"); err != nil {
 				t.Fatal(err)
 			}
 			v.Advance(10 * time.Millisecond)
@@ -587,7 +590,12 @@ func TestPlayerSplitResponsive(t *testing.T) {
 		cover, ok := v.Find("专辑封面")
 		play, hasPlay := v.Find("播放")
 		area := p.lyricArea
-		more, hasMore := v.Find("播放样式")
+		volume, hasVolume := v.Find("调节音量")
+		next, _ := v.Find("下一首")
+		if !hasVolume || volume.X < next.X+next.W || volume.X+volume.W > float32(dims[0]) || volume.Y != next.Y {
+			t.Fatalf("volume at %v: %v next %v", dims, volume, next)
+		}
+		more, hasMore := v.Find("更多选项")
 		prev, _ := v.Find("上一首")
 		if !hasMore || more.X < 0 || more.X+more.W > prev.X || more.Y+more.H > float32(dims[1]) {
 			t.Fatalf("style button at %v: %v previous %v", dims, more, prev)
@@ -651,7 +659,7 @@ func TestPlayerLayoutShortcuts(t *testing.T) {
 		t.Fatal("layout intercepted the effect shortcut")
 	}
 	v.Advance(5 * time.Second)
-	if _, visible := v.Find("播放样式"); visible {
+	if _, visible := v.Find("更多选项"); visible {
 		t.Fatal("layout control stayed visible while idle")
 	}
 	if !v.HasText("我仍在原地等候") {
@@ -730,20 +738,21 @@ func TestPlayerArtworkPaletteFade(t *testing.T) {
 	}
 }
 
-func TestPlayerStyleMenu(t *testing.T) {
+func TestPlayerMoreMenu(t *testing.T) {
 	p, a := testPlayer(t)
 	playerVerse(a)
 	p.layout = playerLayoutIndex("split")
 	closed := false
 	p.close = func() { closed = true }
 	v := ui.NewTesterWith(func(c *ui.Context) { p.view(c, a) }, 960, 640, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
-	more, _ := v.Find("播放样式")
+	more, _ := v.Find("更多选项")
 	for _, dismiss := range []string{"escape", "outside", "toggle"} {
-		if err := v.Click("播放样式"); err != nil {
+		if err := v.Click("更多选项"); err != nil {
 			t.Fatal(err)
 		}
 		v.Advance(5 * time.Second)
-		if !p.stylesOpen || p.opacity != 1 || len(v.Menu()) != len(playerLayouts)+len(playerEffects)+3 {
+		want := []string{"音频输出", "歌词提前 0.5 秒", "歌词延后 0.5 秒", "歌词管理…", "-", "播放布局", "背景效果"}
+		if !p.menuOpen || p.opacity != 1 || !slices.Equal(v.Menu(), want) {
 			t.Fatalf("menu lost while choosing: %v", v.Menu())
 		}
 		v.Wheel(10, 10, 0, 40)
@@ -756,7 +765,7 @@ func TestPlayerStyleMenu(t *testing.T) {
 		case "toggle":
 			v.ClickAt(more.X+22, more.Y+22)
 		}
-		if closed || p.stylesOpen || len(v.Menu()) > 0 || p.effect != 0 || p.layout != playerLayoutIndex("split") {
+		if closed || p.menuOpen || len(v.Menu()) > 0 || p.effect != 0 || p.layout != playerLayoutIndex("split") {
 			t.Fatalf("%s: closed=%v menu=%v effect=%d layout=%d", dismiss, closed, v.Menu(), p.effect, p.layout)
 		}
 	}
@@ -776,10 +785,16 @@ func TestPlayerLayoutKeepsBackground(t *testing.T) {
 		{"暮色云雾", "focus", "mist"},
 		{"分栏歌词", "split", "mist"},
 	} {
-		if err := v.Click("播放样式"); err != nil {
+		if err := v.Click("更多选项"); err != nil {
 			t.Fatal(err)
 		}
-		if err := v.ChooseMenuItem(step.choice); err != nil {
+		group := "背景效果"
+		for _, layout := range playerLayouts {
+			if layout.name == step.choice {
+				group = "播放布局"
+			}
+		}
+		if err := v.ChooseMenuItem(group, step.choice); err != nil {
 			t.Fatal(err)
 		}
 		saved, err := loadSettings(a.settingsPath())
@@ -972,7 +987,7 @@ func TestPlayerWordEffectMenu(t *testing.T) {
 	p, a := testPlayer(t)
 	v := ui.NewTester(func(c *ui.Context) { p.view(c, a) }, 960, 640)
 	for _, option := range []playerWordOption{{wordSustain, "长音辉光"}, {wordLens, "追焦"}, {wordPrism, "棱镜"}, {wordSilk, "流绸"}, {wordDefault, "布局默认"}} {
-		if err := v.Click("播放样式"); err != nil {
+		if err := v.Click("更多选项"); err != nil {
 			t.Fatal(err)
 		}
 		if err := v.ChooseMenuItem("逐字效果", option.name); err != nil {
@@ -1137,7 +1152,10 @@ func TestPlayerMistMenuKeepsLayout(t *testing.T) {
 			p, a := testPlayer(t)
 			p.layout, a.settings.PlayerLayout = index, layout.id
 			v := ui.NewTester(func(c *ui.Context) { p.view(c, a) }, 960, 640)
-			if err := v.Click("播放样式"); err != nil {
+			if err := v.Click("更多选项"); err != nil {
+				t.Fatal(err)
+			}
+			if err := v.Click("背景效果"); err != nil {
 				t.Fatal(err)
 			}
 			mist, ok := v.Find("暮色云雾")
@@ -1148,7 +1166,10 @@ func TestPlayerMistMenuKeepsLayout(t *testing.T) {
 			if err := v.Click("暮色云雾"); err != nil {
 				t.Fatal(err)
 			}
-			if err := v.Click("播放样式"); err != nil {
+			if err := v.Click("更多选项"); err != nil {
+				t.Fatal(err)
+			}
+			if err := v.Click("播放布局"); err != nil {
 				t.Fatal(err)
 			}
 			for i, item := range playerLayouts {
@@ -1157,11 +1178,125 @@ func TestPlayerMistMenuKeepsLayout(t *testing.T) {
 					t.Fatalf("layout %s: checked=%v, present=%v", item.name, row.Checked, ok)
 				}
 			}
+			if err := v.Click("背景效果"); err != nil {
+				t.Fatal(err)
+			}
 			bg, ok := v.AccessByRole(ui.RoleMenuItemRadio, "暮色云雾")
 			saved, err := loadSettings(a.settingsPath())
 			if !ok || !bg.Checked || err != nil || saved.PlayerLayout != layout.id || playerEffectIndex(saved.PlayerEffect) != playerEffectIndex("mist") {
 				t.Fatalf("mist checked=%v, saved layout=%s background=%d err=%v", bg.Checked, saved.PlayerLayout, playerEffectIndex(saved.PlayerEffect), err)
 			}
 		})
+	}
+}
+
+func TestPlayerVolume(t *testing.T) {
+	p, a := testPlayer(t)
+	a.expanded = false
+	closed := false
+	p.close = func() { closed = true }
+	var applied float32
+	var muted bool
+	a.audioOut.setVolFn = func(v float32) error { applied = v; return nil }
+	a.audioOut.setMuteFn = func(m bool) error { muted = m; return nil }
+	a.applyObservedVolume(audioout.VolumeState{Level: 0.25}, time.Now(), false)
+	v := ui.NewTesterWith(func(c *ui.Context) { p.view(c, a) }, 800, 420, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	for _, dismiss := range []string{"toggle", "escape", "outside"} {
+		if err := v.Click("调节音量"); err != nil {
+			t.Fatal(err)
+		}
+		v.Advance(5 * time.Second)
+		slider, ok := v.Find("系统音量")
+		if !ok || slider.W < 90 || slider.X < 0 || slider.Y < 0 || p.opacity != 1 {
+			t.Fatalf("slider %v open %v", slider, p.volumeOpen)
+		}
+		switch dismiss {
+		case "toggle":
+			if !v.HasText("25%") {
+				t.Fatal(v.Texts())
+			}
+			v.Key(0, ui.KeyRight)
+			if applied <= 0.25 || p.effect != 0 {
+				t.Fatalf("right key: volume=%v effect=%v", applied, p.effect)
+			}
+			y := slider.Y + slider.H/2
+			v.Press(slider.X+10, y)
+			v.Move(slider.X+slider.W*0.75, y)
+			v.Release(slider.X+slider.W*0.75, y)
+			if applied < 0.7 || applied > 0.8 || a.audioOut.volumeDragging {
+				t.Fatalf("volume %v dragging %v", applied, a.audioOut.volumeDragging)
+			}
+			if err := v.Click("静音"); err != nil || !muted {
+				t.Fatalf("mute %v %v", muted, err)
+			}
+			if err := v.Click("取消静音"); err != nil || muted {
+				t.Fatalf("unmute %v %v", muted, err)
+			}
+			if err := v.Click("调节音量"); err != nil {
+				t.Fatal(err)
+			}
+		case "escape":
+			v.Press(slider.X+5, slider.Y+20)
+			v.Key(0, ui.KeyEscape)
+			v.Release(slider.X+5, slider.Y+20)
+			if a.audioOut.volumeDragging {
+				t.Fatal("volume is still dragging")
+			}
+		case "outside":
+			v.ClickAt(10, 10)
+		}
+		if closed || p.volumeOpen {
+			t.Fatalf("%s: closed=%v open=%v", dismiss, closed, p.volumeOpen)
+		}
+	}
+}
+
+func TestPlayerAudioOutputAndLyrics(t *testing.T) {
+	p, a := testPlayer(t)
+	a.settings.HideLyricOverlay = true
+	song := songForTrack(a.media.track)
+	var selected string
+	loads := 0
+	a.audioOut.listFn = func() ([]audioout.Device, error) {
+		loads++
+		return []audioout.Device{{ID: "builtin", Name: "扬声器", Default: true}, {ID: "headphones", Name: "耳机"}}, nil
+	}
+	a.audioOut.setFn = func(id string) error { selected = id; return nil }
+	a.audioOut.getVolFn = func() (audioout.VolumeState, error) { return audioout.VolumeState{Level: 0.42}, nil }
+	v := ui.NewTesterWith(func(c *ui.Context) { p.view(c, a) }, 960, 640, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	choose := func(path ...string) {
+		t.Helper()
+		if err := v.Click("更多选项"); err != nil {
+			t.Fatal(err)
+		}
+		if err := v.ChooseMenuItem(path...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	choose("音频输出", "耳机")
+	if selected != "headphones" || loads != 1 || a.audioOut.volume.Level != 0.42 {
+		t.Fatalf("output %q loads %d volume %v", selected, loads, a.audioOut.volume)
+	}
+	choose("歌词提前 0.5 秒")
+	if a.lyricOffset(song) != 0.5 {
+		t.Fatal("advance failed")
+	}
+	choose("重置歌词偏移 (+0.5s)")
+	if a.lyricOffset(song) != 0 {
+		t.Fatal("reset failed")
+	}
+	choose("歌词延后 0.5 秒")
+	if a.lyricOffset(song) != -0.5 {
+		t.Fatal("delay failed")
+	}
+	a.lyrics.cache[song] = lyricCacheEntry{}
+	if err := v.Click("更多选项"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := v.Find("歌词管理…"); !ok {
+		t.Fatal(v.Menu())
+	}
+	if _, ok := v.Find("歌词提前 0.5 秒"); ok {
+		t.Fatal("offset available without lyrics")
 	}
 }

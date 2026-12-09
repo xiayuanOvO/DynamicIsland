@@ -643,28 +643,32 @@ func panelCardSurface(c *ui.Context, progress, previewWidth, height float32) ui.
 	return ui.Box(c).Size(previewWidth+(panelBodyWidth-previewWidth)*progress, height).Shrink(0).Clip()
 }
 
+func (a *island) lyricMenu(m *ui.Menu, showOffset bool) {
+	if showOffset {
+		song := songForTrack(a.media.track)
+		offset := a.lyricOffset(song)
+		if m.Item("歌词提前 0.5 秒").Disabled(offset >= lyricOffsetMax).Chosen() {
+			a.setLyricOffset(song, offset+lyricOffsetStep)
+		}
+		if m.Item("歌词延后 0.5 秒").Disabled(offset <= -lyricOffsetMax).Chosen() {
+			a.setLyricOffset(song, offset-lyricOffsetStep)
+		}
+		if offset != 0 && m.Item("重置歌词偏移 ("+formatLyricOffset(offset)+")").Chosen() {
+			a.setLyricOffset(song, 0)
+		}
+	}
+	if m.Item("歌词管理…").Chosen() {
+		if a.win != nil {
+			a.win.Update(a.openLyricManager)
+		} else {
+			a.openLyricManager()
+		}
+	}
+}
+
 func (a *island) menu(m *ui.Menu) {
 	if a.mode() == islandModePlayback {
-		if a.usesPlaybackLyrics() {
-			song := songForTrack(a.media.track)
-			offset := a.lyricOffset(song)
-			if m.Item("歌词提前 0.5 秒").Disabled(offset >= lyricOffsetMax).Chosen() {
-				a.setLyricOffset(song, offset+lyricOffsetStep)
-			}
-			if m.Item("歌词延后 0.5 秒").Disabled(offset <= -lyricOffsetMax).Chosen() {
-				a.setLyricOffset(song, offset-lyricOffsetStep)
-			}
-			if offset != 0 && m.Item("重置歌词偏移 ("+formatLyricOffset(offset)+")").Chosen() {
-				a.setLyricOffset(song, 0)
-			}
-		}
-		if m.Item("歌词管理…").Chosen() {
-			if a.win != nil {
-				a.win.Update(a.openLyricManager)
-			} else {
-				a.openLyricManager()
-			}
-		}
+		a.lyricMenu(m, a.usesPlaybackLyrics())
 		m.Separator()
 	}
 	if m.Item("回到屏幕顶部").Chosen() {
