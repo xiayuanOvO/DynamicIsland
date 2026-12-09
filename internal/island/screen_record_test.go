@@ -413,7 +413,7 @@ func TestRecordOverlayHitRectAndCursorReleaseAfterSelection(t *testing.T) {
 	}
 }
 
-func TestScreenRecordRemembersScopeAndSelection(t *testing.T) {
+func TestScreenRecordRemembersScopeOnly(t *testing.T) {
 	statePath := filepath.Join(t.TempDir(), "state.json")
 	display := mygo.Display{
 		ID:       1,
@@ -462,79 +462,35 @@ func TestScreenRecordRemembersScopeAndSelection(t *testing.T) {
 	}
 	a.cancelScreenRecordPrepare()
 
-	// Reopening after reloading persisted settings restores area scope and the last selection.
 	loaded, err := loadSettings(a.settingsPath())
 	if err != nil {
-		t.Fatalf("loadSettings: %v", err)
+		t.Fatal(err)
 	}
-	if loaded.RecordScope != recordScopeArea || loaded.RecordArea != want {
-		t.Fatalf("persisted record settings = (scope=%d, area=%+v), want (area, %+v)", loaded.RecordScope, loaded.RecordArea, want)
-	}
-
 	b := newIsland(display, loaded)
 	b.triggerScreenRecord()
-	if b.recording.scope != recordScopeArea || b.recording.selection != want {
-		t.Fatalf("expected restored area scope and selection %+v, got scope=%v sel=%+v", want, b.recording.scope, b.recording.selection)
-	}
-	if !b.canStartRecording() {
-		t.Fatal("expected restored selection to be immediately recordable")
+	if b.recording.scope != recordScopeArea || b.recording.selection.Valid() || b.canStartRecording() {
+		t.Fatalf("reopening should restore only the mode: scope=%v selection=%+v", b.recording.scope, b.recording.selection)
 	}
 
-	// Resizing the restored selection by dragging its right edge updates and persists it.
-	viewB := ui.NewTester(b.recordPrepareView, 1280, 800)
-	viewB.Press(520, 260)
-	viewB.Move(600, 260)
-	viewB.Release(600, 260)
-	resized := screenrec.Rect{X: 200, Y: 150, Width: 400, Height: 240}
-	if b.recording.selection != resized {
-		t.Fatalf("expected resized selection %+v, got %+v", resized, b.recording.selection)
+	toolbarB := ui.NewTester(b.recordToolbarView, 446, 50)
+	for _, buttons := range [][]string{{"范围"}, {"全屏", "范围"}} {
+		b.recording.selection = want
+		for _, button := range buttons {
+			if err := toolbarB.Click(button); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if b.recording.scope != recordScopeArea || b.recording.selection.Valid() || b.canStartRecording() {
+			t.Fatalf("after %v, expected a fresh area selection, got %+v", buttons, b.recording.selection)
+		}
 	}
-
-	// Left-dragging outside the restored selection draws a fresh selection and persists it.
-	viewB.Press(700, 420)
-	viewB.Move(940, 600)
-	viewB.Release(940, 600)
-	redrawn := screenrec.Rect{X: 700, Y: 420, Width: 240, Height: 180}
-	if b.recording.selection != redrawn {
-		t.Fatalf("expected redrawn selection %+v, got %+v", redrawn, b.recording.selection)
-	}
-	loaded, err = loadSettings(b.settingsPath())
-	if err != nil {
-		t.Fatalf("loadSettings after redraw: %v", err)
-	}
-	if loaded.RecordArea != redrawn {
-		t.Fatalf("expected persisted redrawn area %+v, got %+v", redrawn, loaded.RecordArea)
-	}
-
-	// Switching to a smaller display clamps the remembered selection inside the display bounds.
-	smallDisplay := mygo.Display{
-		ID:       2,
-		Bounds:   mygo.Rectangle{X: 0, Y: 0, Width: 800, Height: 500},
-		WorkArea: mygo.Rectangle{X: 0, Y: 28, Width: 800, Height: 472},
-	}
-	c := newIsland(smallDisplay, loaded)
-	c.triggerScreenRecord()
-	wantClamped := screenrec.Rect{X: 560, Y: 320, Width: 240, Height: 180}
-	if c.recording.selection != wantClamped {
-		t.Fatalf("expected clamped selection %+v on smaller display, got %+v", wantClamped, c.recording.selection)
-	}
-
-	// Switching back to fullscreen persists fullscreen for next open.
-	toolbarC := ui.NewTester(c.recordToolbarView, 446, 50)
-	if err := toolbarC.Click("全屏"); err != nil {
+	if err := toolbarB.Click("全屏"); err != nil {
 		t.Fatal(err)
 	}
-	c.cancelScreenRecordPrepare()
-	c.triggerScreenRecord()
-	if c.recording.scope != recordScopeFull {
-		t.Fatalf("expected fullscreen remembered after switching back, got %v", c.recording.scope)
-	}
-	// Switching back to area restores the saved area again.
-	if err := toolbarC.Click("范围"); err != nil {
-		t.Fatal(err)
-	}
-	if c.recording.selection != wantClamped {
-		t.Fatalf("expected saved area %+v restored when switching to area, got %+v", wantClamped, c.recording.selection)
+	b.cancelScreenRecordPrepare()
+	b.triggerScreenRecord()
+	if b.recording.scope != recordScopeFull {
+		t.Fatal("expected fullscreen mode to be remembered")
 	}
 }
 
@@ -655,7 +611,7 @@ func TestRecordWindowSnap(t *testing.T) {
 	r := &a.recording
 	view := ui.NewTester(a.recordPrepareView, 1280, 800)
 	view.Move(300, 250)
-	if r.hoverWindow != front || r.selection.Valid() || a.canStartRecording() || a.settings.RecordArea.Valid() {
+	if r.hoverWindow != front || r.selection.Valid() || a.canStartRecording() {
 		t.Fatalf("hover must only preview the top window, got %+v, selected %+v", r.hoverWindow, r.selection)
 	}
 	view.Move(600, 250)
@@ -668,7 +624,7 @@ func TestRecordWindowSnap(t *testing.T) {
 	}
 	view.Press(300, 250)
 	view.Release(302, 251)
-	if r.selection != front || a.settings.RecordArea != front || !a.canStartRecording() || r.hoverWindow.Valid() {
+	if r.selection != front || !a.canStartRecording() || r.hoverWindow.Valid() {
 		t.Fatalf("click did not commit front window: %+v", r.selection)
 	}
 	view.Press(600, 300)
@@ -683,23 +639,37 @@ func TestRecordWindowSnap(t *testing.T) {
 	if r.selection.X != 220 || r.selection.Y != 180 {
 		t.Fatalf("snapped selection could not move: %+v", r.selection)
 	}
+	fixed := r.selection
 	view.Move(800, 500)
-	if r.hoverWindow != back || r.selection.Width != 450 {
-		t.Fatalf("preview outside existing selection: hover %+v selection %+v", r.hoverWindow, r.selection)
+	if r.hoverWindow.Valid() || r.selection != fixed {
+		t.Fatalf("moving outside fixed selection restored preview: %+v", r.hoverWindow)
 	}
 	view.Press(800, 500)
+	if r.hoverWindow.Valid() {
+		t.Fatal("press outside fixed selection restored preview")
+	}
 	view.Release(800, 500)
-	if r.selection != back {
-		t.Fatalf("could not select another window: %+v", r.selection)
+	if r.selection != fixed {
+		t.Fatalf("outside click replaced fixed selection: %+v", r.selection)
 	}
 	view.PressButton(1, 300, 250)
 	view.Release(300, 250)
 	if r.selection.Valid() || a.canStartRecording() {
 		t.Fatal("right-click did not clear snapped selection")
 	}
+	if r.hoverWindow != front {
+		t.Fatal("clearing the selection did not restore snapping")
+	}
 	view.Press(300, 250)
 	view.Move(450, 350)
+	if r.hoverWindow.Valid() {
+		t.Fatal("window preview remained during free drag")
+	}
 	view.Release(450, 350)
+	view.Move(800, 500)
+	if r.hoverWindow.Valid() {
+		t.Fatal("window preview returned after free drag")
+	}
 	if r.selection != (screenrec.Rect{X: 300, Y: 250, Width: 150, Height: 100}) {
 		t.Fatalf("window snap intercepted free drag: %+v", r.selection)
 	}
