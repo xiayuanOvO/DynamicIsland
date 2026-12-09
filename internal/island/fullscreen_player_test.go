@@ -351,7 +351,7 @@ func TestPlayerLayouts(t *testing.T) {
 			v.Key(0, ui.KeyL)
 		}
 		saved, err := loadSettings(a.settingsPath())
-		if err != nil || saved.PlayerLayout != playerLayouts[(i+1)%len(playerLayouts)].id || p.effect != saved.playerBackground() {
+		if err != nil || saved.PlayerLayout != playerLayouts[(i+1)%len(playerLayouts)].id || p.effect != playerEffectIndex(saved.PlayerEffect) {
 			t.Fatalf("layout save %q %v", saved.PlayerLayout, err)
 		}
 	}
@@ -632,6 +632,7 @@ func TestPlayerStyleMenu(t *testing.T) {
 			t.Fatalf("menu lost while choosing: %v", v.Menu())
 		}
 		v.Wheel(10, 10, 0, 40)
+		v.Key(0, ui.KeyL)
 		switch dismiss {
 		case "escape":
 			v.Key(0, ui.KeyEscape)
@@ -646,15 +647,19 @@ func TestPlayerStyleMenu(t *testing.T) {
 	}
 }
 
-func TestPlayerFocusPreferences(t *testing.T) {
+func TestPlayerLayoutKeepsBackground(t *testing.T) {
 	p, a := testPlayer(t)
 	v := ui.NewTesterWith(func(c *ui.Context) { p.view(c, a) }, 800, 560, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	for _, step := range []struct{ choice, layout, effect string }{
 		{"极光流光", "split", "aurora"},
-		{"聚焦歌词", "focus", "mist"},
+		{"聚焦歌词", "focus", "aurora"},
 		{"星云脉冲", "focus", "nebula"},
-		{"分栏歌词", "split", "aurora"},
+		{"分栏歌词", "split", "nebula"},
+		{"纯歌词", "lyrics", "nebula"},
+		{"居中经典", "center", "nebula"},
 		{"聚焦歌词", "focus", "nebula"},
+		{"暮色云雾", "focus", "mist"},
+		{"分栏歌词", "split", "mist"},
 	} {
 		if err := v.Click("播放样式"); err != nil {
 			t.Fatal(err)
@@ -663,8 +668,25 @@ func TestPlayerFocusPreferences(t *testing.T) {
 			t.Fatal(err)
 		}
 		saved, err := loadSettings(a.settingsPath())
-		if err != nil || playerLayouts[playerLayoutIndex(saved.PlayerLayout)].id != step.layout || saved.playerBackground() != p.effect || playerEffects[p.effect].id != step.effect {
+		if err != nil || playerLayouts[playerLayoutIndex(saved.PlayerLayout)].id != step.layout || saved.PlayerEffect != step.effect || playerEffects[p.effect].id != step.effect {
 			t.Fatalf("after %s: layout=%s background=%s err=%v", step.choice, saved.PlayerLayout, playerEffects[p.effect].id, err)
+		}
+	}
+}
+
+func TestPlayerLegacyFocusBackground(t *testing.T) {
+	_, a := testPlayer(t)
+	for _, tc := range []struct{ data, want string }{
+		{`{"playerLayout":"focus","playerEffect":"metal","playerFocusEffect":"nebula"}`, "nebula"},
+		{`{"playerLayout":"split","playerEffect":"metal","playerFocusEffect":"nebula"}`, "metal"},
+		{`{"playerLayout":"focus","playerEffect":"aurora"}`, "aurora"},
+	} {
+		if err := os.WriteFile(a.settingsPath(), []byte(tc.data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := loadSettings(a.settingsPath())
+		if err != nil || saved.PlayerEffect != tc.want || saved.PlayerFocusEffect != "" {
+			t.Fatalf("%s: shared=%q legacy=%q err=%v", tc.data, saved.PlayerEffect, saved.PlayerFocusEffect, err)
 		}
 	}
 }
@@ -991,5 +1013,40 @@ func TestSustainDisplayFrames(t *testing.T) {
 		if v.FramePending() != tc.animate {
 			t.Fatalf("position %v playing=%v: display frame pending=%v", l.pos, l.playing, v.FramePending())
 		}
+	}
+}
+
+func TestPlayerMistMenuKeepsLayout(t *testing.T) {
+	for index, layout := range playerLayouts {
+		t.Run(layout.id, func(t *testing.T) {
+			p, a := testPlayer(t)
+			p.layout, a.settings.PlayerLayout = index, layout.id
+			v := ui.NewTester(func(c *ui.Context) { p.view(c, a) }, 960, 640)
+			if err := v.Click("播放样式"); err != nil {
+				t.Fatal(err)
+			}
+			mist, ok := v.Find("暮色云雾")
+			if !ok {
+				t.Fatal("missing background choice")
+			}
+			v.Move(mist.X+10, mist.Y+10)
+			if err := v.Click("暮色云雾"); err != nil {
+				t.Fatal(err)
+			}
+			if err := v.Click("播放样式"); err != nil {
+				t.Fatal(err)
+			}
+			for i, item := range playerLayouts {
+				row, ok := v.AccessByRole(ui.RoleMenuItemRadio, item.name)
+				if !ok || row.Checked != (i == index) {
+					t.Fatalf("layout %s: checked=%v, present=%v", item.name, row.Checked, ok)
+				}
+			}
+			bg, ok := v.AccessByRole(ui.RoleMenuItemRadio, "暮色云雾")
+			saved, err := loadSettings(a.settingsPath())
+			if !ok || !bg.Checked || err != nil || saved.PlayerLayout != layout.id || playerEffectIndex(saved.PlayerEffect) != playerEffectIndex("mist") {
+				t.Fatalf("mist checked=%v, saved layout=%s background=%d err=%v", bg.Checked, saved.PlayerLayout, playerEffectIndex(saved.PlayerEffect), err)
+			}
+		})
 	}
 }

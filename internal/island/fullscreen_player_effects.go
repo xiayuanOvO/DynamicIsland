@@ -50,17 +50,6 @@ func playerEffectIndex(id string) int {
 	return 0
 }
 
-// The single-line layout starts with mist without replacing the other layouts' background.
-func (s appSettings) playerBackground() int {
-	if s.PlayerLayout == "focus" {
-		if s.PlayerFocusEffect == "" {
-			return playerEffectIndex("mist")
-		}
-		return playerEffectIndex(s.PlayerFocusEffect)
-	}
-	return playerEffectIndex(s.PlayerEffect)
-}
-
 type playerEnergy struct {
 	low, mid, high, pulse float32
 	swell                 float32

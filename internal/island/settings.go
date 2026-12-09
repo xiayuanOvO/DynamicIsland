@@ -166,11 +166,14 @@ func loadSettings(path string) (appSettings, error) {
 	if settings.PlayerLayout != "" {
 		settings.PlayerLayout = playerLayouts[playerLayoutIndex(settings.PlayerLayout)].id
 	}
+	// Older versions saved a separate background for the focus layout.
+	// Import its explicit choice only if that was the last active layout.
+	if settings.PlayerLayout == "focus" && settings.PlayerFocusEffect != "" {
+		settings.PlayerEffect = settings.PlayerFocusEffect
+	}
+	settings.PlayerFocusEffect = ""
 	if settings.PlayerEffect != "" {
 		settings.PlayerEffect = playerEffects[playerEffectIndex(settings.PlayerEffect)].id
-	}
-	if settings.PlayerFocusEffect != "" {
-		settings.PlayerFocusEffect = playerEffects[playerEffectIndex(settings.PlayerFocusEffect)].id
 	}
 	if !slices.ContainsFunc(playerWordEffects, func(e playerWordOption) bool { return e.id == settings.PlayerWordEffect }) {
 		settings.PlayerWordEffect = wordDefault

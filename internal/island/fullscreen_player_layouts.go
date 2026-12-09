@@ -40,10 +40,6 @@ func (p *fullscreenPlayer) selectLayout(a *island, index int, now time.Time) {
 	p.layout = index
 	p.lastInput = now
 	a.settings.PlayerLayout = playerLayouts[p.layout].id
-	if effect := a.settings.playerBackground(); effect != p.effect {
-		p.effect = effect
-		p.scene.switched = now
-	}
 	a.settingsSaveAt = now
 	a.saveSettings()
 }

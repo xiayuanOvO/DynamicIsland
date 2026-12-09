@@ -49,7 +49,7 @@ func (a *island) openPlayer() {
 		return
 	}
 	b := mygo.Screen.DisplayMatching(a.win.Bounds()).Bounds
-	p := &fullscreenPlayer{layout: playerLayoutIndex(a.settings.PlayerLayout), effect: a.settings.playerBackground(), opacity: 1}
+	p := &fullscreenPlayer{layout: playerLayoutIndex(a.settings.PlayerLayout), effect: playerEffectIndex(a.settings.PlayerEffect), opacity: 1}
 	a.player = p
 	a.setExpanded(false)
 	a.syncFullscreenVisibility()
@@ -96,11 +96,7 @@ func (p *fullscreenPlayer) selectEffect(a *island, index int, now time.Time) {
 	p.effect = index
 	p.lastInput = now
 	p.scene.switched = now
-	if playerLayouts[p.layout].id == "focus" {
-		a.settings.PlayerFocusEffect = playerEffects[index].id
-	} else {
-		a.settings.PlayerEffect = playerEffects[index].id
-	}
+	a.settings.PlayerEffect = playerEffects[index].id
 	a.settingsSaveAt = now
 	a.saveSettings()
 }
@@ -171,7 +167,7 @@ func (p *fullscreenPlayer) view(c *ui.Context, a *island) {
 		p.lastInput = now
 		a.requestMedia(nowplaying.Command{Action: nowplaying.Toggle, Source: track.Source})
 	}
-	if c.Shortcut(0, ui.KeyL) {
+	if !p.stylesOpen && c.Shortcut(0, ui.KeyL) {
 		p.selectLayout(a, (p.layout+1)%len(playerLayouts), now)
 	}
 	dt := min(now.Sub(p.lastFrame), 200*time.Millisecond)
