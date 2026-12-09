@@ -4,8 +4,6 @@ import (
 	"math"
 	"os"
 
-	"dynamicisland/internal/screenrec"
-
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
 	"github.com/egoist/mygo"
@@ -70,19 +68,24 @@ func foregroundFullscreen() bool {
 	return false
 }
 
-func recordWindowTargets(display mygo.Display) []screenrec.Rect {
-	var targets []screenrec.Rect
-	for bounds := range macWindowBounds(0) {
+func recordWindowTargets(display mygo.Display) []recordWindowTarget {
+	var targets []recordWindowTarget
+	canInspect := axTrusted != nil && axTrusted()
+	for bounds, pid := range macWindowBounds(0) {
 		if rect := recordWindowRect(bounds, display.Bounds, display.Bounds); rect.Valid() {
-			targets = append(targets, rect)
+			target := recordWindowTarget{bounds: rect}
+			if canInspect {
+				target.regions = macRecordRegions(pid, display.Bounds)
+			}
+			targets = append(targets, target)
 		}
 	}
 	return targets
 }
 
 // A zero PID includes all other apps, in front-to-back order.
-func macWindowBounds(pid int) func(func(mygo.Rectangle) bool) {
-	return func(yield func(mygo.Rectangle) bool) {
+func macWindowBounds(pid int) func(func(mygo.Rectangle, int) bool) {
+	return func(yield func(mygo.Rectangle, int) bool) {
 		if copyOnscreenWindows == nil {
 			return
 		}
@@ -108,7 +111,7 @@ func macWindowBounds(pid int) func(func(mygo.Rectangle) bool) {
 				X: int(math.Round(rect.X)), Y: int(math.Round(rect.Y)),
 				Width: int(math.Round(rect.Width)), Height: int(math.Round(rect.Height)),
 			}
-			if !yield(bounds) {
+			if !yield(bounds, owner) {
 				return
 			}
 		}

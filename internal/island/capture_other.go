@@ -2,11 +2,8 @@
 
 package island
 
-import (
-	"dynamicisland/internal/screenrec"
-	"github.com/egoist/mygo"
-)
+import "github.com/egoist/mygo"
 
 func excludeWindowFromCapture(*mygo.Window) {}
 
-func recordWindowTargets(mygo.Display) []screenrec.Rect { return nil }
+func recordWindowTargets(mygo.Display) []recordWindowTarget { return nil }

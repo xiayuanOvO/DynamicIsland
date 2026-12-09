@@ -1,6 +1,7 @@
 package island
 
 import (
+	"bytes"
 	"context"
 	"path/filepath"
 	"testing"
@@ -606,7 +607,7 @@ func TestRecordWindowSnap(t *testing.T) {
 	a := island{recording: screenRecordComponent{
 		phase: recordPhasePrepare, scope: recordScopeArea,
 		display:       mygo.Display{Bounds: mygo.Rectangle{Width: 1280, Height: 800}},
-		windowTargets: []screenrec.Rect{front, back},
+		windowTargets: []recordWindowTarget{{bounds: front}, {bounds: back}},
 	}}
 	r := &a.recording
 	view := ui.NewTester(a.recordPrepareView, 1280, 800)
@@ -672,5 +673,106 @@ func TestRecordWindowSnap(t *testing.T) {
 	}
 	if r.selection != (screenrec.Rect{X: 300, Y: 250, Width: 150, Height: 100}) {
 		t.Fatalf("window snap intercepted free drag: %+v", r.selection)
+	}
+}
+
+func TestRecordSelectionAppearance(t *testing.T) {
+	area := screenrec.Rect{X: 64, Y: 68, Width: 248, Height: 132}
+	a := island{recording: screenRecordComponent{
+		scope: recordScopeArea, phase: recordPhasePrepare, hoverWindow: area,
+		display: mygo.Display{Bounds: mygo.Rectangle{Width: 400, Height: 260}},
+	}}
+	view := ui.NewTester(a.recordPrepareView, 400, 260)
+	img := view.Image()
+	if !view.HasText("248 × 132") {
+		t.Fatalf("preview missing dimensions: %v", view.Texts())
+	}
+	outside, inside, edge := img.RGBAAt(12, 12), img.RGBAAt(100, 90), img.RGBAAt(108, 68)
+	if outside.A < 70 || inside.A > 5 || edge.B < 220 || edge.R > 100 {
+		t.Fatalf("unexpected mask or border: outside=%v inside=%v edge=%v", outside, inside, edge)
+	}
+	preview := bytes.Clone(img.Pix)
+	r := &a.recording
+	r.hoverWindow = screenrec.Rect{}
+	r.dragging, r.dragMode = true, recordDragNew
+	r.dragStartX, r.dragStartY, r.dragEndX, r.dragEndY = 64, 68, 312, 200
+	view.Frame()
+	if !bytes.Equal(preview, view.Image().Pix) {
+		t.Fatal("manual drag and hover preview differ")
+	}
+	r.dragging = false
+	r.selection = area
+	view.Frame()
+	if !bytes.Equal(preview, view.Image().Pix) {
+		t.Fatal("fixed selection and hover preview differ")
+	}
+}
+
+func TestRecordRegionAt(t *testing.T) {
+	window := screenrec.Rect{X: 100, Y: 50, Width: 900, Height: 700}
+	content := screenrec.Rect{X: 100, Y: 100, Width: 900, Height: 650}
+	sidebar := screenrec.Rect{X: 100, Y: 100, Width: 220, Height: 650}
+	regions := []screenrec.Rect{
+		{X: 102, Y: 52, Width: 896, Height: 696},
+		{X: 100, Y: 100, Width: 110, Height: 30},
+		{X: 115, Y: 110, Width: 32, Height: 54},
+		{X: 70, Y: 100, Width: 250, Height: 800}, content,
+	}
+	for _, tt := range []struct {
+		x, y float32
+		want screenrec.Rect
+	}{
+		{120, 120, sidebar}, {360, 180, content}, {300, 75, window},
+	} {
+		if got := recordRegionAt(window, regions, tt.x, tt.y); got != tt.want {
+			t.Errorf("at %v,%v got %+v, want %+v", tt.x, tt.y, got, tt.want)
+		}
+	}
+}
+
+func TestRecordRegionPreviewAndCommit(t *testing.T) {
+	window := screenrec.Rect{X: 20, Y: 20, Width: 600, Height: 400}
+	sidebar := screenrec.Rect{X: 20, Y: 64, Width: 160, Height: 356}
+	updates := make(chan func(), 2)
+	a := island{recording: screenRecordComponent{
+		scope: recordScopeArea, phase: recordPhasePrepare,
+		display:  mygo.Display{Bounds: mygo.Rectangle{Width: 720, Height: 480}},
+		dispatch: func(fn func()) { updates <- fn },
+		windowTargets: []recordWindowTarget{
+			{bounds: window, regions: func(x, y int) []screenrec.Rect { return []screenrec.Rect{sidebar} }},
+			{bounds: window, regions: func(x, y int) []screenrec.Rect { t.Error("queried obscured window"); return nil }},
+		},
+	}}
+	r := &a.recording
+	defer r.stopSnap()
+	next := func() func() {
+		t.Helper()
+		select {
+		case apply := <-updates:
+			return apply
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for region lookup")
+			return nil
+		}
+	}
+	view := ui.NewTester(a.recordPrepareView, 720, 480)
+	view.Move(80, 130)
+	if r.hoverWindow != window {
+		t.Fatal("expected immediate full window preview")
+	}
+	next()()
+	if r.hoverWindow != sidebar || a.canStartRecording() {
+		t.Fatalf("wrong refined preview: %+v", r.hoverWindow)
+	}
+	view.Move(90, 135)
+	if r.hoverWindow != sidebar {
+		t.Fatal("moving within the sidebar flashed the entire window")
+	}
+	late := next()
+	view.Press(90, 135)
+	view.Release(90, 135)
+	late()
+	if r.selection != sidebar || r.hoverWindow.Valid() || !a.canStartRecording() {
+		t.Fatalf("click lost preview or late result restored it: %+v / %+v", r.selection, r.hoverWindow)
 	}
 }

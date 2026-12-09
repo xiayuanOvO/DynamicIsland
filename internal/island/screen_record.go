@@ -48,6 +48,11 @@ const (
 	recordDragSE
 )
 
+type recordWindowTarget struct {
+	bounds  screenrec.Rect
+	regions func(x, y int) []screenrec.Rect
+}
+
 type screenRecordComponent struct {
 	phase screenRecordPhase
 
@@ -76,7 +81,9 @@ type screenRecordComponent struct {
 	dragEndX      float32
 	dragEndY      float32
 	selection     screenrec.Rect
-	windowTargets []screenrec.Rect
+	windowTargets []recordWindowTarget
+	hoverRoot     *recordWindowTarget
+	snapTimer     *time.Timer
 	hoverWindow   screenrec.Rect
 
 	audioSources []screenrec.AudioSource
@@ -343,7 +350,16 @@ func (a *island) persistRecordSettings() {
 	a.saveSettings()
 }
 
+func (r *screenRecordComponent) stopSnap() {
+	if r.snapTimer != nil {
+		r.snapTimer.Stop()
+		r.snapTimer = nil
+	}
+}
+
 func (r *screenRecordComponent) clearSelection() {
+	r.stopSnap()
+	r.hoverRoot = nil
 	r.dragging = false
 	r.dragMode = recordDragNone
 	r.hoverMode = recordDragNone
@@ -372,21 +388,73 @@ func recordWindowRect(window, monitor, display mygo.Rectangle) screenrec.Rect {
 		Height: (bottom*display.Height+monitor.Height/2)/monitor.Height - y}
 }
 
-func (r *screenRecordComponent) previewRecordWindows() {
+func (a *island) previewRecordWindows() {
+	r := &a.recording
 	r.windowTargets = recordWindowTargets(r.display)
 	cursor := mygo.Screen.CursorScreenPoint()
-	r.hoverWindow = r.snapTarget(float32(cursor.X-r.display.Bounds.X), float32(cursor.Y-r.display.Bounds.Y))
+	r.hoverWindow = a.snapTarget(float32(cursor.X-r.display.Bounds.X), float32(cursor.Y-r.display.Bounds.Y), true)
 }
 
-func (r *screenRecordComponent) snapTarget(x, y float32) screenrec.Rect {
+func containsRecordPoint(w screenrec.Rect, x, y float32) bool {
+	return x >= float32(w.X) && x < float32(w.X+w.Width) && y >= float32(w.Y) && y < float32(w.Y+w.Height)
+}
+
+func recordRegionAt(window screenrec.Rect, regions []screenrec.Rect, x, y float32) screenrec.Rect {
+	best := window
+	for _, region := range regions {
+		left, top := max(window.X, region.X), max(window.Y, region.Y)
+		right := min(window.X+window.Width, region.X+region.Width)
+		bottom := min(window.Y+window.Height, region.Y+region.Height)
+		part := screenrec.Rect{X: left, Y: top, Width: right - left, Height: bottom - top}
+		// Skip individual buttons, text lines and near-duplicates of the window.
+		if part.Width < 80 || part.Height < 48 || (window.Width-part.Width < 16 && window.Height-part.Height < 16) {
+			continue
+		}
+		if containsRecordPoint(part, x, y) && part.Width*part.Height < best.Width*best.Height {
+			best = part
+		}
+	}
+	return best
+}
+
+func (a *island) snapTarget(x, y float32, refine bool) screenrec.Rect {
+	r := &a.recording
+	r.stopSnap()
 	if r.selection.Valid() {
 		return screenrec.Rect{}
 	}
-	for _, w := range r.windowTargets {
-		if x >= float32(w.X) && x < float32(w.X+w.Width) && y >= float32(w.Y) && y < float32(w.Y+w.Height) {
-			return w
+	for i := range r.windowTargets {
+		w := &r.windowTargets[i]
+		if !containsRecordPoint(w.bounds, x, y) {
+			continue
 		}
+		preview := w.bounds
+		if r.hoverRoot == w && containsRecordPoint(r.hoverWindow, x, y) {
+			preview = r.hoverWindow
+		}
+		r.hoverRoot = w
+		// Only inspect the front window after the pointer settles. A press
+		// commits the visible preview without waiting for an accessibility call.
+		if refine && w.regions != nil {
+			var timer *time.Timer
+			timer = time.AfterFunc(150*time.Millisecond, func() {
+				part := recordRegionAt(w.bounds, w.regions(int(x), int(y)), x, y)
+				a.dispatchRecordUI(func() {
+					if r.snapTimer != timer {
+						return
+					}
+					r.snapTimer = nil
+					r.hoverWindow = part
+					if r.overlayWin != nil {
+						r.overlayWin.Invalidate()
+					}
+				})
+			})
+			r.snapTimer = timer
+		}
+		return preview
 	}
+	r.hoverRoot = nil
 	return screenrec.Rect{}
 }
 
@@ -407,7 +475,7 @@ func (a *island) openScreenRecordPrepare() {
 	}
 	a.closeRecordOverlay()
 	if r.scope == recordScopeArea {
-		r.previewRecordWindows()
+		a.previewRecordWindows()
 	}
 	b := r.display.Bounds
 	overlayBounds := mygo.Rectangle{
@@ -429,6 +497,7 @@ func (a *island) openScreenRecordPrepare() {
 	configureFloatingWindow(r.overlayWin)
 	allowWindowOverMenuBar(r.overlayWin, overlayBounds)
 	r.overlayWin.OnClosed(func() {
+		r.stopSnap()
 		r.overlayWin = nil
 		a.unregisterRecordPrepareHotkeys()
 		a.closeRecordToolbar()
@@ -532,7 +601,7 @@ func (a *island) handleRecordPrepareRightClick(x, y float32) {
 	}
 	if r.scope == recordScopeArea && (r.selection.Valid() || r.dragging) {
 		r.clearSelection()
-		r.hoverWindow = r.snapTarget(x, y)
+		r.hoverWindow = a.snapTarget(x, y, true)
 		if r.toolbarWin != nil {
 			r.toolbarWin.Invalidate()
 		}
@@ -542,6 +611,7 @@ func (a *island) handleRecordPrepareRightClick(x, y float32) {
 }
 
 func (a *island) closeRecordOverlay() {
+	a.recording.stopSnap()
 	a.unregisterRecordPrepareHotkeys()
 	a.closeRecordToolbar()
 	if a.recording.overlayWin != nil {
@@ -690,7 +760,7 @@ func (a *island) recordPrepareView(c *ui.Context) {
 					return false
 				}
 				mode := hitTestSelectionEdge(r.selection, x, y)
-				r.hoverWindow = r.snapTarget(x, y)
+				r.hoverWindow = a.snapTarget(x, y, false)
 				r.dragging = true
 				r.dragMode = mode
 				r.hoverMode = mode
@@ -702,7 +772,7 @@ func (a *island) recordPrepareView(c *ui.Context) {
 			case ui.InputPointerMove:
 				if !r.dragging {
 					mode := hitTestSelectionEdge(r.selection, x, y)
-					target := r.snapTarget(x, y)
+					target := a.snapTarget(x, y, true)
 					if mode != r.hoverMode || target != r.hoverWindow {
 						r.hoverWindow = target
 						r.hoverMode = mode
@@ -787,21 +857,20 @@ func (a *island) recordPrepareView(c *ui.Context) {
 			// an existing selection immediately starts a new selection.
 			hitRect := recordOverlayHitRect(r.scope, r.dragging, sel, bounds)
 			p.Fill(hitRect, ui.RGBA(0, 0, 0, 0.005), 0)
-			if w := r.hoverWindow; w.Valid() {
-				frame := ui.Rect{X: float32(w.X), Y: float32(w.Y), W: float32(w.Width), H: float32(w.Height)}
-				p.Fill(frame, c.Theme().Accent.Alpha(0.10), 0)
-				p.Stroke(frame, c.Theme().Accent, 0, 2)
-			}
 			if !sel.Valid() {
 				return
 			}
 			rect := ui.Rect{X: float32(sel.X), Y: float32(sel.Y), W: float32(sel.Width), H: float32(sel.Height)}
+			shade := ui.RGBA(5, 12, 24, 0.38)
+			p.Fill(ui.Rect{W: bounds.W, H: rect.Y}, shade, 0)
+			p.Fill(ui.Rect{Y: rect.Y + rect.H, W: bounds.W, H: bounds.H - rect.Y - rect.H}, shade, 0)
+			p.Fill(ui.Rect{Y: rect.Y, W: rect.X, H: rect.H}, shade, 0)
+			p.Fill(ui.Rect{X: rect.X + rect.W, Y: rect.Y, W: bounds.W - rect.X - rect.W, H: rect.H}, shade, 0)
+			accent := ui.RGB(32, 174, 255)
 			outer := ui.Rect{X: rect.X - 1, Y: rect.Y - 1, W: rect.W + 2, H: rect.H + 2}
-			p.Stroke(outer, ui.RGBA(0, 0, 0, 0.55), 0, 1)
-			p.Stroke(rect, ui.RGB(255, 255, 255), 0, 2)
-			if !r.isDraggingNewSelection(int(bounds.W), int(bounds.H)) {
-				drawSelectionHandles(p, rect)
-			}
+			p.Stroke(outer, ui.RGBA(2, 24, 49, 0.85), 0, 4)
+			p.Stroke(rect, accent, 0, 2)
+			drawSelectionHandles(p, rect, accent)
 		})
 		canvas.HandleInput(func(ev ui.InputEvent) bool {
 			return handlePointer(ev, 0, 0)
@@ -852,11 +921,11 @@ func (a *island) recordPrepareView(c *ui.Context) {
 				if badgeY < 8 {
 					badgeY = float32(sel.Y + 8)
 				}
-				badgeX := float32(sel.X)
+				badgeX := float32(min(sel.X, max(0, r.display.Bounds.Width-100)))
 				ui.Box(c.Key("record-size-badge")).Absolute().Left(badgeX).Top(badgeY).
-					Padding(3, 8).Radius(6).Background(ui.RGBA(18, 20, 24, 0.82)).Children(func() {
+					Padding(4, 8).Radius(6).Background(ui.RGBA(5, 27, 51, 0.94)).Children(func() {
 					ui.Text(c, fmt.Sprintf("%d × %d", sel.Width, sel.Height)).
-						FontSize(11).TextColor(ui.RGB(245, 247, 250)).SingleLine()
+						FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(ui.RGB(245, 250, 255)).SingleLine()
 				})
 			}
 		}
@@ -960,7 +1029,7 @@ func (a *island) recordToolbarView(c *ui.Context) {
 				r.clearSelection()
 				r.windowTargets = nil
 				if target == recordScopeArea && r.overlayWin != nil {
-					r.previewRecordWindows()
+					a.previewRecordWindows()
 				}
 				if a.settings.RecordScope != target {
 					a.settings.RecordScope = target
@@ -1086,6 +1155,9 @@ func (r *screenRecordComponent) isDraggingNewSelection(maxW, maxH int) bool {
 }
 
 func (r *screenRecordComponent) currentSelection(maxW, maxH int) screenrec.Rect {
+	if r.hoverWindow.Valid() {
+		return r.hoverWindow
+	}
 	if r.dragging {
 		if r.dragMode == recordDragNew {
 			if !r.isDraggingNewSelection(maxW, maxH) {
@@ -1227,8 +1299,8 @@ func applySelectionDrag(orig screenrec.Rect, mode recordDragMode, dx, dy, maxW, 
 	return screenrec.Rect{X: x1, Y: y1, Width: x2 - x1, Height: y2 - y1}
 }
 
-func drawSelectionHandles(p *ui.Painter, rect ui.Rect) {
-	const size = float32(7)
+func drawSelectionHandles(p *ui.Painter, rect ui.Rect, accent ui.Color) {
+	const size = float32(9)
 	half := size / 2
 	midX := rect.X + rect.W/2
 	midY := rect.Y + rect.H/2
@@ -1245,7 +1317,7 @@ func drawSelectionHandles(p *ui.Painter, rect ui.Rect) {
 	for _, pt := range points {
 		dot := ui.Rect{X: pt[0] - half, Y: pt[1] - half, W: size, H: size}
 		p.Fill(dot, ui.RGB(255, 255, 255), half)
-		p.Stroke(dot, ui.RGBA(0, 0, 0, 0.55), half, 1)
+		p.Stroke(dot, accent, half, 2)
 	}
 }
 
