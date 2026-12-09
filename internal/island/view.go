@@ -691,18 +691,11 @@ func (a *island) menu(m *ui.Menu) {
 		a.lyricMenu(m, a.usesPlaybackLyrics())
 		m.Separator()
 	}
-	if m.Item("回到屏幕顶部").Chosen() {
-		a.recenter()
-	}
 	if m.Item("隐藏灵动岛").Chosen() {
 		a.hide()
 	}
-	m.Separator()
 	if m.Item("设置…").Chosen() {
 		a.win.Update(a.openSettings)
-	}
-	if m.Item("退出").Chosen() {
-		mygo.App.Quit()
 	}
 }
 

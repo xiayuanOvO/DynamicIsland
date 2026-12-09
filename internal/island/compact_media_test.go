@@ -52,11 +52,14 @@ func TestLyricContextMenuFollowsPlaybackMode(t *testing.T) {
 			}, int(frame.width), int(frame.height))
 			view.RightClickAt(frame.width/2, frame.height/2)
 			menu := view.Menu()
-			if !slices.Contains(menu, "设置…") ||
+			if !slices.Contains(menu, "隐藏灵动岛") ||
+				!slices.Contains(menu, "设置…") ||
+				slices.Contains(menu, "回到屏幕顶部") ||
+				slices.Contains(menu, "退出") ||
 				slices.Contains(menu, "歌词管理…") != tt.manage ||
 				slices.Contains(menu, "歌词提前 0.5 秒") != tt.offset ||
 				slices.Contains(menu, "歌词延后 0.5 秒") != tt.offset {
-				t.Fatalf("menu = %v, want lyric manager %t and timing controls %t", menu, tt.manage, tt.offset)
+				t.Fatalf("menu = %v, want hide/settings without recenter/quit, lyric manager %t and timing controls %t", menu, tt.manage, tt.offset)
 			}
 			if tt.lyricStyle && tt.offset {
 				view.CloseMenu()
