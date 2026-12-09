@@ -42,6 +42,7 @@ var playerEffects = []playerEffect{
 	newPlayerEffect("sunset", "霓虹落日"),
 	newPlayerEffect("caustics", "深海波光"),
 	newPlayerEffect("filaments", "光纤弦浪"),
+	newPlayerEffect("embers", "余烬飞火"),
 }
 
 func playerEffectIndex(id string) int {
@@ -133,10 +134,20 @@ func (p *fullscreenPlayer) drawBackground(painter *ui.Painter, r ui.Rect, frame 
 	if p.capture != nil {
 		bars, _ = p.capture.Levels(audiolevel.Bars{})
 	}
+	if playerLayouts[p.layout].id == "orbit" && playing {
+		p.orbitBars.Update(bars, dt)
+	}
 	p.advanceBackground(bars, dt)
 	e := p.energy
 	frame.clock, frame.energy = p.clock, e
 	mist := playerEffects[frame.effect].id == "mist"
+	embers := playerEffects[frame.effect].id == "embers"
+	if embers {
+		if playing {
+			p.emberClock += float32(dt.Seconds())
+		}
+		frame.clock = p.emberClock
+	}
 	if mist {
 		// Clouds keep moving during quiet passages and without audio capture.
 		speed := float32(0.14)
@@ -152,7 +163,7 @@ func (p *fullscreenPlayer) drawBackground(painter *ui.Painter, r ui.Rect, frame 
 	}
 	fade := clamp32(float32(now.Sub(p.scene.switched).Seconds()/0.42), 0, 1)
 	interval := time.Second / 6
-	animated := painter.Accelerated() && playing && (mist || max(e.swell, e.low, e.mid, e.high, e.pulse) > 0.006)
+	animated := painter.Accelerated() && playing && (mist || embers || max(e.swell, e.low, e.mid, e.high, e.pulse) > 0.006)
 	if animated {
 		// MyGo paces these repaints to the display, including 59.94 Hz panels.
 		painter.AnimationFrameRate(30)
@@ -161,6 +172,9 @@ func (p *fullscreenPlayer) drawBackground(painter *ui.Painter, r ui.Rect, frame 
 		interval = time.Second/30 - 2*time.Millisecond
 	}
 	p.scene.draw(painter, r, frame, fade, interval)
+	if embers {
+		paintEmbers(painter, r, frame.clock)
+	}
 	if !animated {
 		wait := interval - now.Sub(p.scene.rendered)
 		if fade < 1 {
@@ -174,7 +188,7 @@ func (s *playerScene) draw(p *ui.Painter, r ui.Rect, frame playerFrame, fade flo
 	defer measurePerformance().finish("绘制/全屏音乐/" + playerEffects[frame.effect].name)
 	limit := float32(1280)
 	// The diffuse mist has no sharp detail and is upscaled under the full-resolution artwork.
-	if playerEffects[frame.effect].id == "mist" {
+	if id := playerEffects[frame.effect].id; id == "mist" || id == "embers" {
 		limit = 720
 	}
 	if !p.Accelerated() {
@@ -207,7 +221,7 @@ func (s *playerScene) draw(p *ui.Painter, r ui.Rect, frame playerFrame, fade flo
 			e := frame.energy
 			effect := playerEffects[frame.effect]
 			shade := float32(1)
-			if effect.id == "artwork" || effect.id == "mist" {
+			if effect.id == "artwork" || effect.id == "mist" || effect.id == "embers" {
 				shade = 0
 			}
 			effect.program().Draw(cp, ui.Rect{W: float32(w), H: float32(h)}, shader.Options{Uniforms: map[string]any{

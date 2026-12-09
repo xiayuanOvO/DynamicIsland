@@ -20,7 +20,7 @@ import (
 )
 
 func TestPlayerEffects(t *testing.T) {
-	if len(playerEffects) != 8 {
+	if len(playerEffects) != 9 {
 		t.Fatal("missing effects")
 	}
 	for i, e := range playerEffects {
@@ -301,7 +301,7 @@ func playerVerse(a *island) {
 func TestPlayerLayouts(t *testing.T) {
 	p, a := testPlayer(t)
 	playerVerse(a)
-	if len(playerLayouts) != 6 || playerLayouts[playerLayoutIndex("")].id != "split" {
+	if len(playerLayouts) != 12 || playerLayouts[playerLayoutIndex("")].id != "split" {
 		t.Fatal("unexpected default layouts")
 	}
 	v := ui.NewTesterWith(func(c *ui.Context) { p.view(c, a) }, 960, 640, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
@@ -333,10 +333,10 @@ func TestPlayerLayouts(t *testing.T) {
 				t.Errorf("obsolete control %s", label)
 			}
 		}
-		if _, ok := v.Find("专辑封面"); ok != (l.id == "split" || l.id == "center" || l.id == "vinyl") {
+		if _, ok := v.Find("专辑封面"); ok != (l.id == "split" || l.id == "center" || l.id == "vinyl" || l.id == "orbit" || l.id == "panorama" || l.id == "poster") {
 			t.Errorf("%s cover: %v", l.id, ok)
 		}
-		if v.HasText("我仍在原地等候") != (l.id == "split" || l.id == "lyrics" || l.id == "vinyl") {
+		if v.HasText("我仍在原地等候") != (l.id == "split" || l.id == "lyrics" || l.id == "vinyl" || l.id == "vanish" || l.id == "atlas") {
 			t.Errorf("%s adjacent line: %v", l.id, v.Texts())
 		}
 		if !v.HasText("海风吹过") {
@@ -361,12 +361,15 @@ func TestPlayerLayouts(t *testing.T) {
 	if p.layout != 0 {
 		t.Fatal("layout cycle did not wrap")
 	}
-	if err := os.WriteFile(a.settingsPath(), []byte(`{"playerLayout":"minimal","playerEffect":"metal"}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	saved, err := loadSettings(a.settingsPath())
-	if err != nil || saved.PlayerLayout != "split" || saved.PlayerEffect != "metal" {
-		t.Fatalf("invalid layout fallback: %q, %v", saved.PlayerLayout, err)
+	for _, id := range []string{"minimal", "tape"} {
+		data := []byte(`{"playerLayout":"` + id + `","playerEffect":"metal"}`)
+		if err := os.WriteFile(a.settingsPath(), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := loadSettings(a.settingsPath())
+		if err != nil || saved.PlayerLayout != "split" || saved.PlayerEffect != "metal" {
+			t.Fatalf("removed layout %q: layout=%q effect=%q err=%v", id, saved.PlayerLayout, saved.PlayerEffect, err)
+		}
 	}
 }
 
@@ -499,8 +502,199 @@ func TestPlayerVinylRotationDoesNotRebuildLyrics(t *testing.T) {
 	}
 }
 
-func TestPlayerVinylAndMirrorMotion(t *testing.T) {
-	for _, id := range []string{"vinyl", "mirror"} {
+func TestPlayerStageCaptionSpacing(t *testing.T) {
+	for _, id := range []string{"orbit", "panorama", "vanish", "atlas", "poster"} {
+		p, a := testPlayer(t)
+		p.layout = playerLayoutIndex(id)
+		playerVerse(a)
+		a.media.artwork = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 128, 128)))
+		a.settings.ShowLyricTranslation = true
+		lines := a.lyrics.cache[songForTrack(a.media.track)].lines
+		lines[4].Text = "远处的船慢慢离开，灯火摇曳在遥远的海面上，晚霞染红了天空"
+		lines[4].Translation = "The boat sails away"
+		for _, size := range [][2]int{{480, 300}, {390, 844}, {1280, 720}} {
+			v := ui.NewTesterWith(func(c *ui.Context) { p.view(c, a) }, size[0], size[1], ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+			tr, ok := v.Find(lines[4].Translation)
+			seek, found := v.Find("播放进度")
+			if !ok || !found || tr.Y+tr.H > seek.Y {
+				t.Errorf("%s %v: translation %v, seek %v", id, size, tr, seek)
+			}
+		}
+	}
+}
+
+func TestPlayerOrbitRays(t *testing.T) {
+	p, a := testPlayer(t)
+	p.opacity = 0
+	v := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill().Background(ink).Children(func() { p.orbitLayout(c, a, 640, 910) })
+	}, 640, 910)
+	// Sample inside each diagonal ray, then between it and its neighbour.
+	bright := func(angle, radius float64) bool {
+		x := int(320 + radius*math.Sin(angle))
+		y := int(296 - radius*math.Cos(angle))
+		r, g, b, _ := v.Image().At(x, y).RGBA()
+		return max(r, g, b) > 0x6000
+	}
+	for i := range 4 {
+		angle := math.Pi/4 + float64(i)*math.Pi/2
+		if !bright(angle, 179) || bright(angle+math.Pi/160, 179) {
+			t.Errorf("misaligned orbit ray in quadrant %d", i)
+		}
+	}
+	for i := range 8 {
+		p.orbitBars[i] = 1
+	}
+	v.Frame()
+	if !bright(0, 220) || bright(math.Pi, 220) {
+		t.Fatal("bass should extend the top rays independently of the high bands")
+	}
+}
+
+func TestPoemStyleSequence(t *testing.T) {
+	for _, song := range []string{"潮汐", "山行", "星夜"} {
+		var recent []poemComposition
+		var layouts [8]bool
+		var transitions [5]bool
+		for i := range 120 {
+			mode, move := poemStyle(song, i)
+			if slices.Contains(recent, mode) {
+				t.Fatalf("%s line %d repeated %d too soon", song, i, mode)
+			}
+			recent = append(recent, mode)
+			if len(recent) > 4 {
+				recent = recent[1:]
+			}
+			if layouts[mode] || transitions[move] {
+				t.Fatalf("%s line %d repeated a style within its group", song, i)
+			}
+			layouts[mode], transitions[move] = true, true
+			if (i+1)%len(layouts) == 0 {
+				clear(layouts[:])
+			}
+			if (i+1)%len(transitions) == 0 {
+				clear(transitions[:])
+			}
+			if again, motion := poemStyle(song, i); again != mode || motion != move {
+				t.Fatal("seeking changed the style")
+			}
+		}
+	}
+}
+
+func TestPoemRepeatedVerseAndSeek(t *testing.T) {
+	p, a := testPlayer(t)
+	p.opacity = 0
+	a.settings.ShowLyricTranslation = true
+	var lines lyrics.Lines
+	for i := range 8 {
+		at := float64(4 * i)
+		lines = append(lines, lyrics.Line{At: at, Text: "风过竹林听雨声", Translation: "Listen to the rain"}, lyrics.Line{At: at + 3})
+	}
+	a.lyrics.cache[songForTrack(a.media.track)] = lyricCacheEntry{lines: lines}
+	v := ui.NewTesterWith(func(c *ui.Context) { p.poemLayout(c, a, 540, 360) }, 540, 360, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	var frames [][]byte
+	for i := range 8 {
+		a.media.track.Position = float64(i*4 + 2)
+		v.Frame()
+		if !v.HasText(lines[0].Text) || !v.HasText(lines[0].Translation) {
+			t.Fatalf("missing verse %d", i)
+		}
+		frame := bytes.Clone(v.Image().Pix)
+		for j, previous := range frames {
+			if bytes.Equal(previous, frame) {
+				t.Fatalf("same composition on verses %d and %d", j, i)
+			}
+		}
+		frames = append(frames, frame)
+	}
+	a.media.track.Position = 10
+	v.Frame()
+	if !bytes.Equal(v.Image().Pix, frames[2]) {
+		t.Fatal("seeking back changed the composition")
+	}
+}
+
+func TestPlayerPoemVerses(t *testing.T) {
+	p, a := testPlayer(t)
+	a.settings.ShowLyricTranslation = true
+	lines := lyrics.Lines{
+		{At: 1, Text: "长风越过山河万里", Translation: "Over the mountains, beyond the rivers"},
+		{At: 4, Text: "流云落在水中央", Translation: "Clouds on the water"},
+		{At: 7, Text: "明月照亮归家路", Translation: "The moon lights the way"},
+		{At: 10, Text: "A long walk beneath the stars"},
+	}
+	a.lyrics.cache[songForTrack(a.media.track)] = lyricCacheEntry{lines: lines}
+	a.media.track.Position = 3
+	v := ui.NewTester(func(c *ui.Context) { p.poemLayout(c, a, 840, 540) }, 840, 540)
+	left, ok := v.Find("Over the mountains")
+	right, found := v.Find("beyond the rivers")
+	if !ok || !found || left.X >= right.X || left.Y >= right.Y {
+		t.Fatalf("staggered translations: %v %v", left, right)
+	}
+	for _, i := range []int{1, 2, 3, 0} {
+		a.media.track.Position = lines[i].At + 1
+		v.Frame()
+		if !v.HasText(lines[i].Text) || (i == 1 || i == 2) && !v.HasText(lines[i].Translation) {
+			t.Fatalf("missing verse %d after seek: %v", i, v.Texts())
+		}
+	}
+	a.media.track.Position = 18
+	a.media.track.Playing = true
+	a.media.track.Rate = 1
+	a.media.track.Sampled = v.Now()
+	v.Frame()
+	if !v.HasText(lines[3].Text) {
+		t.Fatal("last line disappeared before end of track")
+	}
+}
+
+func TestPlayerEmberClock(t *testing.T) {
+	p, a := testPlayer(t)
+	p.effect = playerEffectIndex("embers")
+	v := ui.NewTester(func(c *ui.Context) { p.view(c, a) }, 320, 220)
+	a.media.track.Playing = true
+	a.media.track.Sampled = v.Now()
+	v.Advance(200 * time.Millisecond)
+	v.Frame()
+	if p.emberClock == 0 {
+		t.Fatal("embers failed to rise without capture")
+	}
+	a.media.track.Playing = false
+	v.Frame()
+	paused := p.emberClock
+	v.Advance(300 * time.Millisecond)
+	v.Frame()
+	if p.emberClock != paused {
+		t.Fatal("embers drifted during pause")
+	}
+}
+
+func TestPlayerAtlasProgress(t *testing.T) {
+	p, a := testPlayer(t)
+	playerVerse(a)
+	p.opacity = 0
+	// Halfway from the current star to the next one, even after a paused seek.
+	a.media.track.Position = 81
+	v := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill().Background(ink).Children(func() { p.atlasLayout(c, a, 800, 510) })
+	}, 800, 510)
+	bright := func(x, y int) bool {
+		_, g, b, _ := v.Image().At(x, y).RGBA()
+		return g > 0xc000 && b > 0xc000
+	}
+	if !bright(486, 128) || !bright(443, 154) {
+		t.Fatal("missing progress marker or diagonal trail")
+	}
+	a.media.track.Position = 79
+	v.Frame()
+	if bright(486, 128) {
+		t.Fatal("progress marker did not move after seeking")
+	}
+}
+
+func TestPlayerLayoutMotion(t *testing.T) {
+	for _, id := range []string{"vinyl", "mirror", "orbit", "panorama", "vanish", "atlas", "poster", "poem"} {
 		t.Run(id, func(t *testing.T) {
 			p, a := testPlayer(t)
 			p.opacity = 0
@@ -924,6 +1118,8 @@ func TestPlayerLayoutKeepsBackground(t *testing.T) {
 		{"居中经典", "center", "sunset"},
 		{"深海波光", "center", "caustics"},
 		{"光纤弦浪", "center", "filaments"},
+		{"余烬飞火", "center", "embers"},
+		{"诗词映像", "poem", "embers"},
 	} {
 		if err := v.Click("更多选项"); err != nil {
 			t.Fatal(err)

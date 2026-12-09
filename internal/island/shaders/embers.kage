@@ -1,0 +1,14 @@
+// A bank of smoke lit from below. Sparks are drawn at display resolution.
+func scene(p vec2, t float, e vec4, a vec3, b vec3, c vec3) vec3 {
+    uv := p*vec2(rectSize().y/rectSize().x,1) + Focus
+    q := vec2((uv.x-0.5)*rectSize().x/rectSize().y,uv.y)*5.5
+    q += vec2(-0.11,0.32)*t
+    curl := vec2(mistNoise(q*0.74),mistNoise(q*0.91+4.7))
+    q += 1.6*curl
+    n := 0.52*mistNoise(q) + 0.27*mistNoise(2.2*q+0.16*t)
+    n += 0.14*mistNoise(4.3*q-0.28*t)+0.07*mistNoise(8.7*q)
+    bank := smoothstep(0.08,1.08,uv.y+0.27*(curl.x-0.5))
+    edge := 1.0-smoothstep(0.24,0.60,abs(uv.x-0.5))
+    fire := pow(max(0.0,n-0.21),2.2)*bank*edge*(1.75+0.24*e.x)
+    return vec3(0.009,0.005,0.006)+vec3(1.0,0.27,0.11)*fire+vec3(0.22,0.24,0.08)*fire*fire
+}

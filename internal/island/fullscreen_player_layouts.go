@@ -23,6 +23,12 @@ func init() {
 		{"focus", "聚焦歌词", (*fullscreenPlayer).focusLayout},
 		{"vinyl", "黑胶轮播", (*fullscreenPlayer).vinylLayout},
 		{"mirror", "水镜歌词", (*fullscreenPlayer).mirrorLayout},
+		{"orbit", "星环律动", (*fullscreenPlayer).orbitLayout},
+		{"panorama", "三联银幕", (*fullscreenPlayer).panoramaLayout},
+		{"vanish", "歌词隧道", (*fullscreenPlayer).vanishLayout},
+		{"atlas", "星图连线", (*fullscreenPlayer).atlasLayout},
+		{"poster", "斜切海报", (*fullscreenPlayer).posterLayout},
+		{"poem", "诗词映像", (*fullscreenPlayer).poemLayout},
 	}
 }
 

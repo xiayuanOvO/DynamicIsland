@@ -16,3 +16,18 @@ func Fragment(dst vec4, pos vec2) vec4 {
     shade *= 1.0 - 0.4*smoothstep(0.3, 0.76, length(uv-0.5))
     return vec4(clamp(col,vec3(0),vec3(1))*mix(1.0,shade,Shade), 1)
 }
+
+func mistHash(p vec2) float {
+    v := fract(vec3(p.x,p.y,p.x)*vec3(0.1031,0.1030,0.0973))
+    v += dot(v,v.yzx+33.33)
+    return fract((v.x+v.y)*v.z)
+}
+
+func mistNoise(p vec2) float {
+    cell := floor(p)
+    f := fract(p)
+    f = f*f*(3.0-2.0*f)
+    lo := mix(mistHash(cell),mistHash(cell+vec2(1,0)),f.x)
+    hi := mix(mistHash(cell+vec2(0,1)),mistHash(cell+vec2(1,1)),f.x)
+    return mix(lo,hi,f.y)
+}

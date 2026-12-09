@@ -60,6 +60,8 @@ func renderPlayerWordEffect(c *ui.Context, row cachedWordRow, l playerLyricState
 	left := float32(0)
 	if align == ui.Center {
 		left = (width - row.lineW) / 2
+	} else if align == ui.End {
+		left = max(0, width-row.lineW)
 	}
 	if l.effect == wordSustain {
 		renderSustainedWords(c, row, l.pos, left, y, h, width, color)

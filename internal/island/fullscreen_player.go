@@ -22,11 +22,13 @@ type fullscreenPlayer struct {
 	art                             playerArtwork
 	effect                          int
 	energy                          playerEnergy
+	orbitBars                       audiolevel.Bars
 	capture                         *audiolevel.Capture
 	lastFrame, lastInput, lastWheel time.Time
 	lastPaint                       time.Time
 	pointer                         ui.Point
 	opacity, clock, mistClock       float32
+	emberClock                      float32
 	layout                          int
 	menuOpen, volumeOpen            bool
 	lyricArea                       ui.Rect
@@ -197,6 +199,7 @@ func (p *fullscreenPlayer) view(c *ui.Context, a *island) {
 	if reduce {
 		p.scene = playerScene{}
 		p.energy = playerEnergy{}
+		p.orbitBars = audiolevel.Bars{}
 		p.lastPaint = time.Time{}
 	}
 	p.updateArtwork(&a.media)
@@ -219,7 +222,10 @@ func (p *fullscreenPlayer) view(c *ui.Context, a *island) {
 	}
 	root.Children(func() {
 		bg := ui.Box(c.Key("background")).Fill().Draw(func(painter *ui.Painter, r ui.Rect) {
-			if reduce && mist {
+			if reduce && playerEffects[frame.effect].id == "embers" {
+				painter.FillGradient(r, ui.LinearGradient{From: ui.Hex("#050303"), To: ui.Hex("#42180e"), Angle: 180}, 0)
+				paintEmbers(painter, r, 0)
+			} else if reduce && mist {
 				from, to := ui.Hex("#353454"), ui.Hex("#736c9e")
 				if frame.palette[0].A != 0 {
 					from = frame.palette[0].Mix(ui.RGB(0, 0, 0), 0.48)

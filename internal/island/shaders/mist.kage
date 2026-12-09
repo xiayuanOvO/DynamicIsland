@@ -1,18 +1,3 @@
-func mistHash(p vec2) float {
-    v := fract(vec3(p.x,p.y,p.x)*vec3(0.1031,0.1030,0.0973))
-    v += dot(v,v.yzx+33.33)
-    return fract((v.x+v.y)*v.z)
-}
-
-func mistNoise(p vec2) float {
-    cell := floor(p)
-    f := fract(p)
-    f = f*f*(3.0-2.0*f)
-    lo := mix(mistHash(cell),mistHash(cell+vec2(1,0)),f.x)
-    hi := mix(mistHash(cell+vec2(0,1)),mistHash(cell+vec2(1,1)),f.x)
-    return mix(lo,hi,f.y)
-}
-
 func scene(p vec2, t float, e vec4, a vec3, b vec3, c vec3) vec3 {
     uv := p*vec2(rectSize().y/rectSize().x,1) + Focus - 0.5
     // The broad cloud changes density in place. Two crossing currents
