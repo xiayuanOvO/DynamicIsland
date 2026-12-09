@@ -718,13 +718,19 @@ func TestRecordRegionAt(t *testing.T) {
 		{X: 115, Y: 110, Width: 32, Height: 54},
 		{X: 70, Y: 100, Width: 250, Height: 800}, content,
 	}
+	target := recordWindowTarget{bounds: window}
+	target.rememberRegions(regions)
+	target.rememberRegions(regions)
+	if len(target.known) != 2 {
+		t.Fatalf("unexpected cached region list: %+v", target.known)
+	}
 	for _, tt := range []struct {
 		x, y float32
 		want screenrec.Rect
 	}{
 		{120, 120, sidebar}, {360, 180, content}, {300, 75, window},
 	} {
-		if got := recordRegionAt(window, regions, tt.x, tt.y); got != tt.want {
+		if got := target.regionAt(tt.x, tt.y); got != tt.want {
 			t.Errorf("at %v,%v got %+v, want %+v", tt.x, tt.y, got, tt.want)
 		}
 	}
@@ -744,7 +750,6 @@ func TestRecordRegionPreviewAndCommit(t *testing.T) {
 		},
 	}}
 	r := &a.recording
-	defer r.stopSnap()
 	next := func() func() {
 		t.Helper()
 		select {
@@ -774,5 +779,64 @@ func TestRecordRegionPreviewAndCommit(t *testing.T) {
 	late()
 	if r.selection != sidebar || r.hoverWindow.Valid() || !a.canStartRecording() {
 		t.Fatalf("click lost preview or late result restored it: %+v / %+v", r.selection, r.hoverWindow)
+	}
+}
+
+func TestRecordRegionTracksContinuousMotion(t *testing.T) {
+	window := screenrec.Rect{Width: 800, Height: 500}
+	left := screenrec.Rect{Y: 40, Width: 240, Height: 460}
+	right := screenrec.Rect{X: 240, Y: 40, Width: 560, Height: 460}
+	queries := make(chan int, 16)
+	updates := make(chan func(), 16)
+	a := island{recording: screenRecordComponent{
+		scope: recordScopeArea, phase: recordPhasePrepare,
+		display:  mygo.Display{Bounds: mygo.Rectangle{Width: 800, Height: 500}},
+		dispatch: func(fn func()) { updates <- fn },
+		windowTargets: []recordWindowTarget{{bounds: window, regions: func(x, y int) []screenrec.Rect {
+			queries <- x
+			if x < 240 {
+				return []screenrec.Rect{left}
+			}
+			return []screenrec.Rect{right}
+		}}},
+	}}
+	apply := func(wantX int) {
+		t.Helper()
+		select {
+		case fn := <-updates:
+			if x := <-queries; x != wantX {
+				t.Fatalf("query for x=%d, want latest position %d", x, wantX)
+			}
+			fn()
+		case <-time.After(2 * time.Second):
+			t.Fatal("pointer lookup did not finish")
+		}
+	}
+	view := ui.NewTester(a.recordPrepareView, 800, 500)
+	view.Move(50, 100)
+	for x := 60; x <= 600; x += 10 {
+		view.Move(float32(x), 100)
+	}
+	apply(50)
+	if a.recording.hoverWindow != window {
+		t.Fatal("old sidebar result followed the pointer into the editor")
+	}
+	apply(600)
+	if a.recording.hoverWindow != right {
+		t.Fatal("moving pointer did not reach editor")
+	}
+	view.Move(80, 120)
+	if a.recording.hoverWindow != left {
+		t.Fatal("returning to sidebar should be immediate")
+	}
+	view.Move(320, 120)
+	if a.recording.hoverWindow != right {
+		t.Fatal("crossing back should not flash full window")
+	}
+	view.Press(320, 120)
+	view.Release(320, 120)
+	apply(80)
+	if a.recording.selection != right || a.recording.hoverWindow.Valid() || a.recording.probe != nil {
+		t.Fatalf("late lookup changed committed area: %+v", a.recording.selection)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,6 +52,12 @@ const (
 type recordWindowTarget struct {
 	bounds  screenrec.Rect
 	regions func(x, y int) []screenrec.Rect
+	known   []screenrec.Rect
+}
+
+type recordSnapProbe struct {
+	window *recordWindowTarget
+	x, y   float32
 }
 
 type screenRecordComponent struct {
@@ -82,8 +89,7 @@ type screenRecordComponent struct {
 	dragEndY      float32
 	selection     screenrec.Rect
 	windowTargets []recordWindowTarget
-	hoverRoot     *recordWindowTarget
-	snapTimer     *time.Timer
+	probe         *recordSnapProbe
 	hoverWindow   screenrec.Rect
 
 	audioSources []screenrec.AudioSource
@@ -350,16 +356,8 @@ func (a *island) persistRecordSettings() {
 	a.saveSettings()
 }
 
-func (r *screenRecordComponent) stopSnap() {
-	if r.snapTimer != nil {
-		r.snapTimer.Stop()
-		r.snapTimer = nil
-	}
-}
-
 func (r *screenRecordComponent) clearSelection() {
-	r.stopSnap()
-	r.hoverRoot = nil
+	r.probe = nil
 	r.dragging = false
 	r.dragMode = recordDragNone
 	r.hoverMode = recordDragNone
@@ -399,8 +397,8 @@ func containsRecordPoint(w screenrec.Rect, x, y float32) bool {
 	return x >= float32(w.X) && x < float32(w.X+w.Width) && y >= float32(w.Y) && y < float32(w.Y+w.Height)
 }
 
-func recordRegionAt(window screenrec.Rect, regions []screenrec.Rect, x, y float32) screenrec.Rect {
-	best := window
+func (w *recordWindowTarget) rememberRegions(regions []screenrec.Rect) {
+	window := w.bounds
 	for _, region := range regions {
 		left, top := max(window.X, region.X), max(window.Y, region.Y)
 		right := min(window.X+window.Width, region.X+region.Width)
@@ -410,6 +408,15 @@ func recordRegionAt(window screenrec.Rect, regions []screenrec.Rect, x, y float3
 		if part.Width < 80 || part.Height < 48 || (window.Width-part.Width < 16 && window.Height-part.Height < 16) {
 			continue
 		}
+		if !slices.Contains(w.known, part) {
+			w.known = append(w.known, part)
+		}
+	}
+}
+
+func (w *recordWindowTarget) regionAt(x, y float32) screenrec.Rect {
+	best := w.bounds
+	for _, part := range w.known {
 		if containsRecordPoint(part, x, y) && part.Width*part.Height < best.Width*best.Height {
 			best = part
 		}
@@ -419,7 +426,6 @@ func recordRegionAt(window screenrec.Rect, regions []screenrec.Rect, x, y float3
 
 func (a *island) snapTarget(x, y float32, refine bool) screenrec.Rect {
 	r := &a.recording
-	r.stopSnap()
 	if r.selection.Valid() {
 		return screenrec.Rect{}
 	}
@@ -428,34 +434,50 @@ func (a *island) snapTarget(x, y float32, refine bool) screenrec.Rect {
 		if !containsRecordPoint(w.bounds, x, y) {
 			continue
 		}
-		preview := w.bounds
-		if r.hoverRoot == w && containsRecordPoint(r.hoverWindow, x, y) {
-			preview = r.hoverWindow
+		if !refine || w.regions == nil {
+			r.probe = nil
+		} else if r.probe != nil && r.probe.window == w {
+			// While the app is answering, keep only the latest pointer position.
+			r.probe.x, r.probe.y = x, y
+		} else {
+			r.probe = &recordSnapProbe{window: w, x: x, y: y}
+			a.inspectRecordRegions(r.probe)
 		}
-		r.hoverRoot = w
-		// Only inspect the front window after the pointer settles. A press
-		// commits the visible preview without waiting for an accessibility call.
-		if refine && w.regions != nil {
-			var timer *time.Timer
-			timer = time.AfterFunc(150*time.Millisecond, func() {
-				part := recordRegionAt(w.bounds, w.regions(int(x), int(y)), x, y)
-				a.dispatchRecordUI(func() {
-					if r.snapTimer != timer {
-						return
-					}
-					r.snapTimer = nil
-					r.hoverWindow = part
-					if r.overlayWin != nil {
-						r.overlayWin.Invalidate()
-					}
-				})
-			})
-			r.snapTimer = timer
-		}
-		return preview
+		return w.regionAt(x, y)
 	}
-	r.hoverRoot = nil
+	r.probe = nil
 	return screenrec.Rect{}
+}
+
+func (a *island) inspectRecordRegions(probe *recordSnapProbe) {
+	w, x, y := probe.window, probe.x, probe.y
+	dispatch := a.recording.dispatch
+	if dispatch == nil {
+		dispatch = mygo.RunOnMain
+	}
+	go func() {
+		regions := w.regions(int(x), int(y))
+		dispatch(func() {
+			r := &a.recording
+			if r.probe != probe {
+				return
+			}
+			w.rememberRegions(regions)
+			// A result for an earlier point may still contain the current pointer.
+			target := w.regionAt(probe.x, probe.y)
+			if target != r.hoverWindow {
+				r.hoverWindow = target
+				if r.overlayWin != nil {
+					r.overlayWin.Invalidate()
+				}
+			}
+			if int(probe.x) != int(x) || int(probe.y) != int(y) {
+				a.inspectRecordRegions(probe)
+			} else {
+				r.probe = nil
+			}
+		})
+	}()
 }
 
 func (a *island) openScreenRecordPrepare() {
@@ -497,7 +519,7 @@ func (a *island) openScreenRecordPrepare() {
 	configureFloatingWindow(r.overlayWin)
 	allowWindowOverMenuBar(r.overlayWin, overlayBounds)
 	r.overlayWin.OnClosed(func() {
-		r.stopSnap()
+		r.probe = nil
 		r.overlayWin = nil
 		a.unregisterRecordPrepareHotkeys()
 		a.closeRecordToolbar()
@@ -611,7 +633,7 @@ func (a *island) handleRecordPrepareRightClick(x, y float32) {
 }
 
 func (a *island) closeRecordOverlay() {
-	a.recording.stopSnap()
+	a.recording.probe = nil
 	a.unregisterRecordPrepareHotkeys()
 	a.closeRecordToolbar()
 	if a.recording.overlayWin != nil {

@@ -88,6 +88,12 @@ func windowsRecordRegions(root uintptr, monitor, display mygo.Rectangle) func(in
 			if child == 0 || child == hwnd {
 				break
 			}
+			var class [256]uint16
+			windows.GetClassName(windows.HWND(child), &class[0], int32(len(class)))
+			switch windows.UTF16ToString(class[:]) {
+			case "Button", "ScrollBar", "SysLink", "msctls_trackbar32":
+				return regions
+			}
 			regions = append(regions, recordWindowRect(windowFrameBounds(child), monitor, display))
 			hwnd = child
 		}
