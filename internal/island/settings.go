@@ -85,6 +85,7 @@ type appSettings struct {
 	LowBatteryAlert      bool                `json:"lowBatteryAlert"`
 	ToggleShortcut       string              `json:"toggleShortcut,omitempty"`
 	RecordShortcut       string              `json:"recordShortcut,omitempty"`
+	RecordAutoCopy       bool                `json:"recordAutoCopy,omitempty"`
 	RecordOutputDir      string              `json:"recordOutputDir,omitempty"`
 	RecordAudioID        string              `json:"recordAudioId,omitempty"`
 	RecordScope          int                 `json:"recordScope,omitempty"`

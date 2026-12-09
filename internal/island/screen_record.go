@@ -12,6 +12,7 @@ import (
 
 	"dynamicisland/internal/screenrec"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -85,12 +86,13 @@ type screenRecordComponent struct {
 	errMsg    string
 
 	// Test hooks.
-	listAudioFn func(context.Context) []screenrec.AudioSource
-	startFn     func(context.Context, screenrec.Options) (*screenrec.Session, error)
-	notifyFn    func(title, body string)
-	chooseDirFn func(current string) string
-	previewFn   func(path string, display mygo.Display)
-	dispatch    func(func())
+	listAudioFn      func(context.Context) []screenrec.AudioSource
+	startFn          func(context.Context, screenrec.Options) (*screenrec.Session, error)
+	notifyFn         func(title, body string)
+	chooseDirFn      func(current string) string
+	writeClipboardFn func(transfer.Data) error
+	previewFn        func(path string, display mygo.Display)
+	dispatch         func(func())
 }
 
 func (a *island) dispatchRecordUI(fn func()) {
@@ -250,6 +252,14 @@ func (a *island) recordSettings(c *ui.Context) bool {
 					a.settings.RecordAudioID = src.ID
 					changed = true
 				}
+			}
+		})
+		settingsDivider(c)
+		settingsRow(c.Key("record-auto-copy-settings")).Children(func() {
+			const label = "录制结束后自动复制视频"
+			ui.Text(c, label).Grow(1).FontSize(13).TextColor(c.Theme().Text).AccessHidden(true)
+			if ui.Switch(c.Key("record-auto-copy"), &a.settings.RecordAutoCopy).Label(label).Changed() {
+				changed = true
 			}
 		})
 		settingsDivider(c)

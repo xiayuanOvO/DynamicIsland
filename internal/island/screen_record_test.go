@@ -35,6 +35,26 @@ func TestRecordSettingsShortcutAndAudioSave(t *testing.T) {
 		t.Fatalf("record settings missing expected rows: %v", view.Texts())
 	}
 
+	if a.settings.RecordAutoCopy {
+		t.Fatal("auto copy should default to off")
+	}
+	const label = "录制结束后自动复制视频"
+	view.UseScreenReader()
+	for range 20 {
+		if view.Focused(label) {
+			break
+		}
+		view.Key(0, ui.KeyTab)
+	}
+	if !view.Focused(label) {
+		t.Fatal("auto copy switch is unreachable by keyboard")
+	}
+	view.Key(0, ui.KeySpace)
+	a.saveSettings()
+	if saved, err := loadSettings(a.settingsPath()); err != nil || !saved.RecordAutoCopy {
+		t.Fatalf("auto copy not persisted: %+v, %v", saved, err)
+	}
+
 	// Change record shortcut via the shortcut button.
 	if err := view.Click("修改录屏快捷键 " + formatHotkey(recordHotkey)); err != nil {
 		t.Fatal(err)

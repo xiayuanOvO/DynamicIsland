@@ -3,11 +3,14 @@ package island
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"dynamicisland/internal/screenrec"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/transfer"
 )
 
 func TestRecordPreviewSize(t *testing.T) {
@@ -175,5 +178,44 @@ func TestRecordSessionCompletionPreviewAndError(t *testing.T) {
 				t.Error("failed recording retained a preview")
 			}
 		})
+	}
+}
+
+func TestRecordSavedCopiesVideoFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "录屏 #1.mp4")
+	if err := os.WriteFile(path, []byte("test"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p := &recordPreviewToast{}
+	var copies, previews int
+	var notice string
+	a := island{recording: screenRecordComponent{
+		preview:   p,
+		previewFn: func(string, mygo.Display) { previews++ },
+		notifyFn:  func(title, body string) { notice = title },
+		writeClipboardFn: func(data transfer.Data) error {
+			copies++
+			files, err := data.Files()
+			if err != nil || len(files) != 1 || files[0] != path {
+				t.Fatalf("unexpected clipboard files: %q, %v", files, err)
+			}
+			return nil
+		},
+	}}
+	a.recordSaved(p, path)
+	a.settings.RecordAutoCopy = true
+	a.recordSaved(&recordPreviewToast{}, path)
+	a.recordSaved(p, "")
+	if copies != 0 || previews != 1 {
+		t.Fatalf("disabled, stale or empty save: %d copies, %d previews", copies, previews)
+	}
+	a.recordSaved(p, path)
+	if copies != 1 || previews != 2 || p.status != "已复制视频" {
+		t.Fatalf("got %d copies, %d previews, status %q", copies, previews, p.status)
+	}
+	a.recording.writeClipboardFn = func(transfer.Data) error { return errors.New("busy") }
+	a.recordSaved(p, path)
+	if notice != "视频复制失败" || previews != 3 || a.recording.lastSaved != path {
+		t.Fatalf("clipboard failure: %q, %d previews, saved %q", notice, previews, a.recording.lastSaved)
 	}
 }

@@ -6,11 +6,14 @@ import (
 	"image"
 	"image/png"
 	"math"
+	"os"
+	"path/filepath"
 	"runtime"
 	"time"
 
 	"dynamicisland/internal/screenrec"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -31,9 +34,11 @@ type recordPreviewToast struct {
 	win     *mygo.Window
 	slide   *time.Timer
 
-	dismissAt time.Time
-	menuOpen  bool
-	exiting   bool
+	status     string
+	converting bool
+	dismissAt  time.Time
+	menuOpen   bool
+	exiting    bool
 }
 
 func recordPreviewSize(width, height int) (int, int) {
@@ -78,6 +83,9 @@ func (a *island) recordSaved(p *recordPreviewToast, path string) {
 	r.lastSaved = path
 	if p == nil || r.preview != p {
 		return
+	}
+	if a.settings.RecordAutoCopy {
+		a.copyRecording(p, path, "视频")
 	}
 	if r.previewFn != nil {
 		r.previewFn(path, p.display)
@@ -131,7 +139,11 @@ func (a *island) showRecordPreview(p *recordPreviewToast, path string, frame ima
 		CornerRadius: recordPreviewRadius, BackgroundColor: "#00000000", Opacity: opacity,
 		Content: ui.View(func(c *ui.Context) {
 			c.Root().Background(ui.Transparent)
-			button := ui.ButtonBase(c.Key("record-preview")).Fill().Label("预览").
+			label := "预览"
+			if p.converting {
+				label = "取消 GIF 转换"
+			}
+			button := ui.ButtonBase(c.Key("record-preview")).Fill().Label(label).
 				Cursor(ui.CursorPointer).Radius(recordPreviewRadius).Clip().
 				Background(white).Padding(recordPreviewBorder)
 			button.Children(func() {
@@ -142,6 +154,12 @@ func (a *island) showRecordPreview(p *recordPreviewToast, path string, frame ima
 					} else {
 						ui.Icon(c, playIcon).Size(24, 24).TextColor(white)
 					}
+					if p.status != "" {
+						ui.Box(c).Absolute().Bottom(0).Left(0).Right(0).Height(24).Center().
+							Background(ui.RGB(0, 0, 0).Alpha(0.76)).Children(func() {
+							ui.Text(c, p.status).FontSize(11).TextColor(white)
+						})
+					}
 				})
 			})
 			if p.exiting || a.recording.preview != p {
@@ -151,11 +169,14 @@ func (a *island) showRecordPreview(p *recordPreviewToast, path string, frame ima
 				p.win.Update(func() {
 					if a.recording.preview == p {
 						a.closeRecordPreview()
-						if open {
+						if open && !p.converting {
 							a.openRecordPreviewFile(path)
 						}
 					}
 				})
+				return
+			}
+			if p.converting {
 				return
 			}
 			if button.RightClicked() || button.Shortcut(ui.Shift, ui.KeyF10) {
@@ -262,6 +283,7 @@ func (a *island) popupRecordPreviewMenu(p *recordPreviewToast, path string) {
 		reveal, trash = "在访达中显示", "移到废纸篓"
 	}
 	var chosen func()
+	keepOpen := false
 	item := func(label string, action func()) *mygo.MenuItem {
 		return &mygo.MenuItem{
 			Label: label,
@@ -269,6 +291,15 @@ func (a *island) popupRecordPreviewMenu(p *recordPreviewToast, path string) {
 		}
 	}
 	mygo.NewMenu([]*mygo.MenuItem{
+		item("复制视频", func() {
+			keepOpen = true
+			a.copyRecording(p, path, "视频")
+		}),
+		item("转为 GIF 并复制", func() {
+			keepOpen = true
+			a.convertRecordPreview(p, path)
+		}),
+		{Type: mygo.MenuItemSeparator},
 		item("预览", func() { a.openRecordPreviewFile(path) }),
 		item(reveal, func() { mygo.Shell.ShowItemInFolder(path) }),
 		{Type: mygo.MenuItemSeparator},
@@ -289,6 +320,62 @@ func (a *island) popupRecordPreviewMenu(p *recordPreviewToast, path string) {
 		p.win.Invalidate()
 		return
 	}
-	a.closeRecordPreview()
 	chosen()
+	if keepOpen {
+		p.win.Invalidate()
+	} else if a.recording.preview == p {
+		a.closeRecordPreview()
+	}
+}
+
+func (a *island) copyRecording(p *recordPreviewToast, path, kind string) {
+	write := a.recording.writeClipboardFn
+	if write == nil {
+		write = writeClipboardEntry
+	}
+	if _, err := os.Stat(path); err != nil {
+		p.status = "无法读取" + kind
+		a.notifyScreenRecord(p.status, "请检查文件是否已移动或删除")
+		return
+	}
+	abs, err := filepath.Abs(path)
+	var data transfer.Data
+	if err == nil {
+		data, err = transfer.FileData(abs)
+	}
+	if err == nil {
+		err = write(data)
+	}
+	if err != nil {
+		p.status = kind + "复制失败"
+		a.notifyScreenRecord(p.status, "请在录屏保存目录中复制文件")
+		return
+	}
+	p.status = "已复制" + kind
+}
+
+func (a *island) convertRecordPreview(p *recordPreviewToast, path string) {
+	ctx, cancel := context.WithCancel(context.Background())
+	p.cancel = cancel
+	p.converting = true
+	p.status = "转换中，点击取消"
+	a.runRecordAsync(func() func() {
+		defer cancel()
+		gif, err := screenrec.ConvertGIF(ctx, path)
+		return func() {
+			if a.recording.preview != p {
+				return
+			}
+			p.cancel = nil
+			p.converting = false
+			p.dismissAt = time.Now().Add(recordPreviewHold)
+			if err != nil {
+				p.status = "GIF 转换失败"
+				a.notifyScreenRecord(p.status, err.Error())
+			} else {
+				a.copyRecording(p, gif, "GIF")
+			}
+			p.win.Invalidate()
+		}
+	})
 }
