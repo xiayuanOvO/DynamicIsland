@@ -136,25 +136,57 @@ func (p *fullscreenPlayer) timedLyric(c *ui.Context, line lyrics.Line, l playerL
 func (p *fullscreenPlayer) scrollingLyrics(c *ui.Context, a *island, l playerLyricState, box ui.Rect, align ui.Align, size, opacity float32) {
 	defer measurePerformance().finish("构建/全屏滚动歌词")
 	p.lyricArea = box
-	viewport := ui.Box(c.Key("lyric-viewport")).Absolute().Left(box.X).Top(box.Y).Size(box.W, box.H).Clip().Opacity(opacity).
+	track := a.media.track
+	viewport := ui.Box(c.Key(songForTrack(track))).Absolute().Left(box.X).Top(box.Y).Size(box.W, box.H).Clip().Opacity(opacity).
 		MaskLinearGradient(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
 			{At: 0, Color: ui.Transparent}, {At: 0.15, Color: white}, {At: 0.83, Color: white}, {At: 1, Color: ui.Transparent},
 		}})
-	target := float32(max(l.index, 0))
-	focus := viewport.Animate("line", target, 400*time.Millisecond)
-	// A seek should not fly through an entire verse.
-	if math.Abs(float64(focus-target)) > 2 {
-		focus = viewport.Jump("line", target)
-	}
 	pitch := size * 2.30
 	// Keep a stable stride through gaps in a partially translated song.
 	if a.settings.ShowLyricTranslation && l.lines.HasTranslation() {
 		pitch = size * 3.8
 	}
+	// Keep the viewport independent of playback while browsing, even between frames.
+	const browseTimeout = 4 * time.Second
+	type lyricScroll struct {
+		focus   float32
+		until   time.Time
+		seeking bool
+	}
+	scroll := ui.Local(viewport, "scroll", func() lyricScroll { return lyricScroll{} })
+	end := float32(len(l.lines) - 1)
+	target := float32(max(l.index, 0))
+	if scroll.seeking && scroll.focus == target {
+		scroll.until = time.Time{}
+	}
+	if remaining := scroll.until.Sub(c.Now()); remaining > 0 {
+		scroll.focus = viewport.Jump("line", min(scroll.focus, end))
+		c.After(remaining)
+	} else {
+		scroll.seeking = false
+		scroll.focus = viewport.Animate("line", target, 400*time.Millisecond)
+		// Skip long seeks, but let a manual scroll animate back to playback.
+		if scroll.until.IsZero() && math.Abs(float64(scroll.focus-target)) > 2 {
+			scroll.focus = viewport.Jump("line", target)
+		}
+		if scroll.focus == target {
+			scroll.until = time.Time{}
+		}
+	}
+	viewport.HandleInput(func(ev ui.InputEvent) bool {
+		if ev.Kind != ui.InputScroll || ev.DY == 0 || p.stylesOpen {
+			return false
+		}
+		scroll.focus = clamp32(scroll.focus+ev.DY/pitch, 0, end)
+		scroll.seeking = false
+		scroll.until = ev.Time.Add(browseTimeout)
+		p.lastInput = ev.Time
+		return true
+	})
+	focus := scroll.focus
 	anchor := box.H * 0.43
 	first := max(0, int(focus-anchor/pitch)-1)
 	last := min(len(l.lines), int(focus+(box.H-anchor)/pitch)+2)
-	track := a.media.track
 	origin := float32(0)
 	if align == ui.Center {
 		origin = 0.5
@@ -174,6 +206,11 @@ func (p *fullscreenPlayer) scrollingLyrics(c *ui.Context, a *island, l playerLyr
 			if track.CanSeek() {
 				row = ui.ButtonBase(ctx).Label(line.Text).Cursor(ui.CursorPointer)
 				if row.Clicked() {
+					// Hold the selected line until the player reports the seek.
+					scroll.focus = float32(i)
+					scroll.seeking = true
+					scroll.until = c.Now().Add(browseTimeout)
+					c.Invalidate()
 					position := max(0, min(track.Duration, line.At-l.offset))
 					a.media.scrub = position
 					a.requestMedia(nowplaying.Command{Action: nowplaying.Seek, Source: track.Source, Position: position})

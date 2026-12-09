@@ -449,7 +449,11 @@ func TestPlayerLyricSeekingAndWheel(t *testing.T) {
 	a.media.action = nowplaying.Toggle
 	v := ui.NewTesterWith(func(c *ui.Context) { p.view(c, a) }, 1100, 720, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	r := p.lyricArea
+	before, _ := v.Find("远处的船慢慢离开")
 	v.Wheel(r.X+20, r.Y+r.H/2, 0, 40)
+	if after, ok := v.Find("远处的船慢慢离开"); !ok || after.Y >= before.Y {
+		t.Fatal("wheel did not move the lyrics")
+	}
 	if p.effect != 0 {
 		t.Fatal("lyrics scrolled the effects")
 	}
@@ -481,6 +485,65 @@ func TestPlayerLyricSeekingAndWheel(t *testing.T) {
 	v.Wheel(5, 5, 0, 40)
 	if p.effect != 1 {
 		t.Fatal("wheel outside lyrics stopped switching effects")
+	}
+}
+
+func TestPlayerLyricWheelBrowsing(t *testing.T) {
+	for _, layout := range []string{"split", "lyrics"} {
+		t.Run(layout, func(t *testing.T) {
+			p, a := testPlayer(t)
+			playerVerse(a)
+			p.layout = playerLayoutIndex(layout)
+			a.media.action = nowplaying.Toggle
+			reduce := layout == "split"
+			v := ui.NewTesterWith(func(c *ui.Context) {
+				playerLayouts[p.layout].render(p, c, a, 960, 640)
+			}, 960, 640, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: reduce}})
+			r := p.lyricArea
+			x, y := r.X+r.W/2, r.Y+r.H*0.43
+			atAnchor := func(text string) bool {
+				row, ok := v.Find(text)
+				return ok && math.Abs(float64(row.Y+row.H/2-y)) < 1
+			}
+			v.Wheel(x, y, 0, 2000)
+			if !atAnchor("潮声沿着长街走远") {
+				t.Fatal("wheel did not stop at last lyric")
+			}
+			v.Advance(3 * time.Second)
+			v.Wheel(x, y, 0, -2000)
+			a.media.track.Position = 87.2
+			v.Frame()
+			v.Advance(2 * time.Second)
+			if !atAnchor("暮色渐渐沉入远山") || a.media.pending.Action != "" {
+				t.Fatal("browsing should stay at the first line without seeking")
+			}
+			v.Advance(2 * time.Second)
+			v.Advance(100 * time.Millisecond)
+			if atAnchor("和晚霞一起") != reduce || atAnchor("暮色渐渐沉入远山") {
+				t.Fatal("return motion did not respect reduced motion")
+			}
+			v.Advance(400 * time.Millisecond)
+			if !atAnchor("和晚霞一起") {
+				t.Fatal("did not return to the latest playback line")
+			}
+			v.Wheel(x, y, 0, -2000)
+			v.ClickAt(x, y)
+			if got := a.media.pending; got.Action != nowplaying.Seek || got.Position != 64 {
+				t.Fatalf("seek from browsed row: %+v", got)
+			}
+			v.Frame()
+			if !atAnchor("暮色渐渐沉入远山") {
+				t.Fatal("viewport jumped back before seek was acknowledged")
+			}
+			a.media.track.Position = 64
+			v.Frame()
+			a.media.track.Position = 68.2
+			v.Frame()
+			v.Advance(500 * time.Millisecond)
+			if !atAnchor("窗外的灯火亮起来") {
+				t.Fatal("click did not resume tracking")
+			}
+		})
 	}
 }
 
