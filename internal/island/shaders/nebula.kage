@@ -1,0 +1,15 @@
+func scene(p vec2, t float, e vec4, a vec3, b vec3, c vec3) vec3 {
+    d := length(p)
+    dir := p/max(d,0.001)
+    wind := sin(dir.x*6.0+t*0.42+d*5.0)*cos(dir.y*4.0-t*0.3)
+    r := d + (0.014+e.y*0.006)*wind
+    halo := mix(a,c,0.5+0.5*wind)
+    col := vec3(0.012,0.014,0.045) + halo*(0.44+e.x*0.18)*exp(-5.5*abs(r-0.21))
+    ring := abs(fract(r*4.3-t*0.26)-0.5)
+    col += mix(halo,b,0.48)*exp(-ring*20.0)*(0.68+e.w)*exp(-1.8*d)
+    col += b*exp(-52.0*abs(r-0.18-0.43*(1.0-e.w)))*e.w
+    grid := p*72.0
+    seed := fract(sin(dot(floor(grid),vec2(47.1,91.7)))*4375.1)
+    star := max(0.0,1.0-length(fract(grid)-0.5)*8.0)
+    return col + mix(b,vec3(1),0.6)*star*step(0.87,seed)*(0.5+e.z+0.22*sin(t+seed*120.0))
+}

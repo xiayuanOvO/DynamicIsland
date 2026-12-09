@@ -58,13 +58,16 @@ var waveFrameRates = []int{24, 30, 60, 90, 240, 0}
 var waveFrameRateLabels = []string{"24 FPS", "30 FPS", "60 FPS", "90 FPS", "240 FPS", "无上限"}
 
 type appSettings struct {
-	Theme            int              `json:"theme,omitempty"`
-	Mode             int              `json:"waveColorMode"`
-	WaveEffect       int              `json:"waveEffect,omitempty"`
-	WaveFPS          int              `json:"waveFPS"`
-	RimGlow          int              `json:"rimGlow,omitempty"`
-	CoverStyle       int              `json:"coverStyle,omitempty"`
-	Color            ui.Color         `json:"waveColor"`
+	Theme                int                 `json:"theme,omitempty"`
+	Mode                 int                 `json:"waveColorMode"`
+	WaveEffect           int                 `json:"waveEffect,omitempty"`
+	PlayerLayout         string              `json:"playerLayout,omitempty"`
+	PlayerEffect         string              `json:"playerEffect,omitempty"`
+	PlayerFocusEffect    string              `json:"playerFocusEffect,omitempty"`
+	WaveFPS              int                 `json:"waveFPS"`
+	RimGlow              int                 `json:"rimGlow,omitempty"`
+	CoverStyle           int                 `json:"coverStyle,omitempty"`
+	Color                ui.Color            `json:"waveColor"`
 	HideLyricOverlay     bool                `json:"hideLyrics,omitempty"`
 	ShowLyricTranslation bool                `json:"showLyricTranslation,omitempty"`
 	LyricTransition      int                 `json:"lyricTransition,omitempty"`
@@ -77,16 +80,16 @@ type appSettings struct {
 	PanelWidgets         panelWidgetSettings `json:"panelWidgets,omitzero"`
 	MediaCardStyle       int                 `json:"mediaCardStyle,omitempty"`
 	CompactMediaStyle    int                 `json:"compactMediaStyle,omitempty"`
-	HideInFullscreen bool             `json:"hideInFullscreen"`
-	LowBatteryAlert  bool             `json:"lowBatteryAlert"`
-	ToggleShortcut   string           `json:"toggleShortcut,omitempty"`
-	RecordShortcut   string           `json:"recordShortcut,omitempty"`
-	RecordOutputDir  string           `json:"recordOutputDir,omitempty"`
-	RecordAudioID    string           `json:"recordAudioId,omitempty"`
-	RecordScope      int              `json:"recordScope,omitempty"`
-	RecordArea       screenrec.Rect   `json:"recordArea,omitzero"`
-	DisplayID        int64            `json:"displayId,omitempty"`
-	Position         islandPosition   `json:"position,omitzero"`
+	HideInFullscreen     bool                `json:"hideInFullscreen"`
+	LowBatteryAlert      bool                `json:"lowBatteryAlert"`
+	ToggleShortcut       string              `json:"toggleShortcut,omitempty"`
+	RecordShortcut       string              `json:"recordShortcut,omitempty"`
+	RecordOutputDir      string              `json:"recordOutputDir,omitempty"`
+	RecordAudioID        string              `json:"recordAudioId,omitempty"`
+	RecordScope          int                 `json:"recordScope,omitempty"`
+	RecordArea           screenrec.Rect      `json:"recordArea,omitzero"`
+	DisplayID            int64               `json:"displayId,omitempty"`
+	Position             islandPosition      `json:"position,omitzero"`
 }
 
 func (s appSettings) lyricLines() int {
@@ -158,6 +161,15 @@ func loadSettings(path string) (appSettings, error) {
 	}
 	if settings.WaveEffect < waveEffectDefault || settings.WaveEffect > waveEffectFluid {
 		settings.WaveEffect = waveEffectDefault
+	}
+	if settings.PlayerLayout != "" {
+		settings.PlayerLayout = playerLayouts[playerLayoutIndex(settings.PlayerLayout)].id
+	}
+	if settings.PlayerEffect != "" {
+		settings.PlayerEffect = playerEffects[playerEffectIndex(settings.PlayerEffect)].id
+	}
+	if settings.PlayerFocusEffect != "" {
+		settings.PlayerFocusEffect = playerEffects[playerEffectIndex(settings.PlayerFocusEffect)].id
 	}
 	if !slices.Contains(waveFrameRates, settings.WaveFPS) {
 		settings.WaveFPS = defaults.WaveFPS

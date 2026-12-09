@@ -1,0 +1,22 @@
+package main
+
+var Phase, Amplitude, FontSize float
+
+// Sample each row independently. A crest in the upper row meets a trough in
+// the lower one, without cutting off letters crossing the original baseline.
+func LayerEffect(pos vec2) vec4 {
+    size := rectSize()
+    wave := sin((pos.x/size.x-0.5)*6.15 + Phase)*Amplitude
+    top := pos - vec2(0,wave)
+    if size.y < 1.7*FontSize {
+        return layerSample(top)
+    }
+    rows := floor(size.y/(1.28*FontSize)+0.5)
+    rowH := size.y/rows
+    bottom := pos + vec2(0,wave)
+    a := layerSample(top)
+    b := layerSample(bottom)
+    outer := 1.0 - step(rowH,top.y) + step(2.0*rowH,top.y)
+    middle := step(rowH,bottom.y) - step(2.0*rowH,bottom.y)
+    return max(a*outer,b*middle)
+}

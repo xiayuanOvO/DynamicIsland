@@ -1,0 +1,30 @@
+func pigment(c vec3, amount float) vec3 {
+    luma := dot(c,vec3(0.30,0.59,0.11))
+    return clamp(mix(vec3(luma),c,amount),vec3(0),vec3(1))
+}
+
+// Drift broad fields of album color without moving the cover or the lyrics.
+func scene(p vec2, t float, e vec4, a vec3, b vec3, c vec3) vec3 {
+    uv := p*vec2(rectSize().y/rectSize().x,1) + Focus
+    x := uv.x + 0.055*sin(uv.y*5.4+t*0.13) + 0.03*sin(t*0.23)
+    y := uv.y + 0.035*sin(uv.x*5.0-t*0.17)
+    dark := pigment(a,1.32)*0.86 + vec3(0.013)
+    dark *= 0.22/max(0.22,max(dark.r,max(dark.g,dark.b)))
+    mid := pigment(b,1.87)
+    mid *= 0.70/max(0.70,max(mid.r,max(mid.g,mid.b)))
+    bright := mix(pigment(c,1.55),mid,0.18)
+    // A warm diagonal ribbon across the upper left, with a deeper pocket
+    // behind the lyric column and reflected light below the artwork.
+    diagonal := y + x*1.26 + 0.08*sin(y*4.6+t*0.15)
+    col := mix(bright,mid,smoothstep(0.35,0.96,diagonal))
+    center := vec2((x-0.55)*1.85,(y-0.43)*1.65)
+    core := 1.0-smoothstep(0.15,0.97,length(center))
+    col = mix(col,dark,core*0.98)
+    col = mix(col,dark,0.49*exp(-42.0*(diagonal-1.12)*(diagonal-1.12)))
+    edge := vec2((x-1.15)*1.8,y-0.54)
+    col = mix(col,mid*0.67,exp(-2.8*dot(edge,edge)))
+    base := vec2((x-0.33)*1.45,(y-0.9)*2.8)
+    col += bright*0.22*exp(-6.0*dot(base,base))
+    col *= 1.0-0.31*smoothstep(0.28,0.73,length(uv-0.5))
+    return col*(0.98+0.04*e.x+0.018*e.y)
+}
