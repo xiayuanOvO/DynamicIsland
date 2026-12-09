@@ -90,6 +90,7 @@ type screenRecordComponent struct {
 	selection     screenrec.Rect
 	windowTargets []recordWindowTarget
 	probe         *recordSnapProbe
+	hoverBounds   screenrec.Rect
 	hoverWindow   screenrec.Rect
 
 	audioSources []screenrec.AudioSource
@@ -433,6 +434,13 @@ func (a *island) snapTarget(x, y float32, refine bool) screenrec.Rect {
 		w := &r.windowTargets[i]
 		if !containsRecordPoint(w.bounds, x, y) {
 			continue
+		}
+		r.hoverBounds = w.bounds
+		// Reserve the title bar even when a custom toolbar or sidebar reaches the top.
+		const wholeWindowHeight = 36
+		if y < float32(w.bounds.Y+wholeWindowHeight) {
+			r.probe = nil
+			return w.bounds
 		}
 		if !refine || w.regions == nil {
 			r.probe = nil
@@ -943,10 +951,19 @@ func (a *island) recordPrepareView(c *ui.Context) {
 				if badgeY < 8 {
 					badgeY = float32(sel.Y + 8)
 				}
-				badgeX := float32(min(sel.X, max(0, r.display.Bounds.Width-100)))
-				ui.Box(c.Key("record-size-badge")).Absolute().Left(badgeX).Top(badgeY).
+				label := fmt.Sprintf("%d × %d", sel.Width, sel.Height)
+				if r.hoverWindow.Valid() && r.hoverBounds.Valid() {
+					if sel == r.hoverBounds {
+						label += "  ·  整窗"
+					} else {
+						label += "  ·  移到窗口顶部选整窗"
+					}
+				}
+				textWidth, _ := c.MeasureText(0, ui.Span{Text: label, Size: 12, Weight: 600})
+				badgeX := min(float32(sel.X), max(0, float32(r.display.Bounds.Width)-textWidth-24))
+				ui.Box(c.Key("record-size-badge")).IgnoreInput(true).Absolute().Left(badgeX).Top(badgeY).
 					Padding(4, 8).Radius(6).Background(ui.RGBA(5, 27, 51, 0.94)).Children(func() {
-					ui.Text(c, fmt.Sprintf("%d × %d", sel.Width, sel.Height)).
+					ui.Text(c, label).
 						FontSize(12).FontWeight(600).FontFeatures("tnum").TextColor(ui.RGB(245, 250, 255)).SingleLine()
 				})
 			}

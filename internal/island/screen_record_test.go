@@ -840,3 +840,53 @@ func TestRecordRegionTracksContinuousMotion(t *testing.T) {
 		t.Fatalf("late lookup changed committed area: %+v", a.recording.selection)
 	}
 }
+
+func TestRecordWholeWindowAtTop(t *testing.T) {
+	// A full-height sidebar overlaps the title bar in many borderless apps.
+	window := screenrec.Rect{X: 40, Y: 20, Width: 600, Height: 400}
+	sidebar := screenrec.Rect{X: 40, Y: 20, Width: 160, Height: 400}
+	updates := make(chan func(), 2)
+	a := island{recording: screenRecordComponent{
+		scope: recordScopeArea, phase: recordPhasePrepare,
+		display:  mygo.Display{Bounds: mygo.Rectangle{Width: 720, Height: 480}},
+		dispatch: func(fn func()) { updates <- fn },
+		windowTargets: []recordWindowTarget{{
+			bounds: window, known: []screenrec.Rect{sidebar},
+			regions: func(x, y int) []screenrec.Rect { return []screenrec.Rect{sidebar} },
+		}},
+	}}
+	r := &a.recording
+	view := ui.NewTester(a.recordPrepareView, 720, 480)
+	view.Move(80, 56)
+	if r.hoverWindow != sidebar || !view.HasText("160 × 400  ·  移到窗口顶部选整窗") {
+		t.Fatalf("missing sidebar preview or guidance: %+v %v", r.hoverWindow, view.Texts())
+	}
+	view.Move(80, 55)
+	select {
+	case late := <-updates:
+		late()
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for sidebar lookup")
+	}
+	if r.hoverWindow != window || r.probe != nil || !view.HasText("600 × 400  ·  整窗") {
+		t.Fatalf("top should keep whole window: %+v %v", r.hoverWindow, view.Texts())
+	}
+	view.Move(600, 21)
+	view.Press(80, 35)
+	view.Release(80, 35)
+	if r.selection != window || r.hoverWindow.Valid() || !view.HasText("600 × 400") {
+		t.Fatalf("title click did not fix whole window: %+v %v", r.selection, view.Texts())
+	}
+	view.PressButton(1, 80, 35)
+	view.Release(80, 35)
+	view.Move(80, 100)
+	if r.hoverWindow != sidebar {
+		t.Fatalf("moving back into window did not restore sidebar: %+v", r.hoverWindow)
+	}
+	view.Press(80, 35)
+	view.Move(280, 165)
+	view.Release(280, 165)
+	if r.selection != (screenrec.Rect{X: 80, Y: 35, Width: 200, Height: 130}) {
+		t.Fatalf("title area intercepted free drag: %+v", r.selection)
+	}
+}
