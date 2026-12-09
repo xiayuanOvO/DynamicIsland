@@ -21,7 +21,7 @@ type Cache struct {
 }
 
 func NewCache(dataDir string) Cache {
-	return Cache{dir: filepath.Join(dataDir, "lyrics-cache")}
+	return Cache{dir: filepath.Join(dataDir, "cache", "lyrics")}
 }
 
 func (c Cache) path(song Song) string {

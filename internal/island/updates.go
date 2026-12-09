@@ -8,7 +8,6 @@ import (
 	"log"
 	"math"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -49,7 +48,7 @@ type appUpdates struct {
 
 func (a *island) startUpdates() {
 	u := &a.updates
-	path := filepath.Join(filepath.Dir(a.statePath), "updater.json")
+	path := a.dataPath("updater.json")
 	data, err := os.ReadFile(path)
 	if err == nil {
 		var preferences updatePreferences
@@ -86,7 +85,7 @@ func (a *island) scheduleUpdateCheck(delay time.Duration) {
 }
 
 func (a *island) saveUpdatePreferences() {
-	if err := saveJSON(filepath.Join(filepath.Dir(a.statePath), "updater.json"), a.updates.preferences); err != nil {
+	if err := saveJSON(a.dataPath("updater.json"), a.updates.preferences); err != nil {
 		log.Printf("save update preferences: %v", err)
 	}
 }

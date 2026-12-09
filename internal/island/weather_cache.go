@@ -71,7 +71,7 @@ func (c weatherCity) cacheKey() string {
 }
 
 func (a *island) weatherCachePath() string {
-	return filepath.Join(filepath.Dir(a.statePath), "weather-cache.json")
+	return filepath.Join(filepath.Dir(a.statePath), "cache", "weather.json")
 }
 
 func loadWeatherCache(path string) (weatherCache, error) {

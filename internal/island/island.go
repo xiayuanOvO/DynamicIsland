@@ -109,8 +109,8 @@ type island struct {
 	setOpenAtLogin     func(bool) error
 	isSystemDark       func() bool
 	listDisplays       func() ([]mygo.Display, mygo.Display)
-	appLogViewer       logViewer
-	performanceViewer  logViewer
+	appLogErr          string
+	performanceLogErr  string
 	versionClicks      int
 	versionClickAt     time.Time
 	debugUnlocked      bool

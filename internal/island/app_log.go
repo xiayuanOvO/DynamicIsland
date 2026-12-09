@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -51,7 +52,7 @@ func flushLogs() {
 }
 
 func initAppLogging(statePath string) {
-	dir := filepath.Dir(statePath)
+	dir := filepath.Join(filepath.Dir(statePath), "logs")
 	appLogs.init(filepath.Join(dir, "app.log"))
 	performanceLogs.init(filepath.Join(dir, "performance.log"))
 	log.SetOutput(io.MultiWriter(os.Stderr, appLogOutput{}))
@@ -97,7 +98,7 @@ func (l *appLogStore) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Serialize file operations without holding the log viewer's lock during I/O.
+// Serialize file operations without holding the buffer lock during I/O.
 func (l *appLogStore) flush() {
 	l.disk.Lock()
 	defer l.disk.Unlock()
@@ -148,12 +149,6 @@ func (l *appLogStore) flush() {
 	l.mu.Unlock()
 }
 
-func (l *appLogStore) text() string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return strings.Join(l.lines, "\n")
-}
-
 func (l *appLogStore) status() (count int, failed bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -179,35 +174,42 @@ func (l *appLogStore) clear() error {
 	return nil
 }
 
-type logViewer struct {
-	open     bool
-	clearErr string
+func (store *appLogStore) openDirectory(reveal func(string), open func(string) error) error {
+	store.flush()
+	if _, err := os.Stat(store.path); err == nil {
+		reveal(store.path)
+		return nil
+	}
+	dir := filepath.Dir(store.path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	return open(dir)
 }
 
-func (v *logViewer) settings(c *ui.Context, store *appLogStore, title string) {
+func (store *appLogStore) settings(c *ui.Context, title string, actionErr *string) {
 	count, failed := store.status()
 	settingsRow(c.Key("log-settings")).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 			ui.Text(c, title).FontSize(13).TextColor(c.Theme().Text)
-			if v.clearErr != "" {
-				ui.Text(c, v.clearErr).FontSize(11).TextColor(colorsFor(c.Theme().Dark).problem)
+			if *actionErr != "" {
+				ui.Text(c, *actionErr).FontSize(11).TextColor(colorsFor(c.Theme().Dark).problem)
 			} else if failed {
 				ui.Text(c, "日志写入失败，请检查磁盘空间和目录权限").FontSize(11).TextColor(colorsFor(c.Theme().Dark).problem)
 			}
 		})
-		action := "查看"
-		if v.open {
-			action = "收起"
-		}
-		if ui.Button(c.Key("toggle-logs"), action+"日志").Label(action + title).Height(settingsControlHeight).FontSize(12).Clicked() {
-			v.open = !v.open
-			v.clearErr = ""
+		if ui.Button(c.Key("open-log-directory"), "打开日志目录").Label("打开" + title + "目录").Height(settingsControlHeight).FontSize(12).Clicked() {
+			*actionErr = ""
+			if err := store.openDirectory(mygo.Shell.ShowItemInFolder, mygo.Shell.OpenPath); err != nil {
+				*actionErr = "无法打开日志目录，请检查目录权限"
+				c.Announce(*actionErr)
+			}
 		}
 		if ui.Button(c.Key("clear-logs"), "清理日志").Label("清理" + title).Height(settingsControlHeight).FontSize(12).Disabled(count == 0).Clicked() {
 			if err := store.clear(); err != nil {
-				v.clearErr = "清理日志失败"
+				*actionErr = "清理日志失败"
 			} else {
-				v.clearErr = ""
+				*actionErr = ""
 				c.Announce(title + "已清理")
 			}
 		}
@@ -216,23 +218,6 @@ func (v *logViewer) settings(c *ui.Context, store *appLogStore, title string) {
 			if ui.Switch(c.Key("performance-switch"), &enabled).Label("记录性能日志").Changed() {
 				setPerformanceLogging(enabled)
 			}
-			if enabled && v.open {
-				c.After(performanceInterval)
-			}
 		}
 	})
-	if v.open {
-		settingsDivider(c)
-		content := store.text()
-		if content == "" {
-			content = "暂无日志"
-		}
-		colors := colorsFor(c.Theme().Dark)
-		ui.Column(c).FillWidth().Padding(10, settingsCardPadX, 12).Children(func() {
-			ui.Scroll(c.Key("log-scroll")).FillWidth().Height(156).Radius(8).
-				Background(colors.mediaPreview).Border(1, colors.hairline).Padding(10, 12).Children(func() {
-				ui.Text(c, content).FillWidth().FontSize(11).TextColor(c.Theme().TextMuted)
-			})
-		})
-	}
 }

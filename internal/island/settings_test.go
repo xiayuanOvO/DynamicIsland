@@ -299,6 +299,9 @@ func TestClipboardSettingTogglesHistoryEntrypoints(t *testing.T) {
 
 func TestClipboardSettingsRecoversUnreadableHistory(t *testing.T) {
 	a := island{statePath: filepath.Join(t.TempDir(), "settings.json")}
+	if err := os.MkdirAll(filepath.Dir(a.clipboardPath()), 0700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(a.clipboardPath(), bytes.Repeat([]byte("{"), 4096), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -703,7 +706,7 @@ func TestWeatherCacheAndOpenMeteo14DayForecast(t *testing.T) {
 	}
 }
 
-func TestAppLogViewerAndClearInSettings(t *testing.T) {
+func TestAppLogDirectoryAndClearInSettings(t *testing.T) {
 	prev := appLogs
 	appLogs = &appLogStore{}
 	t.Cleanup(func() { appLogs = prev })
@@ -715,17 +718,14 @@ func TestAppLogViewerAndClearInSettings(t *testing.T) {
 		settingsPage: settingsPageApp,
 	}
 	view := ui.NewTester(a.settingsView, settingsWidth, settingsHeight)
-	if err := view.Click("查看日志"); err != nil {
-		t.Fatal(err)
-	}
-	if !a.appLogViewer.open || !view.HasText("2026/11/24 weather wttr.in failed: timeout") {
-		t.Fatalf("log viewer should display recorded log lines: %v", view.Texts())
+	if _, ok := view.Find("打开运行日志目录"); !ok || !view.HasText("打开日志目录") || view.HasText("查看日志") {
+		t.Fatalf("missing log directory action: %v", view.Texts())
 	}
 	if err := view.Click("清理日志"); err != nil {
 		t.Fatal(err)
 	}
-	if count, _ := appLogs.status(); count != 0 || !view.HasText("暂无日志") {
-		t.Fatalf("clearing logs should empty the store and show empty state: count=%d texts=%v", count, view.Texts())
+	if count, _ := appLogs.status(); count != 0 || !view.HasText("打开日志目录") {
+		t.Fatalf("clearing logs should leave the directory accessible: count=%d texts=%v", count, view.Texts())
 	}
 }
 

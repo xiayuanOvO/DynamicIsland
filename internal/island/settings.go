@@ -285,7 +285,7 @@ func (a *island) openSettings() {
 			a.recording.editingShortcut, a.recording.shortcutProblem = false, ""
 			a.editingHotkey, a.hotkeyProblem = false, ""
 			a.openAtLoginErr = ""
-			a.appLogViewer, a.performanceViewer = logViewer{}, logViewer{}
+			a.appLogErr, a.performanceLogErr = "", ""
 			a.versionClicks, a.debugUnlocked = 0, false
 			if a.updates.phase == updateLatest {
 				a.updates.phase = updateIdle

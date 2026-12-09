@@ -129,7 +129,7 @@ func TestPerformanceAndAppLogIsolation(t *testing.T) {
 	flushLogs()
 	read := func(name string) string {
 		t.Helper()
-		data, err := os.ReadFile(filepath.Join(dir, name))
+		data, err := os.ReadFile(filepath.Join(dir, "logs", name))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -143,11 +143,8 @@ func TestPerformanceAndAppLogIsolation(t *testing.T) {
 
 	a := island{settingsPage: settingsPageApp, debugUnlocked: true, statePath: filepath.Join(dir, "settings.json")}
 	view := ui.NewTester(a.settingsView, settingsWidth, settingsHeight+540)
-	if err := view.Click("查看性能日志"); err != nil {
-		t.Fatal(err)
-	}
-	if !a.performanceViewer.open || a.appLogViewer.open || !view.HasText(performanceLogs.text()) {
-		t.Fatal("the performance viewer did not open independently")
+	if _, ok := view.Find("打开性能日志目录"); !ok || view.HasText(performanceLogs.text()) {
+		t.Fatal("debug settings should offer the performance log directory without inline logs")
 	}
 	if err := view.Click("清理性能日志"); err != nil {
 		t.Fatal(err)

@@ -11,6 +11,12 @@ import (
 	"time"
 )
 
+func (l *appLogStore) text() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return strings.Join(l.lines, "\n")
+}
+
 func TestAppLogBatchAndClear(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "app.log")
 	synctest.Test(t, func(t *testing.T) {
@@ -104,5 +110,28 @@ func TestAppLogRotationAndRetry(t *testing.T) {
 	data, err = os.ReadFile(store.path)
 	if err != nil || len(data) > appLogMaxBytes || !strings.HasSuffix(string(data), "last\n") {
 		t.Fatalf("rotation: size=%d err=%v", len(data), err)
+	}
+}
+
+func TestOpenLogDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "日志")
+	store := &appLogStore{}
+	store.init(filepath.Join(dir, "performance.log"))
+	var selected, opened string
+	reveal := func(path string) { selected = path }
+	open := func(path string) error { opened = path; return nil }
+	if err := store.openDirectory(reveal, open); err != nil || opened != dir || selected != "" {
+		t.Fatalf("missing log: opened=%q selected=%q err=%v", opened, selected, err)
+	}
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		t.Fatalf("missing directory: %v", err)
+	}
+	opened = ""
+	store.Write([]byte("待写入"))
+	if err := store.openDirectory(reveal, open); err != nil || selected != store.path || opened != "" {
+		t.Fatalf("pending log: opened=%q selected=%q err=%v", opened, selected, err)
+	}
+	if data, err := os.ReadFile(selected); err != nil || string(data) != "待写入\n" {
+		t.Fatalf("pending batch not flushed: %q, %v", data, err)
 	}
 }

@@ -28,8 +28,11 @@ func Run(appIcon []byte) {
 		log.Fatal(err)
 	}
 	statePath := filepath.Join(config, "DynamicIsland", "settings.json")
-	initAppLogging(statePath)
 	a := &island{statePath: statePath}
+	if err := a.migrateStorage(); err != nil {
+		log.Fatalf("migrate application data: %v", err)
+	}
+	initAppLogging(statePath)
 	if cache, err := os.UserCacheDir(); err == nil {
 		a.media.artworkCacheDir = filepath.Join(cache, "DynamicIsland", "artwork")
 	}

@@ -103,7 +103,7 @@ func (a *island) refreshClipboardPreview() {
 }
 
 func (a *island) clipboardPath() string {
-	return filepath.Join(filepath.Dir(a.statePath), "clipboard.db")
+	return a.dataPath("clipboard.db")
 }
 
 func (a *island) loadClipboard() {
@@ -146,8 +146,9 @@ func (a *island) loadClipboard() {
 
 func (a *island) resetClipboard() bool {
 	dir := filepath.Dir(a.statePath)
-	for _, name := range []string{"clipboard.db", "clipboard.db-journal", "clipboard.json", "clipboard-images"} {
-		if err := os.RemoveAll(filepath.Join(dir, name)); err != nil {
+	db := a.clipboardPath()
+	for _, path := range []string{db, db + "-journal", db + "-wal", db + "-shm", filepath.Join(dir, "clipboard.json"), filepath.Join(dir, "clipboard-images")} {
+		if err := os.RemoveAll(path); err != nil {
 			log.Printf("reset clipboard history: %v", err)
 			a.clipboard.problem = "清空历史失败"
 			return false

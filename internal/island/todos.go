@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -107,7 +106,7 @@ func sortTodos(items []todoItem) {
 }
 
 func (a *island) todosPath() string {
-	return filepath.Join(filepath.Dir(a.statePath), "todos.json")
+	return a.dataPath("todos.json")
 }
 
 func (a *island) loadTodos() {

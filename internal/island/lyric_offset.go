@@ -7,7 +7,6 @@ import (
 	"log"
 	"math"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"dynamicisland/internal/lyrics"
@@ -37,7 +36,7 @@ func lyricOffsetKey(song lyrics.Song) string {
 }
 
 func (a *island) lyricOffsetsPath() string {
-	return filepath.Join(filepath.Dir(a.statePath), "lyric-offsets.json")
+	return a.dataPath("lyric-offsets.json")
 }
 
 func (a *island) loadLyricOffsets() {
