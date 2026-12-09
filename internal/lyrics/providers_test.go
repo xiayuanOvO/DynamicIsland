@@ -32,6 +32,42 @@ func TestFindNetEaseTrackReturnsDurationForMatchingMix(t *testing.T) {
 	}
 }
 
+func TestChooseBestOnlineProviderOrder(t *testing.T) {
+	plain := func(provider int, name string, score float64) scoredLyrics {
+		return scoredLyrics{lines: Lines{{Text: name}}, priority: provider, score: score}
+	}
+	timed := func(c scoredLyrics) scoredLyrics {
+		c.lines = Lines{{Text: c.lines[0].Text, Words: []Word{{Text: c.lines[0].Text, End: 1}}}}
+		return c
+	}
+	qq := plain(providerPriorityQQ, "QQ", 4.5)
+	netease := plain(providerPriorityNetEase, "NetEase", 0.1)
+	kugou := plain(providerPriorityKugou, "Kugou", 0)
+	lrclib := plain(providerPriorityLRCLIB, "LRCLIB", 0)
+	for _, tc := range []struct {
+		name       string
+		candidates []scoredLyrics
+		want       scoredLyrics
+	}{
+		{"QQ words despite score gap", []scoredLyrics{timed(kugou), timed(netease), timed(qq)}, timed(qq)},
+		{"QQ words over closer plain match", []scoredLyrics{timed(qq), netease}, timed(qq)},
+		{"NetEase words", []scoredLyrics{qq, timed(kugou), timed(netease)}, timed(netease)},
+		{"Kugou words", []scoredLyrics{qq, netease, timed(kugou)}, timed(kugou)},
+		{"QQ plain", []scoredLyrics{lrclib, kugou, netease, qq}, qq},
+		{"NetEase plain", []scoredLyrics{{}, kugou, netease}, netease},
+		{"Kugou plain", []scoredLyrics{lrclib, kugou}, kugou},
+		{"LRCLIB only as fallback", []scoredLyrics{timed(lrclib), qq}, qq},
+		{"LRCLIB fallback", []scoredLyrics{{}, lrclib}, lrclib},
+		{"no lyrics", []scoredLyrics{{}}, scoredLyrics{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := chooseBestOnline(tc.candidates); !slices.EqualFunc(got, tc.want.lines, Line.Equal) {
+				t.Fatalf("got %+v, want %+v", got, tc.want.lines)
+			}
+		})
+	}
+}
+
 func TestLoadOnlineFallsBackToKugou(t *testing.T) {
 	song := Song{Title: "月光列车 (女声版)", Artist: "林海风", Duration: 226}
 	for _, test := range []struct {

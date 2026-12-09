@@ -117,20 +117,3 @@ func TestLoadOnlinePrefersQQWordTimedLyricsOverLineSynced(t *testing.T) {
 		t.Fatalf("expected QQ word-timed lyrics to win, got %+v", got)
 	}
 }
-
-func TestChooseBestOnlineRespectsAccuracyOverWords(t *testing.T) {
-	accurateLine := scoredLyrics{
-		lines:    Lines{{At: 1, Text: "正确版本"}},
-		score:    0.1,
-		priority: providerPriorityNetEase,
-	}
-	driftedWord := scoredLyrics{
-		lines:    Lines{{At: 1, Text: "偏差版本", Words: []Word{{Text: "偏差版本", Start: 1, End: 2}}}},
-		score:    4.5,
-		priority: providerPriorityQQ,
-	}
-	got := chooseBestOnline([]scoredLyrics{driftedWord, accurateLine})
-	if len(got) != 1 || got[0].Text != "正确版本" {
-		t.Fatalf("expected more accurate match to win when score gap > 3, got %+v", got)
-	}
-}

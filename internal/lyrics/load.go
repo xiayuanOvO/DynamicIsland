@@ -192,8 +192,8 @@ func sameText(a, b string) bool {
 const (
 	providerPriorityQQ      = 0
 	providerPriorityNetEase = 1
-	providerPriorityLRCLIB  = 2
-	providerPriorityKugou   = 3
+	providerPriorityKugou   = 2
+	providerPriorityLRCLIB  = 3
 )
 
 type scoredLyrics struct {
@@ -206,10 +206,10 @@ func loadOnline(ctx context.Context, client *http.Client, song Song) Lines {
 	sources := []func(context.Context, *http.Client, Song) scoredLyrics{
 		searchQQScored,
 		searchNetEaseScored,
+		searchKugouScored,
 		func(ctx context.Context, client *http.Client, song Song) scoredLyrics {
 			return searchLRCLIBScored(ctx, client, "https://lrclib.net/api/search", song)
 		},
-		searchKugouScored,
 	}
 	variants := []Song{song}
 	if simplified := simplifySong(song); simplified != song {
@@ -251,38 +251,25 @@ func loadOnline(ctx context.Context, client *http.Client, song Song) Lines {
 	return chooseBestOnline(fallback)
 }
 
-// chooseBestOnline picks the most accurate lyrics across providers.
-// Within 3 score points of the best match (e.g. <= 3s duration delta), word-timed
-// lyrics are preferred, then provider priority (QQ > NetEase > LRCLIB > Kugou).
+// Providers already filter recordings by song metadata. Prefer word timing
+// across matching recordings, then QQ, NetEase and Kugou. LRCLIB is a fallback.
 func chooseBestOnline(candidates []scoredLyrics) Lines {
-	if len(candidates) == 0 {
-		return nil
-	}
-	minScore := math.Inf(1)
+	var best scoredLyrics
 	for _, c := range candidates {
-		if len(c.lines) > 0 && c.score < minScore {
-			minScore = c.score
-		}
-	}
-	if math.IsInf(minScore, 1) {
-		return nil
-	}
-	bestIdx := -1
-	for i, c := range candidates {
-		if len(c.lines) == 0 || c.score > minScore+3 {
+		if len(c.lines) == 0 {
 			continue
 		}
-		if bestIdx < 0 || betterOnlineCandidate(c, candidates[bestIdx]) {
-			bestIdx = i
+		if len(best.lines) == 0 || betterOnlineCandidate(c, best) {
+			best = c
 		}
 	}
-	if bestIdx < 0 {
-		return nil
-	}
-	return candidates[bestIdx].lines
+	return best.lines
 }
 
 func betterOnlineCandidate(a, b scoredLyrics) bool {
+	if a.priority != b.priority && (a.priority == providerPriorityLRCLIB || b.priority == providerPriorityLRCLIB) {
+		return a.priority < b.priority
+	}
 	aw, bw := a.lines.HasWords(), b.lines.HasWords()
 	if aw != bw {
 		return aw
