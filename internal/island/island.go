@@ -236,21 +236,28 @@ func (a *island) start() {
 }
 
 func (a *island) trayMenu() *mygo.Menu {
-	items := []*mygo.MenuItem{
-		{Label: "显示灵动岛", Click: func(*mygo.MenuItem, *mygo.Window) { a.show() }},
-		{Label: "待办事项…", Click: func(*mygo.MenuItem, *mygo.Window) { a.openTodos() }},
+	visibility := &mygo.MenuItem{
+		ID:    "toggle-visibility",
+		Label: "隐藏灵动岛",
+		Click: func(*mygo.MenuItem, *mygo.Window) { a.hide() },
 	}
-	if a.clipboard.Recording {
-		items = append(items, &mygo.MenuItem{ID: "clipboard-history", Label: "剪贴板历史…", Click: func(*mygo.MenuItem, *mygo.Window) { a.openClipboard(false) }})
+	if a.hiddenByUser {
+		visibility.Label = "显示灵动岛"
+		visibility.Click = func(*mygo.MenuItem, *mygo.Window) { a.show() }
 	}
-	return mygo.NewMenu(append(items, []*mygo.MenuItem{
-		mygo.Separator(),
+	return mygo.NewMenu([]*mygo.MenuItem{
 		{Label: "回到屏幕顶部", Click: func(*mygo.MenuItem, *mygo.Window) { a.recenter() }},
-		{Label: "隐藏灵动岛", Click: func(*mygo.MenuItem, *mygo.Window) { a.hide() }},
+		visibility,
 		mygo.Separator(),
 		{Label: "设置…", Click: func(*mygo.MenuItem, *mygo.Window) { a.openSettings() }},
 		{Label: "退出", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
-	}...))
+	})
+}
+
+func (a *island) syncTrayMenu() {
+	if a.tray != nil {
+		a.tray.SetMenu(a.trayMenu())
+	}
 }
 
 func (a *island) createTray() {
@@ -334,6 +341,7 @@ func (a *island) setExpanded(expanded bool) {
 func (a *island) hide() {
 	a.hiddenByUser = true
 	a.hideWindows()
+	a.syncTrayMenu()
 }
 
 func (a *island) hideWindows() {
@@ -347,24 +355,33 @@ func (a *island) hideWindows() {
 	}
 	a.face = idleFaceState{}
 	a.media.stopWave()
-	a.win.Hide()
+	if a.win != nil {
+		a.win.Hide()
+	}
 }
 
 func (a *island) show() {
 	a.hiddenByUser = false
+	a.syncTrayMenu()
 	if a.hiddenForFullscreen {
 		return
 	}
-	a.win.Show()
-	a.win.Focus()
+	if a.win != nil {
+		a.win.Show()
+		a.win.Focus()
+	}
 	a.setExpanded(true)
 }
 
 func (a *island) showPanel() {
+	wasHidden := a.hiddenByUser
 	a.hiddenByUser = false
 	if a.win != nil && !a.win.IsVisible() && !a.hiddenForFullscreen {
 		a.show()
 		return
+	}
+	if wasHidden {
+		a.syncTrayMenu()
 	}
 	a.setExpanded(true)
 	if a.win != nil && !a.hiddenForFullscreen {

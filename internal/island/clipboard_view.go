@@ -92,9 +92,6 @@ func (a *island) clipboardSettings(c *ui.Context) {
 			if !recording {
 				history.open, history.confirmClear = false, false
 			}
-			if a.tray != nil {
-				a.tray.SetMenu(a.trayMenu())
-			}
 			if a.win != nil {
 				a.win.Invalidate()
 			}

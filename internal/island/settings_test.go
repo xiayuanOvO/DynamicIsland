@@ -271,9 +271,8 @@ func TestClipboardSettingTogglesHistoryEntrypoints(t *testing.T) {
 		}
 		islandView.Frame()
 		_, card := islandView.Find("剪贴板")
-		menu := a.trayMenu().ItemByID("clipboard-history")
-		if a.clipboard.Recording != enabled || card != enabled || (menu != nil) != enabled || (a.clipboard.stop != nil) != enabled {
-			t.Fatalf("setting %t did not update recording, island, and tray together", enabled)
+		if a.clipboard.Recording != enabled || card != enabled || a.trayMenu().ItemByID("clipboard-history") != nil || (a.clipboard.stop != nil) != enabled {
+			t.Fatalf("setting %t did not update recording and island together", enabled)
 		}
 		reopened := island{statePath: a.statePath}
 		reopened.loadClipboard()
@@ -283,7 +282,7 @@ func TestClipboardSettingTogglesHistoryEntrypoints(t *testing.T) {
 			t.Fatal("the setting or existing history was not persisted")
 		}
 		if enabled {
-			menu.Click(menu, nil)
+			a.openClipboard(false)
 			islandView.Frame()
 			if _, ok := islandView.Find("记录剪贴板"); !a.clipboard.open || ok || !islandView.HasText("样本文字") {
 				t.Fatal("history should open with the saved entries and keep the switch in settings")
@@ -294,6 +293,56 @@ func TestClipboardSettingTogglesHistoryEntrypoints(t *testing.T) {
 				t.Fatal("history opened while recording was disabled")
 			}
 		}
+	}
+}
+
+func TestTrayMenuItemsAndVisibilityToggle(t *testing.T) {
+	var a island
+	a.clipboard.Recording = true
+
+	labels := func(m *mygo.Menu) []string {
+		var got []string
+		for _, item := range m.Items() {
+			if item.Type == mygo.MenuItemSeparator {
+				got = append(got, "-")
+			} else {
+				got = append(got, item.Label)
+			}
+		}
+		return got
+	}
+
+	menu := a.trayMenu()
+	wantVisible := []string{"回到屏幕顶部", "隐藏灵动岛", "-", "设置…", "退出"}
+	if got := labels(menu); !slices.Equal(got, wantVisible) {
+		t.Fatalf("visible tray menu = %v, want %v", got, wantVisible)
+	}
+
+	toggle := menu.ItemByID("toggle-visibility")
+	if toggle == nil {
+		t.Fatal("missing toggle-visibility tray menu item")
+	}
+	toggle.Click(toggle, nil)
+	if !a.hiddenByUser {
+		t.Fatal("clicking 隐藏灵动岛 did not mark island as hidden")
+	}
+
+	menu = a.trayMenu()
+	wantHidden := []string{"回到屏幕顶部", "显示灵动岛", "-", "设置…", "退出"}
+	if got := labels(menu); !slices.Equal(got, wantHidden) {
+		t.Fatalf("hidden tray menu = %v, want %v", got, wantHidden)
+	}
+
+	toggle = menu.ItemByID("toggle-visibility")
+	if toggle == nil {
+		t.Fatal("missing toggle-visibility tray menu item when hidden")
+	}
+	toggle.Click(toggle, nil)
+	if a.hiddenByUser {
+		t.Fatal("clicking 显示灵动岛 did not restore island visibility")
+	}
+	if got := labels(a.trayMenu()); !slices.Equal(got, wantVisible) {
+		t.Fatalf("restored tray menu = %v, want %v", got, wantVisible)
 	}
 }
 
