@@ -52,15 +52,7 @@ func Run(appIcon []byte) {
 	}
 
 	mygo.App.OnNotificationClick(func(id string) {
-		if strings.HasPrefix(id, "todo-") {
-			mygo.App.WhenReady(a.openTodos)
-		} else if strings.HasPrefix(id, "screenrec-") {
-			mygo.App.WhenReady(a.revealLastRecording)
-		} else if strings.HasPrefix(id, "timer-") {
-			mygo.App.WhenReady(a.openTimer)
-		} else if strings.HasPrefix(id, "battery-") {
-			mygo.App.WhenReady(a.openBattery)
-		}
+		mygo.App.WhenReady(func() { a.handleNotificationClick(id) })
 	})
 	mygo.App.OnSecondInstance(func([]string, string) {
 		mygo.App.WhenReady(a.show)
@@ -80,4 +72,16 @@ func Run(appIcon []byte) {
 		os.Exit(1)
 	}
 	flushLogs()
+}
+
+func (a *island) handleNotificationClick(id string) {
+	if strings.HasPrefix(id, "todo-") {
+		a.openTodos()
+	} else if strings.HasPrefix(id, "screenrec-") {
+		a.revealLastRecording()
+	} else if strings.HasPrefix(id, "timer-") {
+		a.openTimer()
+	} else if strings.HasPrefix(id, "battery-") {
+		a.openBattery()
+	}
 }

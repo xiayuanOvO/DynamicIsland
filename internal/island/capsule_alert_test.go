@@ -292,3 +292,42 @@ func TestIdleSettingsHasTomorrowRainSwitch(t *testing.T) {
 		t.Fatal("toggling tomorrow rain switch should disable TomorrowRainAlert")
 	}
 }
+
+func TestBatteryNotificationClickPreservesActiveTodoDraft(t *testing.T) {
+	due := time.Date(2026, 12, 10, 14, 30, 0, 0, time.Local)
+	draft := &todoDraft{
+		item: todoItem{
+			Title:       "未保存的待办草稿",
+			Due:         due,
+			LeadMinutes: 15,
+		},
+		scheduled: true,
+	}
+	a := &island{
+		expanded: true,
+		todos: todoComponent{
+			open:  true,
+			draft: draft,
+		},
+		battery: islandBattery{
+			readings: []battery.Reading{
+				{ID: "mouse-1", Name: "无线鼠标", Kind: battery.Mouse, Percent: 10},
+			},
+		},
+	}
+
+	// Clicking a low-battery system notification while editing a todo draft must not drop the draft.
+	a.handleNotificationClick("battery-mouse-1:0")
+	if !a.expanded || !a.todos.open || a.todos.draft != draft || a.todos.draft.item.Title != "未保存的待办草稿" {
+		t.Fatalf("battery notification click should preserve active todo draft, got expanded=%v todosOpen=%v draft=%+v",
+			a.expanded, a.todos.open, a.todos.draft)
+	}
+
+	// Once no todo draft is active, clicking the battery notification opens the main panel overview.
+	a.todos.draft = nil
+	a.handleNotificationClick("battery-mouse-1:0")
+	if !a.expanded || a.todos.open || a.todos.draft != nil {
+		t.Fatalf("battery notification click without draft should open main panel, got expanded=%v todosOpen=%v draft=%+v",
+			a.expanded, a.todos.open, a.todos.draft)
+	}
+}

@@ -138,9 +138,15 @@ func shouldNotifyLowBattery(prev lowBatteryAlert, hasPrev bool, percent int, now
 }
 
 func (a *island) openBattery() {
+	if a.todos.draft != nil {
+		a.todos.open = true
+		a.showPanel()
+		a.extendHoverGrace()
+		return
+	}
 	a.editingWidgets = false
 	a.todos.open = false
-	a.todos.draft, a.todos.leaving = nil, nil
+	a.todos.leaving = nil
 	a.clipboard.open, a.clipboard.confirmClear = false, false
 	a.idle.weatherOpen = false
 	a.showPanel()
