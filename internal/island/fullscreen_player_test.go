@@ -830,3 +830,166 @@ func TestPlayerFocusLineFit(t *testing.T) {
 		}
 	}
 }
+
+func TestPlayerWordEffectMenu(t *testing.T) {
+	p, a := testPlayer(t)
+	v := ui.NewTester(func(c *ui.Context) { p.view(c, a) }, 960, 640)
+	for _, option := range []playerWordOption{{wordSustain, "长音辉光"}, {wordLens, "追焦"}, {wordPrism, "棱镜"}, {wordSilk, "流绸"}, {wordDefault, "布局默认"}} {
+		if err := v.Click("播放样式"); err != nil {
+			t.Fatal(err)
+		}
+		if err := v.ChooseMenuItem("逐字效果", option.name); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := loadSettings(a.settingsPath())
+		if err != nil || saved.PlayerWordEffect != option.id || a.settings.PlayerWordEffect != option.id || p.layout != 0 || p.effect != 0 {
+			t.Fatalf("%s: saved=%q active=%q layout=%d background=%d err=%v", option.name, saved.PlayerWordEffect, a.settings.PlayerWordEffect, p.layout, p.effect, err)
+		}
+	}
+	if err := os.WriteFile(a.settingsPath(), []byte(`{"playerWordEffect":"unknown"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := loadSettings(a.settingsPath()); err != nil || saved.PlayerWordEffect != wordDefault {
+		t.Fatalf("unknown effect: %q, %v", saved.PlayerWordEffect, err)
+	}
+}
+
+func TestPlayerWordEffectFrames(t *testing.T) {
+	p, a := testPlayer(t)
+	line := a.lyrics.cache[songForTrack(a.media.track)].lines[0]
+	l := playerLyricState{pos: 80.25}
+	view := func(c *ui.Context) {
+		ui.Box(c).Fill().Background(ink).Children(func() { p.currentLyric(c, line, l, 300, 44, ui.Center) })
+	}
+	v := ui.NewTester(view, 300, 72)
+	frames := map[wordEffect][]byte{}
+	for _, option := range playerWordEffects {
+		l.effect = option.id
+		v.Frame()
+		frame := bytes.Clone(v.Image().Pix)
+		for id, previous := range frames {
+			if bytes.Equal(frame, previous) {
+				t.Fatalf("identical effects %q and %q", id, l.effect)
+			}
+		}
+		frames[l.effect] = frame
+		v.Advance(time.Second)
+		if !bytes.Equal(frame, v.Image().Pix) {
+			t.Fatalf("%q moved while paused", l.effect)
+		}
+		l.pos = 79.25
+		v.Frame()
+		if bytes.Equal(frame, v.Image().Pix) {
+			t.Fatalf("%q ignored seek", l.effect)
+		}
+		l.pos = 80.25
+	}
+	reduced := ui.NewTesterWith(view, 300, 72, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	if !reduced.HasText(line.Text) {
+		t.Fatal("missing plain lyric with reduced motion")
+	}
+	line.Words = nil
+	v.Frame()
+	if !v.HasText(line.Text) {
+		t.Fatal("missing plain lyric without timing")
+	}
+}
+
+func TestPlayerWordEffectLayouts(t *testing.T) {
+	for i, layout := range playerLayouts {
+		p, a := testPlayer(t)
+		p.layout = i
+		a.settings.PlayerWordEffect = wordLens
+		ui.NewTester(func(c *ui.Context) { layout.render(p, c, a, 960, 640) }, 960, 640)
+		if len(p.words.rows) == 0 {
+			t.Fatalf("%s skipped timed lyric", layout.name)
+		}
+	}
+}
+
+func TestPlayerWordFront(t *testing.T) {
+	row := cachedWordRow{lineW: 120, spans: []wordSpanLayout{
+		{start: 1, end: 1.2, endX: 40},
+		{start: 1.2, end: 2.6, startX: 40, endX: 80},
+		{start: 3.2, end: 3.5, startX: 80, endX: 120},
+	}}
+	previous := float32(-100)
+	for i := 70; i <= 380; i++ {
+		x, strength := row.wordFront(float64(i)/100, 50)
+		if x < previous || strength < 0 || strength > 1 {
+			t.Fatalf("at %d: front=%f after %f, strength=%f", i, x, previous, strength)
+		}
+		previous = x
+	}
+	_, join := row.wordFront(1.2, 50)
+	_, sustain := row.wordFront(1.9, 50)
+	rest, quiet := row.wordFront(2.9, 50)
+	end, settled := row.wordFront(3.8, 50)
+	if join <= 0 || sustain <= join || rest != 80 || quiet != 0 || end <= row.lineW || settled != 0 {
+		t.Fatalf("join=%f sustain=%f rest=(%f,%f) end=(%f,%f)", join, sustain, rest, quiet, end, settled)
+	}
+}
+
+func TestSustainMotion(t *testing.T) {
+	for _, tc := range []struct{ elapsed, duration float64 }{{0.15, 0.3}, {0, 2}, {2 + wordRelease, 2}} {
+		if scale, glow := sustainMotion(tc.elapsed, tc.duration); scale != 0 || glow != 0 {
+			t.Fatalf("unexpected emphasis at %+v: %v %v", tc, scale, glow)
+		}
+	}
+	rise, light := sustainMotion(0.28, 2)
+	peak, bright := sustainMotion(1.5, 2)
+	medium, _ := sustainMotion(0.55, 0.8)
+	fall, fade := sustainMotion(1.93, 2)
+	rest, tail := sustainMotion(2.12, 2)
+	if !(rise > light && light > 0 && peak > rise && peak > medium && medium > 0 && bright > light && peak > 0.95 && bright > 0.95) {
+		t.Fatalf("attack: rise=%v light=%v peak=%v bright=%v medium=%v", rise, light, peak, bright, medium)
+	}
+	if !(fall < peak && fade < bright && fall > 0 && fade > fall && rest == 0 && tail > 0 && tail < fade) {
+		t.Fatalf("release: fall=%v fade=%v rest=%v tail=%v", fall, fade, rest, tail)
+	}
+}
+
+func TestSustainMotionSmoothRelease(t *testing.T) {
+	// A held note should have one continuous rise and fall. At 60 Hz the
+	// glyph should change by less than 0.75% of its original size per frame.
+	for _, duration := range []float64{0.8, 1.4, 2, 4} {
+		var previous float32
+		falling := false
+		for frame := 0; frame <= int((duration+wordRelease)*60); frame++ {
+			swell, _ := sustainMotion(float64(frame)/60, duration)
+			delta := swell - previous
+			if delta < 0 {
+				falling = true
+			}
+			if (falling && delta > 0) || math.Abs(float64(delta)*sustainScale) > 0.0075 {
+				t.Fatalf("duration %.2f frame %d: swell %.5f to %.5f", duration, frame, previous, swell)
+			}
+			previous = swell
+		}
+	}
+}
+
+func TestSustainDisplayFrames(t *testing.T) {
+	p, a := testPlayer(t)
+	line := a.lyrics.cache[songForTrack(a.media.track)].lines[0]
+	l := playerLyricState{effect: wordSustain}
+	v := ui.NewTester(func(c *ui.Context) {
+		p.currentLyric(c, line, l, 120, 16, ui.Center)
+	}, 120, 30)
+	for _, tc := range []struct {
+		pos              float64
+		playing, animate bool
+	}{
+		{79.25, true, true}, // short syllable
+		{80, true, true},    // sustained syllable
+		{80, false, false},
+		{81.05, true, true}, // halo tail
+		{81.2, true, false},
+	} {
+		l.pos, l.playing = tc.pos, tc.playing
+		v.Frame()
+		if v.FramePending() != tc.animate {
+			t.Fatalf("position %v playing=%v: display frame pending=%v", l.pos, l.playing, v.FramePending())
+		}
+	}
+}

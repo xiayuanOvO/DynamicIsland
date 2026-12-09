@@ -29,6 +29,7 @@ type fullscreenPlayer struct {
 	opacity, clock, mistClock       float32
 	layout                          int
 	stylesOpen                      bool
+	animatingWords                  bool
 	lyricArea                       ui.Rect
 	words                           cachedWordLayout
 }
@@ -203,6 +204,7 @@ func (p *fullscreenPlayer) view(c *ui.Context, a *island) {
 	}
 	p.updateArtwork(&a.media)
 	p.lyricArea = ui.Rect{}
+	p.animatingWords = false
 	frame := playerFrame{effect: p.effect, palette: rimGlowPalette(a.media.artworkColor, true)}
 	if playerEffects[p.effect].id == "artwork" && p.art.tones[0].A != 0 {
 		frame.palette = p.art.tones

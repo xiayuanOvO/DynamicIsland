@@ -85,6 +85,20 @@ func (p *fullscreenPlayer) transport(c *ui.Context, a *island, width float32, in
 					}
 				}
 				menu.Separator()
+				if !c.Preferences().ReduceMotion {
+					menu.Submenu("逐字效果", func(sub *ui.Menu) {
+						for _, option := range playerWordEffects {
+							selected := a.settings.PlayerWordEffect == option.id
+							if sub.Item(option.name).Radio(selected).Chosen() && !selected {
+								a.settings.PlayerWordEffect = option.id
+								p.lastInput = c.Now()
+								a.settingsSaveAt = p.lastInput
+								a.saveSettings()
+							}
+						}
+					})
+					menu.Separator()
+				}
 				menu.Item("背景效果").Disabled(true)
 				for i, effect := range playerEffects {
 					if menu.Item(effect.name).Radio(i == p.effect).Chosen() {

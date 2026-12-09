@@ -160,13 +160,19 @@ func (p *fullscreenPlayer) drawBackground(painter *ui.Painter, r ui.Rect, frame 
 	}
 	fade := clamp32(float32(now.Sub(p.scene.switched).Seconds()/0.42), 0, 1)
 	interval := time.Second / 6
-	if painter.Accelerated() && playing && (mist || max(e.swell, e.low, e.mid, e.high, e.pulse) > 0.006) {
+	animated := painter.Accelerated() && playing && (mist || max(e.swell, e.low, e.mid, e.high, e.pulse) > 0.006)
+	if animated {
 		// MyGo paces these repaints to the display, including 59.94 Hz panels.
 		painter.AnimationFrameRate(30)
 		interval = 0
+		if p.animatingWords {
+			// Reuse the background between 30 Hz updates when lyrics request
+			// every display refresh. Allow a little jitter around the deadline.
+			interval = time.Second/30 - 2*time.Millisecond
+		}
 	}
 	p.scene.draw(painter, r, frame, fade, interval)
-	if interval > 0 {
+	if !animated {
 		wait := interval - now.Sub(p.scene.rendered)
 		if fade < 1 {
 			wait = min(wait, time.Second/30)

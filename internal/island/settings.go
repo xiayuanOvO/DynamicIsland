@@ -64,6 +64,7 @@ type appSettings struct {
 	PlayerLayout         string              `json:"playerLayout,omitempty"`
 	PlayerEffect         string              `json:"playerEffect,omitempty"`
 	PlayerFocusEffect    string              `json:"playerFocusEffect,omitempty"`
+	PlayerWordEffect     wordEffect          `json:"playerWordEffect,omitempty"`
 	WaveFPS              int                 `json:"waveFPS"`
 	RimGlow              int                 `json:"rimGlow,omitempty"`
 	CoverStyle           int                 `json:"coverStyle,omitempty"`
@@ -170,6 +171,9 @@ func loadSettings(path string) (appSettings, error) {
 	}
 	if settings.PlayerFocusEffect != "" {
 		settings.PlayerFocusEffect = playerEffects[playerEffectIndex(settings.PlayerFocusEffect)].id
+	}
+	if !slices.ContainsFunc(playerWordEffects, func(e playerWordOption) bool { return e.id == settings.PlayerWordEffect }) {
+		settings.PlayerWordEffect = wordDefault
 	}
 	if !slices.Contains(waveFrameRates, settings.WaveFPS) {
 		settings.WaveFPS = defaults.WaveFPS

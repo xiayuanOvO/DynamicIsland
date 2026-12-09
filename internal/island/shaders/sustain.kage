@@ -1,0 +1,10 @@
+package main
+
+var Growth vec2
+var Lift float
+
+// Scale a fixed glyph layer so nearby sizes share the same rasterized strokes.
+func LayerEffect(pos vec2) vec4 {
+    origin := vec2(0,rectSize().y*0.5)
+    return layerSample(origin+(pos-origin+vec2(0,Lift))/(vec2(1)+Growth))
+}

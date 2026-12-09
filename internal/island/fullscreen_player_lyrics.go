@@ -11,10 +11,35 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+type wordEffect string
+
+const (
+	wordDefault wordEffect = ""
+	wordSustain wordEffect = "sustain"
+	wordSilk    wordEffect = "silk"
+	wordLens    wordEffect = "lens"
+	wordPrism   wordEffect = "prism"
+)
+
+type playerWordOption struct {
+	id   wordEffect
+	name string
+}
+
+var playerWordEffects = []playerWordOption{
+	{wordDefault, "布局默认"},
+	{wordSustain, "长音辉光"},
+	{wordSilk, "流绸"},
+	{wordLens, "追焦"},
+	{wordPrism, "棱镜"},
+}
+
 type playerLyricState struct {
 	lines       lyrics.Lines
 	index       int
 	pos, offset float64
+	playing     bool
+	effect      wordEffect
 }
 
 func (a *island) playerLyrics(c *ui.Context) playerLyricState {
@@ -33,13 +58,20 @@ func (a *island) playerLyrics(c *ui.Context) playerLyricState {
 	if track.Playing && track.Rate > 0 && next > pos {
 		c.After(time.Duration((next - pos) / track.Rate * float64(time.Second)))
 	}
-	return playerLyricState{lines: lines, index: index, pos: pos, offset: offset}
+	return playerLyricState{lines: lines, index: index, pos: pos, offset: offset, playing: track.Playing, effect: a.settings.PlayerWordEffect}
 }
 
-func (p *fullscreenPlayer) currentLyric(c *ui.Context, line lyrics.Line, pos float64, width, size float32, align ui.Align, playing bool) {
+func (p *fullscreenPlayer) currentLyric(c *ui.Context, line lyrics.Line, l playerLyricState, width, size float32, align ui.Align) {
+	if !p.timedLyric(c, line, l, width, size, align, 600, white) {
+		ui.Text(c, line.Text).Width(width).MaxLines(2).Ellipsis("…").TextAlign(align).FontSize(size).FontWeight(600).TextColor(white).TextShadow(0, 1, 5, ink.Alpha(0.34))
+	}
+}
+
+// Leave the native line clamp to each layout when the timed text does not fit.
+func (p *fullscreenPlayer) timedLyric(c *ui.Context, line lyrics.Line, l playerLyricState, width, size float32, align ui.Align, weight int, color ui.Color) bool {
 	var rows []cachedWordRow
 	if len(line.Words) > 0 && !c.Preferences().ReduceMotion {
-		rows = p.words.ensure(c, line.Text, line.Words, width, size, 600, true, c.Direction())
+		rows = p.words.ensure(c, line.Text, line.Words, width, size, weight, true, c.Direction())
 		// Word layout supports two rows. Longer text uses the native line clamp.
 		for _, row := range rows {
 			if n := len(row.spans); n == 0 || row.spans[n-1].endX > width+1 {
@@ -49,18 +81,48 @@ func (p *fullscreenPlayer) currentLyric(c *ui.Context, line lyrics.Line, pos flo
 		}
 	}
 	if len(rows) == 0 {
-		ui.Text(c, line.Text).Width(width).MaxLines(2).Ellipsis("…").TextAlign(align).FontSize(size).FontWeight(600).TextColor(white).TextShadow(0, 1, 5, ink.Alpha(0.34))
-		return
+		return false
 	}
 	rowH := size * 1.32
-	ui.Box(c.Key("words")).Width(width).Height(rowH * float32(len(rows))).FontSize(size).FontWeight(600).Role(ui.RoleText).Label(line.Text).Children(func() {
+	ui.Box(c.Key("words")).Width(width).Height(rowH * float32(len(rows))).FontSize(size).FontWeight(weight).Role(ui.RoleText).Label(line.Text).Children(func() {
 		for i, row := range rows {
-			renderCachedWordRow(c, strconv.Itoa(i), row, pos, float32(i)*rowH, rowH, width, align, white.Alpha(0.54), white, white)
+			if l.effect == wordDefault {
+				renderCachedWordRow(c, strconv.Itoa(i), row, l.pos, float32(i)*rowH, rowH, width, align, color.Alpha(0.54), color, color)
+			} else {
+				renderPlayerWordEffect(c.Key(i), row, l, float32(i)*rowH, rowH, width, align, color)
+			}
 		}
 	})
-	if playing && pos < line.Words[len(line.Words)-1].End {
-		c.After(time.Second / 24)
+	if !l.playing {
+		return true
 	}
+	end := line.Words[len(line.Words)-1].End
+	if l.effect == wordSustain {
+		// Follow display refresh throughout the sweep, including handoffs
+		// between short and sustained notes. Poll more slowly in gaps.
+		for _, word := range line.Words {
+			if l.pos < word.Start {
+				break
+			}
+			until := word.End
+			if word.End-word.Start > sustainThreshold {
+				until += wordRelease
+			}
+			if l.pos < until {
+				p.animatingWords = true
+				c.AnimationFrame()
+				return true
+			}
+		}
+	}
+	if l.effect == wordDefault {
+		if l.pos < end {
+			c.After(time.Second / 24)
+		}
+	} else if l.pos < end+wordRelease {
+		c.After(time.Second / 30)
+	}
+	return true
 }
 
 func (p *fullscreenPlayer) scrollingLyrics(c *ui.Context, a *island, l playerLyricState, box ui.Rect, align ui.Align, size, opacity float32) {
@@ -120,7 +182,7 @@ func (p *fullscreenPlayer) scrollingLyrics(c *ui.Context, a *island, l playerLyr
 				scale := 0.94 + 0.06*emphasis
 				ui.Box(c.Key("line")).Width(box.W).Height(pitch).Center().Scale(scale, scale).TransformOrigin(origin, 0.5).Children(func() {
 					if i == l.index {
-						p.currentLyric(c, line, l.pos, box.W, size, align, track.Playing)
+						p.currentLyric(c, line, l, box.W, size, align)
 					} else {
 						ui.Text(c, line.Text).Width(box.W).MaxLines(2).Ellipsis("…").TextAlign(align).FontSize(size).FontWeight(600).TextColor(white).TextShadow(0, 1, 4, ink.Alpha(0.22))
 					}

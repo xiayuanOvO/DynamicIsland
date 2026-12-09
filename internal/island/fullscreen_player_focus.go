@@ -3,20 +3,13 @@ package island
 import (
 	"math"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 )
 
-var focusWave = sync.OnceValue(func() *shader.Shader {
-	src, err := playerSources.ReadFile("shaders/focus.kage")
-	if err != nil {
-		panic(err)
-	}
-	return shader.MustCompile(string(src))
-})
+var focusWave = lyricShader("focus")
 
 // Anchor the blur to playback time so seeking never animates through skipped lines.
 func (p *fullscreenPlayer) focusLayout(c *ui.Context, a *island, w, h float32) ui.Point {
@@ -81,6 +74,9 @@ func (p *fullscreenPlayer) focusLayout(c *ui.Context, a *island, w, h float32) u
 				group.Blur(size * 0.035 * blur).Opacity(1 - 0.66*blur*blur)
 			}
 			group.Children(func() {
+				if l.effect != wordDefault && p.timedLyric(c, line, l, width, size, ui.Center, weight, color) {
+					return
+				}
 				label := ui.Text(c, text).Width(width).TextAlign(ui.Center).Balance().FontWeight(weight).FontSize(size).LineHeight(1.28).MaxLines(3).Ellipsis("…").TextColor(color.Alpha(0.85))
 				if amplitude > 0 {
 					label.Effect(focusWave().Effect(shader.Options{

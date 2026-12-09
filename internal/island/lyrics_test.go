@@ -541,3 +541,43 @@ func TestLyricOverlayWrappedWordByWordHighlight(t *testing.T) {
 		t.Fatalf("wrapped word-timed line should highlight across both rows: early=%d late=%d", early, late)
 	}
 }
+
+func TestTimedLyricsKeepWordSpacingAfterWrap(t *testing.T) {
+	const size = 48
+	const text = "I see the faces they say"
+	for _, tc := range []struct {
+		tokens []string
+		second int
+	}{
+		{[]string{"I ", "see ", "the ", "faces ", "they ", "say"}, 1},
+		{[]string{"I", " ", "see", " ", "the", " ", "faces", " ", "they", " ", "say"}, 2},
+	} {
+		var words []lyrics.Word
+		for i, token := range tc.tokens {
+			words = append(words, lyrics.Word{Text: token, Start: float64(i), End: float64(i + 1)})
+		}
+		ui.NewTester(func(c *ui.Context) {
+			measure := func(s string) float32 {
+				w, _ := c.MeasureText(0, ui.Span{Text: s, Size: size, Weight: 600})
+				return w
+			}
+			var cache cachedWordLayout
+			width := measure("I see the faces") + 1
+			rows := cache.ensure(c, text, words, width, size, 600, true, c.Direction())
+			if len(rows) != 2 || strings.TrimSpace(rows[1].text) != "they say" {
+				t.Fatalf("unexpected wrap: %+v", rows)
+			}
+			for i, first := range []string{"I", "they"} {
+				row := rows[i]
+				second := row.spans[tc.second]
+				want := measure(first+" x") - measure("x")
+				if delta := second.startX - want; delta < -0.5 || delta > 0.5 {
+					t.Fatalf("%q: next word at %.2f, want %.2f including space", row.text, second.startX, want)
+				}
+				if end := row.spans[len(row.spans)-1].endX; end > width {
+					t.Fatalf("trailing space overflowed %q: %.2f > %.2f", row.text, end, width)
+				}
+			}
+		}, 800, 240)
+	}
+}

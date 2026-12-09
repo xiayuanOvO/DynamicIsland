@@ -65,7 +65,7 @@ func (p *fullscreenPlayer) centerLayout(c *ui.Context, a *island, w, h float32) 
 		a.media.playerTitle(c, h)
 		if line, ok := l.lines.LineAt(l.index); ok && line.Text != "" {
 			ui.Box(c.Key("current")).Margin(12, 0, 0).Width(width).Children(func() {
-				p.currentLyric(c, line, l.pos, width, clamp32(h*0.032, 18, 34), ui.Center, a.media.track.Playing)
+				p.currentLyric(c, line, l, width, clamp32(h*0.032, 18, 34), ui.Center)
 			})
 		}
 	})

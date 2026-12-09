@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf16"
 
 	"dynamicisland/internal/lyrics"
@@ -562,9 +563,9 @@ func (l *cachedWordLayout) ensure(
 		w, _ := c.MeasureText(0, ui.Span{Text: s, Size: size, Weight: weight})
 		return w
 	}
+	font := ui.Font{Family: c.Theme().Font, Size: size, Weight: weight, Lang: c.Locale()}
 	var segs []wordRowSegment
 	if wrapped {
-		font := ui.Font{Family: c.Theme().Font, Size: size, Weight: weight, Lang: c.Locale()}
 		segs = splitWordLines(line, words, textWidth, font, direction)
 	}
 	if len(segs) == 0 {
@@ -579,7 +580,14 @@ func (l *cachedWordLayout) ensure(
 		for _, w := range seg.words {
 			nextPos := min(len(seg.text), bytePos+len(w.Text))
 			wordText := seg.text[bytePos:nextPos]
-			endX := measure(seg.text[:nextPos])
+			// MeasureText trims trailing spaces. Keep them between timed words,
+			// but leave the wrap separator out of the visual row width.
+			var endX float32
+			if nextPos < len(seg.text) && strings.TrimRightFunc(wordText, unicode.IsSpace) != wordText {
+				endX, _ = ui.ShapeText(seg.text[:nextPos], font, 0).Size()
+			} else {
+				endX = measure(seg.text[:nextPos])
+			}
 			spans = append(spans, wordSpanLayout{
 				text:   wordText,
 				startX: prevX,
