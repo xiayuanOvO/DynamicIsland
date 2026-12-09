@@ -21,6 +21,8 @@ func init() {
 		{"lyrics", "纯歌词", (*fullscreenPlayer).lyricsLayout},
 		{"center", "居中经典", (*fullscreenPlayer).centerLayout},
 		{"focus", "聚焦歌词", (*fullscreenPlayer).focusLayout},
+		{"vinyl", "黑胶轮播", (*fullscreenPlayer).vinylLayout},
+		{"mirror", "水镜歌词", (*fullscreenPlayer).mirrorLayout},
 	}
 }
 

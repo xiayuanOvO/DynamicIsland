@@ -1,0 +1,31 @@
+// A slatted sun behind two ridgelines and a receding neon grid.
+func scene(p vec2, t float, e vec4, a vec3, b vec3, c vec3) vec3 {
+    // Keep the vanishing point clear of centered and left-hand album covers.
+    aspect := rectSize().x/rectSize().y
+    q := p + vec2((Focus.x-0.76)*aspect,Focus.y-0.52)
+    warm := mix(vec3(1.0,0.22,0.35),a,0.38)
+    cool := mix(vec3(0.40,0.19,1.0),c,0.38)
+    sky := vec3(0.025,0.012,0.085) + warm*0.43*exp(-5.5*abs(q.y))
+    sun := q + vec2(0,0.115)
+    r := length(sun)
+    sky += warm*(0.38+0.12*e.x)*exp(-6.0*r)
+    gap := smoothstep(-0.06,0.14,sun.y)*0.65
+    stripe := smoothstep(gap,gap+0.09,fract(sun.y*32.0-t*0.23))
+    disc := (1.0-smoothstep(0.162,0.167,r))*mix(1.0,stripe,smoothstep(-0.07,0.02,sun.y))
+    sky = mix(sky,mix(vec3(1.0,0.77,0.32),warm,smoothstep(-0.15,0.12,sun.y))*(0.82+0.12*e.y),disc)
+    for i := 0; i < 2; i++ {
+        k := float(i)
+        x := q.x*9.0+2.1*k+0.09*t
+        ridge := abs(sin(x)+0.35*sin(x*2.7)+0.16*sin(x*6.3))
+        h := q.y + (0.07+0.075*ridge)*smoothstep(0.06,0.74,abs(q.x)) - k*0.054
+        sky = mix(sky,vec3(0.029,0.016,0.075)+cool*(0.16-0.12*k),smoothstep(-0.003,0.003,h))
+    }
+    depth := max(q.y,0.025)
+    grid := vec2(q.x*1.35,0.54)/depth + vec2(0,t*0.78)
+    line := abs(fract(grid+0.5)-0.5)
+    // Fade distant rows before they collapse into the horizon.
+    d := min(line.x*depth,line.y*depth*depth*2.5)
+    floorCol := vec3(0.028,0.014,0.082) + warm*0.32*exp(-depth*15.0)
+    floorCol += mix(cool,b,0.38)*(0.80+0.14*e.x+0.18*e.w)*smoothstep(0.055,0.21,depth)*exp(-260.0*d)
+    return mix(sky,floorCol,smoothstep(-0.003,0.003,q.y)) + warm*0.36*exp(-110.0*abs(q.y))
+}

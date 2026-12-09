@@ -39,6 +39,9 @@ var playerEffects = []playerEffect{
 	newPlayerEffect("aurora", "极光流光"),
 	newPlayerEffect("nebula", "星云脉冲"),
 	newPlayerEffect("mist", "暮色云雾"),
+	newPlayerEffect("sunset", "霓虹落日"),
+	newPlayerEffect("caustics", "深海波光"),
+	newPlayerEffect("filaments", "光纤弦浪"),
 }
 
 func playerEffectIndex(id string) int {

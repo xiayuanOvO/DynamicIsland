@@ -612,6 +612,7 @@ func (a *island) mediaSettings(c *ui.Context) bool {
 			if ui.Select(c.Key("wave-fps"), &selected, waveFrameRateLabels).
 				Width(settingsControlWidth).Height(settingsControlHeight).FontSize(12).Label("律动帧率").Changed() {
 				a.settings.WaveFPS = waveFrameRates[slices.Index(waveFrameRateLabels, selected)]
+				a.invalidatePlayer()
 				changed = true
 			}
 		})

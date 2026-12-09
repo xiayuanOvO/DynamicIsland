@@ -20,7 +20,7 @@ import (
 )
 
 func TestPlayerEffects(t *testing.T) {
-	if len(playerEffects) != 5 {
+	if len(playerEffects) != 8 {
 		t.Fatal("missing effects")
 	}
 	for i, e := range playerEffects {
@@ -301,7 +301,7 @@ func playerVerse(a *island) {
 func TestPlayerLayouts(t *testing.T) {
 	p, a := testPlayer(t)
 	playerVerse(a)
-	if len(playerLayouts) != 4 || playerLayouts[playerLayoutIndex("")].id != "split" {
+	if len(playerLayouts) != 6 || playerLayouts[playerLayoutIndex("")].id != "split" {
 		t.Fatal("unexpected default layouts")
 	}
 	v := ui.NewTesterWith(func(c *ui.Context) { p.view(c, a) }, 960, 640, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
@@ -333,10 +333,10 @@ func TestPlayerLayouts(t *testing.T) {
 				t.Errorf("obsolete control %s", label)
 			}
 		}
-		if _, ok := v.Find("专辑封面"); ok != (l.id == "split" || l.id == "center") {
+		if _, ok := v.Find("专辑封面"); ok != (l.id == "split" || l.id == "center" || l.id == "vinyl") {
 			t.Errorf("%s cover: %v", l.id, ok)
 		}
-		if v.HasText("我仍在原地等候") != (l.id == "split" || l.id == "lyrics") {
+		if v.HasText("我仍在原地等候") != (l.id == "split" || l.id == "lyrics" || l.id == "vinyl") {
 			t.Errorf("%s adjacent line: %v", l.id, v.Texts())
 		}
 		if !v.HasText("海风吹过") {
@@ -401,6 +401,142 @@ func TestPlayerLayoutFallback(t *testing.T) {
 				t.Fatalf("%s unexpected cover", id)
 			}
 		}
+	}
+}
+
+func TestPlayerVinylLyricSpacing(t *testing.T) {
+	p, a := testPlayer(t)
+	playerVerse(a)
+	a.media.track.Position = 84
+	a.settings.ShowLyricTranslation = true
+	lines := a.lyrics.cache[songForTrack(a.media.track)].lines
+	lines[5].Text = "远处的船慢慢离开，灯火摇曳在遥远的海面上"
+	lines[5].Translation = "The boat sails away"
+	for _, w := range []int{480, 1470} {
+		h := w * 5 / 8
+		v := ui.NewTester(func(c *ui.Context) {
+			p.vinylLayout(c, a, float32(w), float32(h))
+		}, w, h)
+		var bottom float32
+		for _, text := range []string{lines[3].Text, lines[4].Text, lines[5].Text, lines[5].Translation, lines[6].Text, lines[7].Text} {
+			r, ok := v.Find(text)
+			if !ok || r.Y <= bottom || r.X+r.W > float32(w) {
+				t.Fatalf("width %d: %q at %v, previous bottom %v", w, text, r, bottom)
+			}
+			bottom = r.Y + r.H
+		}
+	}
+}
+
+func TestPlayerVinylRotationDoesNotRebuildLyrics(t *testing.T) {
+	p, a := testPlayer(t)
+	playerVerse(a)
+	p.opacity = 0
+	cover := image.NewRGBA(image.Rect(0, 0, 64, 64))
+	for y := range 64 {
+		for x := range 32 {
+			cover.SetRGBA(x, y, color.RGBA{R: 255, A: 255})
+		}
+	}
+	p.art.cover = ui.NewBitmap(cover)
+	builds := 0
+	v := ui.NewTester(func(c *ui.Context) {
+		builds++
+		ui.Box(c).Fill().Background(ink).Children(func() { p.vinylLayout(c, a, 480, 320) })
+	}, 480, 320)
+	// Between untimed lines only the record should request frames.
+	track := &a.media.track
+	track.Position, track.Playing, track.Rate, track.Sampled = 84, true, 1, v.Now()
+	v.Frame()
+	initial := builds
+	before := bytes.Clone(v.Image().Pix)
+	v.Advance(400 * time.Millisecond)
+	if builds != initial || bytes.Equal(before, v.Image().Pix) {
+		t.Fatalf("rotation rebuilt lyrics %d times or stopped", builds-initial)
+	}
+	// A media-session correction within the same line must not turn the disc.
+	v.Frame()
+	beforeCorrection := bytes.Clone(v.Image().Pix)
+	track.Position, track.Sampled = 85.5, v.Now()
+	v.Frame()
+	if !bytes.Equal(beforeCorrection, v.Image().Pix) {
+		t.Fatal("playback position correction jumped the record")
+	}
+	track.Playing = false
+	v.Frame()
+	before = bytes.Clone(v.Image().Pix)
+	v.Advance(time.Second)
+	track.Playing, track.Sampled = true, v.Now()
+	v.Frame()
+	if !bytes.Equal(before, v.Image().Pix) {
+		t.Fatal("resume included the paused time in the rotation")
+	}
+	for _, fps := range waveFrameRates {
+		a.settings.WaveFPS = fps
+		v.Frame()
+		if fps == 0 {
+			if !v.FramePending() {
+				t.Fatal("unlimited rotation should follow display refresh")
+			}
+			continue
+		}
+		before = bytes.Clone(v.Image().Pix)
+		v.Advance(time.Second/time.Duration(fps) - time.Millisecond)
+		v.Frame() // An unrelated repaint before the next record frame.
+		if !bytes.Equal(before, v.Image().Pix) {
+			t.Fatalf("record advanced early at %d FPS", fps)
+		}
+		v.Advance(time.Millisecond)
+		if bytes.Equal(before, v.Image().Pix) {
+			t.Fatalf("record skipped its deadline at %d FPS", fps)
+		}
+	}
+	before = bytes.Clone(v.Image().Pix)
+	p.art.cover = ui.NewBitmap(image.NewRGBA(cover.Bounds()))
+	v.Frame()
+	if bytes.Equal(before, v.Image().Pix) {
+		t.Fatal("new cover did not replace the cached record label")
+	}
+}
+
+func TestPlayerVinylAndMirrorMotion(t *testing.T) {
+	for _, id := range []string{"vinyl", "mirror"} {
+		t.Run(id, func(t *testing.T) {
+			p, a := testPlayer(t)
+			p.opacity = 0
+			p.layout = playerLayoutIndex(id)
+			playerVerse(a)
+			track := &a.media.track
+			track.Position = 83.05
+			v := ui.NewTester(func(c *ui.Context) {
+				ui.Box(c).Fill().Background(ink).Children(func() {
+					playerLayouts[p.layout].render(p, c, a, 480, 320)
+				})
+			}, 480, 320)
+			paused := bytes.Clone(v.Image().Pix)
+			v.Advance(200 * time.Millisecond)
+			if !bytes.Equal(paused, v.Image().Pix) {
+				t.Fatal("paused layout moved")
+			}
+			track.Playing, track.Rate, track.Sampled = true, 1, v.Now()
+			v.Frame()
+			before := bytes.Clone(v.Image().Pix)
+			v.Advance(200 * time.Millisecond)
+			if bytes.Equal(before, v.Image().Pix) {
+				t.Fatal("playing layout did not animate")
+			}
+			v.SetPreferences(ui.Preferences{ReduceMotion: true})
+			still := bytes.Clone(v.Image().Pix)
+			v.Advance(200 * time.Millisecond)
+			if !bytes.Equal(still, v.Image().Pix) {
+				t.Fatal("layout moved with reduced motion")
+			}
+			track.Playing, track.Position = false, 0
+			v.Frame()
+			if !v.HasText(track.Title) || !v.HasText(track.Artist) || v.HasText("远处的船慢慢离开") {
+				t.Fatalf("unexpected prelude: %v", v.Texts())
+			}
+		})
 	}
 }
 
@@ -784,6 +920,10 @@ func TestPlayerLayoutKeepsBackground(t *testing.T) {
 		{"聚焦歌词", "focus", "nebula"},
 		{"暮色云雾", "focus", "mist"},
 		{"分栏歌词", "split", "mist"},
+		{"霓虹落日", "split", "sunset"},
+		{"居中经典", "center", "sunset"},
+		{"深海波光", "center", "caustics"},
+		{"光纤弦浪", "center", "filaments"},
 	} {
 		if err := v.Click("更多选项"); err != nil {
 			t.Fatal(err)

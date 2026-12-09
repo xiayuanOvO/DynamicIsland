@@ -1,0 +1,23 @@
+package main
+
+var Phase, FontSize float
+
+func LayerEffect(pos vec2) vec4 {
+    size := rectSize()
+    y := pos.y-size.y*0.5
+    if y <= 0 {
+        return layerSample(pos)
+    }
+    // Compress the reflected type, then shear thin horizontal slices of it.
+    d := y/FontSize
+    x := pos.x/FontSize
+    swell := sin(d*24.0-Phase*2.1+0.6*sin(x*1.7+Phase*0.5))
+    ripple := sin(d*93.0+Phase*3.2+sin(x*3.0))
+    drift := (0.045*swell+0.024*ripple)*min(2.0,d+0.24)
+    q := vec2(pos.x+drift*FontSize,size.y*0.5-y*1.24+FontSize*(0.014*swell+0.008*ripple))
+    fade := 0.54*exp(-0.94*d)*(0.8+0.2*ripple)
+    if q.y < 0 || q.x < 0 || q.x >= size.x {
+        return vec4(0)
+    }
+    return layerSample(q)*fade
+}

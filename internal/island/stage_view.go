@@ -384,29 +384,31 @@ func (a *island) stageMediaPanel(c *ui.Context, visible bool) bool {
 	return visible
 }
 
+func paintVinylSurface(p *ui.Painter, r ui.Rect) {
+	cx, cy := r.X+r.W/2, r.Y+r.H/2
+	outerR := r.W / 2
+	p.FillRadialGradient(r, ui.RadialGradient{
+		Center: ui.Point{X: 0.35, Y: 0.28},
+		Radius: outerR * 1.1,
+		Stops: []ui.GradientStop{
+			{Color: ui.Hex("#2b2d36"), At: 0},
+			{Color: ui.Hex("#14151a"), At: 0.55},
+			{Color: ui.Hex("#0a0b0e"), At: 1},
+		},
+	}, outerR)
+	for _, frac := range []float32{0.94, 0.85, 0.76} {
+		var groove ui.Path
+		groove.Circle(cx, cy, outerR*frac)
+		p.StrokePath(&groove, 0.75, white.Alpha(0.085))
+	}
+	var rim ui.Path
+	rim.Circle(cx, cy, outerR-0.5)
+	p.StrokePath(&rim, 1, white.Alpha(0.18))
+}
+
 func paintVinylPreview(c *ui.Context, m *islandMedia, size float32) {
 	disc := ui.Box(c.Key("cover")).Size(size, size).Shrink(0).Radius(size / 2).Clip().Center().Label("专辑封面")
-	disc.Draw(func(p *ui.Painter, r ui.Rect) {
-		cx, cy := r.X+r.W/2, r.Y+r.H/2
-		outerR := r.W / 2
-		p.FillRadialGradient(r, ui.RadialGradient{
-			Center: ui.Point{X: 0.35, Y: 0.28},
-			Radius: outerR * 1.1,
-			Stops: []ui.GradientStop{
-				{Color: ui.Hex("#2b2d36"), At: 0},
-				{Color: ui.Hex("#14151a"), At: 0.55},
-				{Color: ui.Hex("#0a0b0e"), At: 1},
-			},
-		}, outerR)
-		for _, frac := range []float32{0.94, 0.85, 0.76} {
-			var groove ui.Path
-			groove.Circle(cx, cy, outerR*frac)
-			p.StrokePath(&groove, 0.75, white.Alpha(0.085))
-		}
-		var rim ui.Path
-		rim.Circle(cx, cy, outerR-0.5)
-		p.StrokePath(&rim, 1, white.Alpha(0.18))
-	})
+	disc.Draw(paintVinylSurface)
 	disc.Children(func() {
 		artSize := size * 0.64
 		art := ui.Box(c.Key("vinyl-art")).Size(artSize, artSize).Radius(artSize / 2).Clip().Center().IgnoreInput(true)
@@ -451,27 +453,7 @@ func (a *island) stageVinylDisc(c *ui.Context, size float32, playing bool, onOpe
 			disc.Scale(1.04, 1.04)
 		}
 	}
-	disc.Draw(func(p *ui.Painter, r ui.Rect) {
-		cx, cy := r.X+r.W/2, r.Y+r.H/2
-		outerR := r.W / 2
-		p.FillRadialGradient(r, ui.RadialGradient{
-			Center: ui.Point{X: 0.35, Y: 0.28},
-			Radius: outerR * 1.1,
-			Stops: []ui.GradientStop{
-				{Color: ui.Hex("#2b2d36"), At: 0},
-				{Color: ui.Hex("#14151a"), At: 0.55},
-				{Color: ui.Hex("#0a0b0e"), At: 1},
-			},
-		}, outerR)
-		for _, frac := range []float32{0.94, 0.85, 0.76} {
-			var groove ui.Path
-			groove.Circle(cx, cy, outerR*frac)
-			p.StrokePath(&groove, 0.75, white.Alpha(0.085))
-		}
-		var rim ui.Path
-		rim.Circle(cx, cy, outerR-0.5)
-		p.StrokePath(&rim, 1, white.Alpha(0.18))
-	})
+	disc.Draw(paintVinylSurface)
 	disc.Children(func() {
 		artSize := size * 0.64
 		spinner := ui.Box(c.Key("vinyl-spin")).Size(artSize, artSize).Radius(artSize / 2).Clip().Center().
