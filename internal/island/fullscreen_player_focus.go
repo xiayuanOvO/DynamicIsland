@@ -65,8 +65,13 @@ func (p *fullscreenPlayer) focusLayout(c *ui.Context, a *island, w, h float32) u
 			c.After(time.Second / 30)
 		}
 		color := white
-		if playerEffects[p.effect].id == "mist" {
+		if l.effect == wordDefault && playerEffects[p.effect].id == "mist" {
 			color = ui.Hex("#e2e0ff")
+			if mid := p.mistTones(a.media.artworkColor)[1]; mid.A != 0 {
+				// Limit the tint to the original lavender and fade to white on neutral covers.
+				h, s, _ := rgbToHSL(mid)
+				color = white.Mix(hslToRGB(h, 1, 0.5), min(31.0/255, s*0.55))
+			}
 		}
 		box.Children(func() {
 			group := ui.Column(c.Key("focus-wave")).Width(width)
@@ -74,7 +79,7 @@ func (p *fullscreenPlayer) focusLayout(c *ui.Context, a *island, w, h float32) u
 				group.Blur(size * 0.035 * blur).Opacity(1 - 0.66*blur*blur)
 			}
 			group.Children(func() {
-				if l.effect == wordDefault || !p.timedLyric(c, line, l, width, size, ui.Center, weight, color) {
+				if l.effect == wordDefault || !p.timedLyric(c, line, l, width, size, ui.Center, weight, white) {
 					label := ui.Text(c, text).Width(width).TextAlign(ui.Center).Balance().FontWeight(weight).FontSize(size).LineHeight(1.28).MaxLines(3).Ellipsis("…").TextColor(color.Alpha(0.85))
 					if amplitude > 0 {
 						label.Effect(focusWave().Effect(shader.Options{

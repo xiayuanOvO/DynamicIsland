@@ -87,6 +87,13 @@ func preparePlayerArtwork(img image.Image) playerArtwork {
 	return art
 }
 
+func (p *fullscreenPlayer) mistTones(base ui.Color) [3]ui.Color {
+	if p.art.tones[0].A != 0 {
+		return p.art.tones
+	}
+	return [3]ui.Color{base, base, base}
+}
+
 func (p *fullscreenPlayer) cover(c *ui.Context, m *islandMedia, size float32) ui.Element {
 	radius := clamp32(size*0.03, 6, 16)
 	box := ui.Box(c).Size(size, size).Shrink(0).Radius(radius).Clip().Label("专辑封面")

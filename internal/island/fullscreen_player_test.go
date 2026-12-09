@@ -821,12 +821,52 @@ func TestPlayerLegacyFocusBackground(t *testing.T) {
 	}
 }
 
+func TestPlayerMistFocusTextTint(t *testing.T) {
+	p, a := testPlayer(t)
+	p.opacity = 0
+	p.effect = playerEffectIndex("mist")
+	// Isolate the translucent lyrics from the background.
+	v := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill().Background(ui.RGB(0, 0, 0)).Children(func() { p.focusLayout(c, a, 360, 240) })
+	}, 360, 240)
+	check := func(want ui.Color) {
+		t.Helper()
+		v.Frame()
+		img := v.Image()
+		var r, g, b uint8
+		for y := 60; y < 180; y++ {
+			for x := 40; x < 320; x++ {
+				c := img.RGBAAt(x, y)
+				r, g, b = max(r, c.R), max(g, c.G), max(b, c.B)
+			}
+		}
+		for i, got := range []uint8{r, g, b} {
+			expected := float64([]uint8{want.R, want.G, want.B}[i]) * 0.85
+			if math.Abs(float64(got)-expected) > 2 {
+				t.Fatalf("got rgb(%d, %d, %d), want %v at 85%% opacity", r, g, b, want)
+			}
+		}
+	}
+	check(ui.Hex("#e2e0ff"))
+	a.media.artworkColor = ui.Hex("#cc3333")
+	check(ui.Hex("#ffe0e0"))
+	p.art.tones = [3]ui.Color{ink, ui.Hex("#33cc33"), white}
+	check(ui.Hex("#e0ffe0"))
+	p.art.tones[1] = ui.Hex("#808080")
+	check(white)
+	p.effect = playerEffectIndex("artwork")
+	p.art.tones[1] = ui.Hex("#33cc33")
+	check(white)
+}
+
 func TestPlayerFocusTransition(t *testing.T) {
 	p, a := testPlayer(t)
 	playerVerse(a)
 	p.opacity = 0
 	p.effect = playerEffectIndex("mist")
-	v := ui.NewTester(func(c *ui.Context) { w, h := c.Size(); p.focusLayout(c, a, w, h) }, 360, 240)
+	v := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill().Background(ui.RGB(0, 0, 0)).Children(func() { p.focusLayout(c, a, 360, 240) })
+	}, 360, 240)
 	track := &a.media.track
 	track.Position = 82.92
 	v.Frame()
@@ -927,6 +967,27 @@ func TestPlayerMistFocusColors(t *testing.T) {
 	}
 	if int(img.RGBAAt(0, 0).B) > blue-50 || int(img.RGBAAt(0, 89).B) > blue-40 {
 		t.Fatal("expected darker corners around the mist")
+	}
+}
+
+func TestPlayerMistArtworkColors(t *testing.T) {
+	for _, reduce := range []bool{false, true} {
+		p, a := testPlayer(t)
+		p.layout = playerLayoutIndex("focus")
+		p.effect = playerEffectIndex("mist")
+		a.media.track.Position = 0
+		a.media.track.Title, a.media.track.Artist = "", ""
+		a.media.artworkColor = ui.Hex("#db4321")
+		v := ui.NewTesterWith(func(c *ui.Context) { p.view(c, a) }, 160, 90, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: reduce}})
+		if c := v.Image().RGBAAt(80, 45); c.R <= c.G || c.R <= c.B {
+			t.Fatalf("ReduceMotion=%v: expected red thumbnail mist, got %v", reduce, c)
+		}
+		p.art.tones = [3]ui.Color{ui.Hex("#123623"), ui.Hex("#21bb42"), ui.Hex("#85eeb1")}
+		v.Frame()
+		v.Advance(500 * time.Millisecond)
+		if c := v.Image().RGBAAt(80, 45); c.G <= c.R || c.G <= c.B {
+			t.Fatalf("ReduceMotion=%v: expected green original artwork mist, got %v", reduce, c)
+		}
 	}
 }
 

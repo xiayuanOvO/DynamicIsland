@@ -38,7 +38,7 @@ func scene(p vec2, t float, e vec4, a vec3, b vec3, c vec3) vec3 {
     density := 0.36*cloud + mix(0.36*wisp+0.09*eddy,0.08*wisp+0.38*eddy,current)
     density += (0.12-0.08*current)*detail
 
-    // A broad lavender middle fades to indigo at the corners. Only the
+    // The middle fades into shadow at the corners. Only the
     // brighter wisps catch the light, mostly below the center line.
     y := uv.y-0.035
     edge := uv.x*uv.x
@@ -46,6 +46,12 @@ func scene(p vec2, t float, e vec4, a vec3, b vec3, c vec3) vec3 {
     band := 1.0-smoothstep(0.16,0.50,abs(uv.y-0.075))
     fog := smoothstep(-0.13,0.31,density+0.15*bank)
     glow := (fog-0.23)*band*(0.65+0.35*smoothstep(-0.34,0.12,uv.y))
-    col := vec3(0.437,0.430,0.640)*(light+0.08*curl)
-    return col + vec3(0.138,0.138,0.198)*glow*(1.0+0.20*e.x+0.08*e.y)
+    base := vec3(0.437,0.430,0.640)
+    highlight := vec3(0.138,0.138,0.198)
+    if Primary.a > 0 {
+        base = mix(a,b,smoothstep(0.45,1.0,light))
+        highlight = c*0.31
+    }
+    col := base*(light+0.08*curl)
+    return col + highlight*glow*(1.0+0.20*e.x+0.08*e.y)
 }

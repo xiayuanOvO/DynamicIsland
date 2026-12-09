@@ -201,15 +201,31 @@ func (p *fullscreenPlayer) view(c *ui.Context, a *island) {
 	}
 	p.updateArtwork(&a.media)
 	p.lyricArea = ui.Rect{}
-	frame := playerFrame{effect: p.effect, palette: rimGlowPalette(a.media.artworkColor, true)}
-	if playerEffects[p.effect].id == "artwork" && p.art.tones[0].A != 0 {
+	frame := playerFrame{effect: p.effect}
+	mist := playerEffects[p.effect].id == "mist"
+	if mist {
+		frame.palette = p.mistTones(a.media.artworkColor)
+		if frame.palette[0].A != 0 {
+			// Keep the mist visible on dark covers and the lyrics readable on bright ones.
+			for i, tone := range frame.palette {
+				h, s, l := rgbToHSL(tone)
+				frame.palette[i] = hslToRGB(h, min(s, 0.65), clamp32(l, 0.36, 0.55))
+			}
+		}
+	} else if playerEffects[p.effect].id == "artwork" && p.art.tones[0].A != 0 {
 		frame.palette = p.art.tones
+	} else {
+		frame.palette = rimGlowPalette(a.media.artworkColor, true)
 	}
 	root.Children(func() {
-		mist := playerEffects[frame.effect].id == "mist"
 		bg := ui.Box(c.Key("background")).Fill().Draw(func(painter *ui.Painter, r ui.Rect) {
 			if reduce && mist {
-				painter.FillGradient(r, ui.LinearGradient{From: ui.Hex("#353454"), To: ui.Hex("#736c9e"), Angle: 155}, 0)
+				from, to := ui.Hex("#353454"), ui.Hex("#736c9e")
+				if frame.palette[0].A != 0 {
+					from = frame.palette[0].Mix(ui.RGB(0, 0, 0), 0.48)
+					to = frame.palette[1].Mix(frame.palette[2], 0.35)
+				}
+				painter.FillGradient(r, ui.LinearGradient{From: from, To: to, Angle: 155}, 0)
 			} else if reduce {
 				painter.FillGradient(r, ui.LinearGradient{From: ink.Mix(frame.palette[frame.effect%3], 0.44), To: ink.Mix(frame.palette[(frame.effect+1)%3], 0.10), Angle: 145 + float32(frame.effect)*24}, 0)
 			} else {
