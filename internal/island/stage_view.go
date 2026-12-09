@@ -282,12 +282,17 @@ func (a *island) stageMediaPanel(c *ui.Context, visible bool) bool {
 				renderCover()
 			}
 			ui.Column(c.Key("metadata")).Grow(1).MinWidth(0).Height(72).Justify(ui.SpaceBetween).Clip().Children(func() {
-				ui.Column(c).FillWidth().Gap(2).Children(func() {
-					ui.Text(c, track.Title).FillWidth().SingleLine().Ellipsis("…").
-						FontSize(14.5).FontWeight(700).TextColor(c.Theme().Text)
-					if track.Artist != "" {
-						ui.Text(c, track.Artist).FillWidth().SingleLine().Ellipsis("…").
-							FontSize(11.5).TextColor(c.Theme().TextMuted)
+				ui.Row(c.Key("title-row")).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
+					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+						ui.Text(c, track.Title).FillWidth().SingleLine().Ellipsis("…").
+							FontSize(14.5).FontWeight(700).TextColor(c.Theme().Text)
+						if track.Artist != "" {
+							ui.Text(c, track.Artist).FillWidth().SingleLine().Ellipsis("…").
+								FontSize(11.5).TextColor(c.Theme().TextMuted)
+						}
+					})
+					if visible && control != nil {
+						a.fullscreenButton(c)
 					}
 				})
 				ui.Box(c.Key("controls")).FillWidth().Height(32).Shrink(0).Children(func() {

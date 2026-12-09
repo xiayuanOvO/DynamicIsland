@@ -31,7 +31,7 @@ func (a *island) watchFullscreen() {
 }
 
 func (a *island) syncFullscreenVisibility() {
-	hidden := a.settings.HideInFullscreen && foregroundFullscreen()
+	hidden := a.player != nil || (a.settings.HideInFullscreen && foregroundFullscreen())
 	if a.hiddenForFullscreen == hidden {
 		return
 	}

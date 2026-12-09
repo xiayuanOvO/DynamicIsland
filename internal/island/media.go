@@ -160,6 +160,7 @@ func (a *island) applyMediaTrack(track nowplaying.Track, cover ui.ImageSource, c
 					a.win.Update(func() {
 						if m.track.SameSong(track) {
 							m.catalogDuration = duration
+							a.invalidatePlayer()
 							if a.settingsWindow != nil {
 								a.settingsWindow.Invalidate()
 							}
@@ -173,6 +174,7 @@ func (a *island) applyMediaTrack(track nowplaying.Track, cover ui.ImageSource, c
 		m.artworkFailed = false
 	}
 	m.track = track
+	a.invalidatePlayer()
 	if a.settingsWindow != nil && oldSong.Playing != track.Playing {
 		a.settingsWindow.Invalidate()
 	}
@@ -224,6 +226,7 @@ func (a *island) requestMedia(command nowplaying.Command) {
 		}
 		a.win.Update(func() {
 			m.action = ""
+			a.invalidatePlayer()
 			trackChanged := false
 			if hasRead {
 				trackChanged = a.applyMediaTrack(track, cover, coverColor, hash, keepCover)
@@ -245,6 +248,7 @@ func (a *island) setArtwork(cover ui.ImageSource, color ui.Color, hash [32]byte)
 	if a.settingsWindow != nil {
 		a.settingsWindow.Invalidate()
 	}
+	a.invalidatePlayer()
 	a.media.artwork, a.media.artworkColor, a.media.artworkHash = cover, color, hash
 }
 
@@ -499,15 +503,19 @@ func (a *island) mediaWidget(c *ui.Context, size widgetSize, width, height float
 			onOpen = a.openMediaSource
 		}
 	}
+	var fullscreen func(*ui.Context)
+	if control != nil {
+		fullscreen = a.fullscreenButton
+	}
 	switch size {
 	case widgetSizeSmall:
-		a.settings.renderSmallMediaCard(c, &a.media, a.expanded, width, height, control, onOpen)
+		a.settings.renderSmallMediaCard(c, &a.media, a.expanded, width, height, control, onOpen, fullscreen)
 		return false
 	case widgetSizeLarge:
-		a.settings.renderLargeMediaCard(c, &a.media, a.expanded, width, height, control, onOpen)
+		a.settings.renderLargeMediaCard(c, &a.media, a.expanded, width, height, control, onOpen, fullscreen)
 		return true
 	default:
-		return a.settings.renderMediaCardWithHeight(c, &a.media, a.expanded, height, control, onOpen)
+		return a.settings.renderMediaCardWithHeight(c, &a.media, a.expanded, height, control, onOpen, fullscreen)
 	}
 }
 
@@ -533,7 +541,7 @@ func (m *islandMedia) playbackProgress(c *ui.Context, visible bool) (position, d
 	return position, duration
 }
 
-func (s appSettings) renderSmallMediaCard(c *ui.Context, m *islandMedia, expanded bool, width, height float32, control func(nowplaying.Action, float64), onOpen func()) {
+func (s appSettings) renderSmallMediaCard(c *ui.Context, m *islandMedia, expanded bool, width, height float32, control func(nowplaying.Action, float64), onOpen func(), fullscreen func(*ui.Context)) {
 	track := m.track
 	position, duration := m.playbackProgress(c, control != nil && expanded)
 	fraction := float32(0)
@@ -592,7 +600,7 @@ func (s appSettings) renderSmallMediaCard(c *ui.Context, m *islandMedia, expande
 				}
 			})
 		})
-		ui.Row(c.Key("controls")).FillWidth().Height(32).Shrink(0).Gap(12).Center().Children(func() {
+		ui.Row(c.Key("controls")).FillWidth().Height(32).Shrink(0).Gap(7).Center().Children(func() {
 			if iconButton(c.Key("previous"), previousIcon, "上一首").Disabled(!track.Previous || m.action != "").Clicked() && control != nil {
 				control(nowplaying.Previous, 0)
 			}
@@ -603,11 +611,14 @@ func (s appSettings) renderSmallMediaCard(c *ui.Context, m *islandMedia, expande
 			if iconButton(c.Key("next"), nextIcon, "下一首").Disabled(!track.Next || m.action != "").Clicked() && control != nil {
 				control(nowplaying.Next, 0)
 			}
+			if fullscreen != nil {
+				fullscreen(c)
+			}
 		})
 	})
 }
 
-func (s appSettings) renderLargeMediaCard(c *ui.Context, m *islandMedia, expanded bool, width, height float32, control func(nowplaying.Action, float64), onOpen func()) {
+func (s appSettings) renderLargeMediaCard(c *ui.Context, m *islandMedia, expanded bool, width, height float32, control func(nowplaying.Action, float64), onOpen func(), fullscreen func(*ui.Context)) {
 	track := m.track
 	position, duration := m.playbackProgress(c, control != nil && expanded)
 	fraction := float32(0)
@@ -677,6 +688,9 @@ func (s appSettings) renderLargeMediaCard(c *ui.Context, m *islandMedia, expande
 			if iconButton(c.Key("next"), nextIcon, "下一首").Size(30, 30).Disabled(!track.Next || m.action != "").Clicked() && control != nil {
 				control(nowplaying.Next, 0)
 			}
+			if fullscreen != nil {
+				fullscreen(c)
+			}
 		})
 	})
 }
@@ -696,10 +710,10 @@ func (a *island) mediaCardPreview(c *ui.Context) {
 }
 
 func (s appSettings) renderMediaCard(c *ui.Context, m *islandMedia, expanded bool, control func(nowplaying.Action, float64)) {
-	s.renderMediaCardWithHeight(c, m, expanded, float32(s.cardHeight()), control, nil)
+	s.renderMediaCardWithHeight(c, m, expanded, float32(s.cardHeight()), control, nil, nil)
 }
 
-func (s appSettings) renderMediaCardWithHeight(c *ui.Context, m *islandMedia, expanded bool, height float32, control func(nowplaying.Action, float64), onOpen func()) bool {
+func (s appSettings) renderMediaCardWithHeight(c *ui.Context, m *islandMedia, expanded bool, height float32, control func(nowplaying.Action, float64), onOpen func(), fullscreen func(*ui.Context)) bool {
 	track := m.track
 	large := s.MediaCardStyle == mediaCardLargeCover
 	position, duration := m.playbackProgress(c, control != nil && expanded)
@@ -735,6 +749,9 @@ func (s appSettings) renderMediaCardWithHeight(c *ui.Context, m *islandMedia, ex
 			}
 			if iconButton(c.Key("next"), nextIcon, "下一首").Size(btnSize, btnSize).Radius(btnSize/2).Disabled(!track.Next || m.action != "").Clicked() && control != nil {
 				control(nowplaying.Next, 0)
+			}
+			if fullscreen != nil {
+				fullscreen(c)
 			}
 		})
 	}

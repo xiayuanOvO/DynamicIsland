@@ -1,0 +1,16 @@
+func scene(p vec2, t float, e vec4, a vec3, b vec3, c vec3) vec3 {
+    q := p*4.4 + vec2(t*0.21,-t*0.14)
+    for i := 0; i < 3; i++ {
+        q += 0.63*sin(q.yx*1.35+vec2(0.7,-0.5)*t+float(i)*1.8)
+    }
+    n := normalize(vec3(cos(q.x)+0.35*sin(q.y),sin(q.y+q.x*0.4),0.62+(0.24+0.024*e.x)*cos(q.x+q.y)))
+    r := reflect(vec3(0,0,-1),n)
+    f := pow(1.0-n.z,3.0)
+    h := r.y + 0.24*sin(4.0*r.x+t*0.22)
+    silver := vec3(0.48,0.54,0.62)
+    col := mix(silver,a,0.32)*(0.11+(0.56+0.12*e.x)*smoothstep(-0.15,0.52,h))
+    col += mix(c,b,0.5+0.5*r.x)*(f+0.32*exp(-6.0*abs(h+0.5)))
+    strip := abs(vec3(h-0.42)+vec3(-1,0,1)*(0.009+e.z*0.026))
+    col += exp(-strip*19.0)*(0.85+e.z*0.45)
+    return col + vec3(0.78,0.9,1)*(0.42+e.z)*pow(max(0.0,dot(r,normalize(vec3(-0.35,-0.7,0.6)))),36.0)
+}

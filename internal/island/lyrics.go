@@ -145,6 +145,66 @@ func (a *island) usesPlaybackLyrics() bool {
 	return !a.settings.HideLyricOverlay || a.usesCompactLyrics()
 }
 
+func (a *island) playbackLines(c *ui.Context, song lyrics.Song) lyrics.Lines {
+	overlay := &a.lyrics
+	now := c.Now()
+	entry, cached := overlay.cache[song]
+	if cached && len(entry.lines) == 0 && !entry.retryAfter.IsZero() {
+		if !now.Before(entry.retryAfter) {
+			cached = false
+		} else {
+			c.After(entry.retryAfter.Sub(now))
+		}
+	}
+	lines := entry.lines
+	if !cached && !overlay.loading {
+		overlay.loading = true
+		folder := filepath.Join(filepath.Dir(a.statePath), "lyrics")
+		version := overlay.cacheVersion
+		loader := overlay.loadLyrics
+		if loader == nil {
+			loader = overlay.diskCache.Load
+		}
+		requestedAt := now
+		go func() {
+			lines, downloaded := loader(context.Background(), folder, song)
+			displayLines := lines.Simplified()
+			apply := func() {
+				overlay.loading = false
+				a.invalidatePlayer()
+				if version != overlay.cacheVersion {
+					// An in-flight lookup can finish for playback without overwriting manual previews or cleared cache.
+					if overlay.song != song || (overlay.cache != nil && len(overlay.cache[song].lines) > 0) {
+						return
+					}
+				} else if downloaded {
+					if err := overlay.diskCache.Save(song, lines); err != nil {
+						log.Printf("cache lyrics: %v", err)
+					} else if a.settingsWindow != nil {
+						a.refreshLyricCacheSize()
+					}
+				}
+				if overlay.cache == nil || len(overlay.cache) >= 32 {
+					overlay.cache = make(map[lyrics.Song]lyricCacheEntry)
+				}
+				var retryAfter time.Time
+				if len(displayLines) == 0 {
+					retryAfter = requestedAt.Add(lyricEmptyRetryTTL)
+				}
+				overlay.cache[song] = lyricCacheEntry{lines: displayLines, retryAfter: retryAfter}
+			}
+			if overlay.dispatch != nil {
+				overlay.dispatch(apply)
+			} else if a.win != nil {
+				a.win.Update(apply)
+			} else {
+				apply()
+			}
+		}()
+	}
+	return lines
+}
+
 func (a *island) updateLyrics(c *ui.Context, frame islandFrame, width, height int) {
 	overlay := &a.lyrics
 	track := a.media.track
@@ -163,59 +223,7 @@ func (a *island) updateLyrics(c *ui.Context, frame islandFrame, width, height in
 	previewing := a.lyricMgr.hasPreview && track.Title != "" && songForTrack(track) == a.lyricMgr.song
 	if (a.mode() == islandModePlayback || previewing) && a.usesPlaybackLyrics() && track.HasPosition() && (a.win == nil || a.win.IsVisible()) {
 		song = songForTrack(track)
-		entry, cached := overlay.cache[song]
-		if cached && len(entry.lines) == 0 && !entry.retryAfter.IsZero() {
-			if !now.Before(entry.retryAfter) {
-				cached = false
-			} else {
-				c.After(entry.retryAfter.Sub(now))
-			}
-		}
-		lines := entry.lines
-		if !cached && !overlay.loading {
-			overlay.loading = true
-			folder := filepath.Join(filepath.Dir(a.statePath), "lyrics")
-			version := overlay.cacheVersion
-			loader := overlay.loadLyrics
-			if loader == nil {
-				loader = overlay.diskCache.Load
-			}
-			requestedAt := now
-			go func() {
-				lines, downloaded := loader(context.Background(), folder, song)
-				displayLines := lines.Simplified()
-				apply := func() {
-					overlay.loading = false
-					if version != overlay.cacheVersion {
-						// An in-flight lookup can finish for playback without overwriting manual previews or cleared cache.
-						if overlay.song != song || (overlay.cache != nil && len(overlay.cache[song].lines) > 0) {
-							return
-						}
-					} else if downloaded {
-						if err := overlay.diskCache.Save(song, lines); err != nil {
-							log.Printf("cache lyrics: %v", err)
-						} else if a.settingsWindow != nil {
-							a.refreshLyricCacheSize()
-						}
-					}
-					if overlay.cache == nil || len(overlay.cache) >= 32 {
-						overlay.cache = make(map[lyrics.Song]lyricCacheEntry)
-					}
-					var retryAfter time.Time
-					if len(displayLines) == 0 {
-						retryAfter = requestedAt.Add(lyricEmptyRetryTTL)
-					}
-					overlay.cache[song] = lyricCacheEntry{lines: displayLines, retryAfter: retryAfter}
-				}
-				if overlay.dispatch != nil {
-					overlay.dispatch(apply)
-				} else if a.win != nil {
-					a.win.Update(apply)
-				} else {
-					apply()
-				}
-			}()
-		}
+		lines := a.playbackLines(c, song)
 		showOverlay := !a.expanded && frame.open == 0
 		keepCompact := a.usesCompactLyrics() && (!a.expanded || frame.open < 0.6)
 		if (showOverlay || keepCompact) && (track.Rate > 0 || previewing) {

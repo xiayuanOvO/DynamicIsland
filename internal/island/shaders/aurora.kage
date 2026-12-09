@@ -1,0 +1,14 @@
+func scene(p vec2, t float, e vec4, a vec3, b vec3, c vec3) vec3 {
+    col := vec3(0.014,0.022,0.065)
+    for i := 0; i < 4; i++ {
+        k := float(i)
+        x := p.x*3.4 + k*1.5 + 0.28*sin(p.y*4.2+t*0.21)
+        fold := sin(x+t*0.26) + 0.42*sin(2.6*x-t*0.19+k)
+        y := p.y - 0.17*fold - 0.11*k + 0.22 - 0.012*e.x
+        hue := mix(mix(a,b,0.5+0.5*sin(x)),c,0.5+0.5*cos(k+t*0.16))
+        veil := exp(-abs(y)*(6.0+4.0*sin(x*0.7)))*(0.32+0.09*e.y)
+        ray := 0.83+0.17*sin(x*14.0+fold*4.0+t*0.42)
+        col += hue*(veil*ray + exp(-y*y*420.0)*(0.16+0.08*e.z))
+    }
+    return col
+}

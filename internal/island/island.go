@@ -58,6 +58,7 @@ type island struct {
 	previewClock          uint64
 	animation             islandAnimation
 	media                 islandMedia
+	player                *fullscreenPlayer
 	battery               islandBattery
 	lyrics                lyricOverlay
 	idle                  idleInfo

@@ -1,0 +1,832 @@
+package island
+
+import (
+	"bytes"
+	"image"
+	"image/color"
+	"math"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"dynamicisland/internal/audiolevel"
+	"dynamicisland/internal/lyrics"
+	"dynamicisland/internal/nowplaying"
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+)
+
+func TestPlayerEffects(t *testing.T) {
+	if len(playerEffects) != 5 {
+		t.Fatal("missing effects")
+	}
+	for i, e := range playerEffects {
+		t.Run(e.id, func(t *testing.T) {
+			if e.name == "" || e.id == "" || playerEffectIndex(e.id) != i || e.program() == nil {
+				t.Fatal("invalid effect")
+			}
+		})
+	}
+}
+
+func testPlayer(t *testing.T) (*fullscreenPlayer, *island) {
+	t.Helper()
+	a := &island{statePath: filepath.Join(t.TempDir(), "state.json"), expanded: true}
+	a.media.track = nowplaying.Track{Title: "潮汐", Artist: "示例歌手", Duration: 240, Position: 80, Toggle: true, Previous: true, Next: true, Seek: true}
+	line := lyrics.Line{At: 79, Text: "海风吹过", Words: []lyrics.Word{
+		{Text: "海风", Start: 79, End: 79.5},
+		{Text: "吹过", Start: 79.5, End: 81},
+	}}
+	a.lyrics.cache = map[lyrics.Song]lyricCacheEntry{songForTrack(a.media.track): {lines: lyrics.Lines{line}}}
+	return &fullscreenPlayer{opacity: 1}, a
+}
+
+func TestPlayerEnergy(t *testing.T) {
+	var e playerEnergy
+	var bars audiolevel.Bars
+	for i := range bars {
+		if i < 14 {
+			bars[i] = 1
+		} else if i < 34 {
+			bars[i] = 0.55
+		} else {
+			bars[i] = 0.2
+		}
+	}
+	e.update(bars, 32*time.Millisecond)
+	if !(e.low < 1 && e.low > e.mid && e.mid > e.high && e.high > 0 && e.pulse > 0) {
+		t.Fatalf("attack: %+v", e)
+	}
+	first := e
+	for range 30 {
+		e.update(bars, 32*time.Millisecond)
+	}
+	if e.low <= first.low || e.pulse >= first.pulse*0.2 {
+		t.Fatalf("sustain: %+v", e)
+	}
+	e.update(audiolevel.Bars{}, 32*time.Millisecond)
+	if e.low < 0.7 {
+		t.Fatal("abrupt release")
+	}
+	e.update(audiolevel.Bars{}, 2*time.Second)
+	if max(e.low, e.mid, e.high, e.pulse) > 0.001 {
+		t.Fatalf("silence: %+v", e)
+	}
+}
+
+func TestPlayerInteraction(t *testing.T) {
+	p, a := testPlayer(t)
+	closes := 0
+	p.close = func() { closes++ }
+	v := ui.NewTesterWith(func(c *ui.Context) { p.view(c, a) }, 800, 560, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	for _, tc := range []struct {
+		key  ui.Key
+		want int
+	}{{ui.KeyLeft, len(playerEffects) - 1}, {ui.KeyRight, 0}, {ui.KeyTab, 1}} {
+		v.Key(0, tc.key)
+		if p.effect != tc.want {
+			t.Fatalf("key %v: %v", tc.key, p.effect)
+		}
+	}
+	v.Advance(time.Second)
+	v.Wheel(12, 12, 0, 40)
+	if p.effect != 2 {
+		t.Fatalf("wheel: %d", p.effect)
+	}
+	if err := v.Click("播放样式"); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.ChooseMenuItem("星云脉冲"); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := loadSettings(a.settingsPath())
+	if err != nil || loaded.PlayerEffect != "nebula" {
+		t.Fatalf("saved: %q %v", loaded.PlayerEffect, err)
+	}
+	if err := os.WriteFile(a.settingsPath(), []byte(`{"playerEffect":"unknown"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err = loadSettings(a.settingsPath())
+	if err != nil || loaded.PlayerEffect != "artwork" {
+		t.Fatal("invalid effect fallback")
+	}
+	v.Advance(5 * time.Second)
+	v.Advance(250 * time.Millisecond)
+	if p.opacity != 0 {
+		t.Fatalf("idle opacity: %f", p.opacity)
+	}
+	v.Move(50, 80)
+	v.Advance(250 * time.Millisecond)
+	if p.opacity != 1 {
+		t.Fatalf("wake opacity: %f", p.opacity)
+	}
+	v.ClickAt(12, 80)
+	v.ClickAt(12, 80)
+	if closes != 1 {
+		t.Fatalf("background double click: %d", closes)
+	}
+	if err := v.Click("退出全屏"); err != nil || closes != 2 {
+		t.Fatalf("close: %v %d", err, closes)
+	}
+	v.Key(0, ui.KeyEscape)
+	if closes != 3 {
+		t.Fatal("escape")
+	}
+}
+
+func TestPlayerAnimationLifecycle(t *testing.T) {
+	p, a := testPlayer(t)
+	v := ui.NewTester(func(c *ui.Context) { p.view(c, a) }, 180, 120)
+	if p.scene.canvas == nil || len(p.words.rows) == 0 {
+		t.Fatal("missing shader output or word layout")
+	}
+	initial := p.scene.canvas
+	v.Key(0, ui.KeyRight)
+	if p.scene.previous != initial || p.scene.canvas == initial {
+		t.Fatal("transition did not retain the outgoing image")
+	}
+	v.Advance(120 * time.Millisecond)
+	if p.scene.rendered != v.Now().Add(-120*time.Millisecond) {
+		t.Fatal("idle shader redrawn at transition rate")
+	}
+	before := v.Image().RGBAAt(6, 6)
+	v.Key(0, ui.KeyRight)
+	after := v.Image().RGBAAt(6, 6)
+	if d := int(before.R) - int(after.R); d < -3 || d > 3 {
+		t.Fatalf("interrupted fade jumped: %v -> %v", before, after)
+	}
+	v.Advance(500 * time.Millisecond)
+	if p.scene.previous != nil {
+		t.Fatal("transition retained an unused canvas")
+	}
+	v.SetWindowHidden(true)
+	clock := p.clock
+	v.Advance(time.Second)
+	if p.clock != clock || p.scene.canvas != nil || p.capture != nil {
+		t.Fatal("hidden window still animates")
+	}
+	v.SetWindowHidden(false)
+	v.SetPreferences(ui.Preferences{ReduceMotion: true})
+	clock = p.clock
+	v.Advance(6 * time.Second)
+	if p.clock != clock || p.scene.canvas != nil || p.opacity != 0 {
+		t.Fatal("reduced motion should settle")
+	}
+}
+
+func TestPlayerEntry(t *testing.T) {
+	_, a := testPlayer(t)
+	v := ui.NewTester(func(c *ui.Context) { a.stageMediaPanel(c, true) }, 420, 160)
+	for _, tc := range []struct {
+		playing, expanded bool
+		title             string
+		want              bool
+	}{
+		{false, true, "潮汐", false}, {true, true, "潮汐", true}, {true, false, "潮汐", false}, {true, true, " ", false},
+	} {
+		a.media.track.Playing, a.expanded, a.media.track.Title = tc.playing, tc.expanded, tc.title
+		v.Frame()
+		if _, ok := v.Find("全屏播放"); ok != tc.want {
+			t.Fatalf("entry: %+v, visible=%v", tc, ok)
+		}
+	}
+}
+
+// This test compiles with both native mygo backends and needs no desktop.
+func TestPlayerWindowOnSecondaryDisplay(t *testing.T) {
+	p, a := testPlayer(t)
+	bounds := mygo.Rectangle{X: -1920, Y: 120, Width: 1920, Height: 1080}
+	opts := p.windowOptions(a, bounds)
+	if !opts.FullScreen || !opts.Frameless || opts.Parent != nil || opts.Content == nil || opts.Position == nil || opts.Position.X != bounds.X || opts.Position.Y != bounds.Y || opts.Width != bounds.Width || opts.Height != bounds.Height {
+		t.Fatal("player must open independently on the island display")
+	}
+}
+
+// Alternating bass should change the light and swell without dragging the
+// entire surface back and forth. Compare adjacent frames at a fixed phase.
+func TestPlayerBassDisplacement(t *testing.T) {
+	for i, effect := range playerEffects {
+		t.Run(effect.id, func(t *testing.T) {
+			frame := playerFrame{effect: i, center: ui.Point{X: 0.5, Y: 0.39}, clock: 3, palette: rimGlowPalette(ui.Hex("#339ccc"), true)}
+			render := func(low float32) []byte {
+				frame.energy.swell = low
+				var scene playerScene
+				v := ui.NewTester(func(c *ui.Context) {
+					ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) { scene.draw(p, r, frame, 1, time.Second/30) })
+				}, 160, 90)
+				return v.Image().Pix
+			}
+			before, after := render(0.35), render(0.6)
+			changed := 0
+			different := false
+			for j := 0; j < len(before); j += 4 {
+				for k := range 3 {
+					d := int(before[j+k]) - int(after[j+k])
+					different = different || d != 0
+					if d > 20 || d < -20 {
+						changed++
+						break
+					}
+				}
+			}
+			if !different {
+				t.Fatal("bass response lost")
+			}
+			if changed > 144 {
+				t.Errorf("large bass-driven change in %d of 14400 pixels", changed)
+			}
+		})
+	}
+}
+
+func TestPlayerBackgroundDoesNotRebuildContent(t *testing.T) {
+	p, a := testPlayer(t)
+	builds := 0
+	v := ui.NewTester(func(c *ui.Context) { builds++; p.view(c, a) }, 160, 100)
+	initial, clock := builds, p.clock
+	v.Advance(550 * time.Millisecond)
+	if p.clock <= clock {
+		t.Fatal("background stopped")
+	}
+	if builds != initial {
+		t.Fatalf("background animation rebuilt foreground %d times", builds-initial)
+	}
+}
+
+func TestPlayerAlternatingBassKeepsMovingForward(t *testing.T) {
+	var player fullscreenPlayer
+	var loud audiolevel.Bars
+	for i := range loud[:14] {
+		loud[i] = 1
+	}
+	for i := range 60 {
+		bars := audiolevel.Bars{}
+		if i%2 == 0 {
+			bars = loud
+		}
+		clock, swell := player.clock, player.energy.swell
+		player.advanceBackground(bars, time.Second/30)
+		if player.clock <= clock {
+			t.Fatalf("phase reversed on frame %d", i)
+		}
+		if delta := player.energy.swell - swell; delta > 0.08 || delta < -0.08 {
+			t.Fatalf("bass envelope jumped by %f on frame %d", delta, i)
+		}
+	}
+	if player.clock <= 0.24*2 || player.energy.swell == 0 {
+		t.Fatal("bass no longer drives the background")
+	}
+}
+
+func playerVerse(a *island) {
+	song := songForTrack(a.media.track)
+	current := a.lyrics.cache[song].lines[0]
+	a.lyrics.cache[song] = lyricCacheEntry{lines: lyrics.Lines{
+		{At: 64, Text: "暮色渐渐沉入远山"},
+		{At: 68, Text: "窗外的灯火亮起来"},
+		{At: 72, Text: "浪花在岸边写下名字"},
+		{At: 76, Text: "我仍在原地等候"},
+		current,
+		{At: 83, Text: "远处的船慢慢离开"},
+		{At: 87, Text: "和晚霞一起"},
+		{At: 91, Text: "海面映着一弯月亮"},
+		{At: 95, Text: "潮声沿着长街走远"},
+	}}
+}
+
+func TestPlayerLayouts(t *testing.T) {
+	p, a := testPlayer(t)
+	playerVerse(a)
+	if len(playerLayouts) != 4 || playerLayouts[playerLayoutIndex("")].id != "split" {
+		t.Fatal("unexpected default layouts")
+	}
+	v := ui.NewTesterWith(func(c *ui.Context) { p.view(c, a) }, 960, 640, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	for i, l := range playerLayouts {
+		if playerLayoutIndex(l.id) != i || p.layout != i || l.name == "" {
+			t.Fatalf("layout %d: %s", i, l.name)
+		}
+		for _, label := range []string{"播放", "上一首", "下一首", "播放进度", "退出全屏", "播放样式"} {
+			if _, ok := v.Find(label); !ok {
+				t.Errorf("%s missing %s", l.id, label)
+			}
+		}
+		more, _ := v.Find("播放样式")
+		prev, _ := v.Find("上一首")
+		play, _ := v.Find("播放")
+		next, _ := v.Find("下一首")
+		seek, _ := v.Find("播放进度")
+		if play.W != 44 || play.H != 44 || play.X-prev.X != 48 || next.X-play.X != 48 || prev.Y != play.Y || next.Y != play.Y {
+			t.Errorf("%s inconsistent playback buttons: %v %v %v", l.id, prev, play, next)
+		}
+		if seek.H != 26 || !v.HasText("1:20") || !v.HasText("−2:40") {
+			t.Errorf("%s inconsistent timeline: %v %v", l.id, seek, v.Texts())
+		}
+		if more.X+more.W > prev.X || more.Y < seek.Y+seek.H || more.Y+more.H/2 != play.Y+play.H/2 {
+			t.Errorf("%s: style %v previous %v play %v seek %v", l.id, more, prev, play, seek)
+		}
+		for _, label := range []string{"隐藏歌词", "切换布局，当前为" + l.name, "海浪"} {
+			if _, ok := v.Find(label); ok {
+				t.Errorf("obsolete control %s", label)
+			}
+		}
+		if _, ok := v.Find("专辑封面"); ok != (l.id == "split" || l.id == "center") {
+			t.Errorf("%s cover: %v", l.id, ok)
+		}
+		if v.HasText("我仍在原地等候") != (l.id == "split" || l.id == "lyrics") {
+			t.Errorf("%s adjacent line: %v", l.id, v.Texts())
+		}
+		if !v.HasText("海风吹过") {
+			t.Errorf("%s current line: %v", l.id, v.Texts())
+		}
+		if l.id == "split" {
+			if err := v.Click("播放样式"); err != nil {
+				t.Fatal(err)
+			}
+			if err := v.ChooseMenuItem("纯歌词"); err != nil {
+				t.Fatal(err)
+			}
+			v.Advance(10 * time.Millisecond)
+		} else {
+			v.Key(0, ui.KeyL)
+		}
+		saved, err := loadSettings(a.settingsPath())
+		if err != nil || saved.PlayerLayout != playerLayouts[(i+1)%len(playerLayouts)].id || p.effect != saved.playerBackground() {
+			t.Fatalf("layout save %q %v", saved.PlayerLayout, err)
+		}
+	}
+	if p.layout != 0 {
+		t.Fatal("layout cycle did not wrap")
+	}
+	if err := os.WriteFile(a.settingsPath(), []byte(`{"playerLayout":"minimal","playerEffect":"metal"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := loadSettings(a.settingsPath())
+	if err != nil || saved.PlayerLayout != "split" || saved.PlayerEffect != "metal" {
+		t.Fatalf("invalid layout fallback: %q, %v", saved.PlayerLayout, err)
+	}
+}
+
+func TestPlayerRemovedOceanPreference(t *testing.T) {
+	_, a := testPlayer(t)
+	if err := os.WriteFile(a.settingsPath(), []byte(`{"playerLayout":"center","playerEffect":"ocean"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := loadSettings(a.settingsPath())
+	if err != nil || saved.PlayerLayout != "center" || saved.PlayerEffect != "artwork" {
+		t.Fatalf("legacy preferences: layout=%q effect=%q err=%v", saved.PlayerLayout, saved.PlayerEffect, err)
+	}
+}
+
+func TestPlayerLayoutFallback(t *testing.T) {
+	for _, id := range []string{"split", "lyrics"} {
+		for _, progress := range []bool{false, true} {
+			p, a := testPlayer(t)
+			p.layout = playerLayoutIndex(id)
+			if progress {
+				a.lyrics.cache[songForTrack(a.media.track)] = lyricCacheEntry{}
+			} else {
+				a.media.track.Position = 0
+				a.media.track.Duration = 0
+			}
+			v := ui.NewTesterWith(func(c *ui.Context) { p.view(c, a) }, 1200, 720, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+			title, ok := v.Find("潮汐")
+			if !ok || !v.HasText("示例歌手") || p.lyricArea.W != 0 || title.X+title.W/2 != 600 {
+				t.Fatalf("%s fallback %v: %v, %v", id, progress, title, v.Texts())
+			}
+			if _, ok := v.Find("专辑封面"); ok != (id == "split") {
+				t.Fatalf("%s unexpected cover", id)
+			}
+		}
+	}
+}
+
+func TestPlayerLyricSeekingAndWheel(t *testing.T) {
+	p, a := testPlayer(t)
+	playerVerse(a)
+	p.layout = playerLayoutIndex("split")
+	a.lyrics.offsets = map[string]float64{lyricOffsetKey(songForTrack(a.media.track)): 0.5}
+	// Queue the command behind an in-flight action without calling the OS.
+	a.media.action = nowplaying.Toggle
+	v := ui.NewTesterWith(func(c *ui.Context) { p.view(c, a) }, 1100, 720, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	r := p.lyricArea
+	v.Wheel(r.X+20, r.Y+r.H/2, 0, 40)
+	if p.effect != 0 {
+		t.Fatal("lyrics scrolled the effects")
+	}
+	if err := v.Click("远处的船慢慢离开"); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.media.pending; got.Action != nowplaying.Seek || got.Position != 82.5 {
+		t.Fatalf("lyric seek: %+v", got)
+	}
+	a.media.pending = nowplaying.Command{}
+	a.media.track.Seek = false
+	v.Frame()
+	if _, ok := v.AccessByRole(ui.RoleButton, "远处的船慢慢离开"); ok {
+		t.Fatal("read-only lyric is actionable")
+	}
+	v.Wheel(5, 5, 0, 40)
+	if p.effect != 1 {
+		t.Fatal("wheel outside lyrics stopped switching effects")
+	}
+}
+
+func TestPlayerLyricScrollMotion(t *testing.T) {
+	for _, reduce := range []bool{false, true} {
+		p, a := testPlayer(t)
+		playerVerse(a)
+		p.layout = playerLayoutIndex("lyrics")
+		v := ui.NewTesterWith(func(c *ui.Context) { p.lyricsLayout(c, a, 640, 540) }, 640, 540, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: reduce}})
+		lineY := func() float32 {
+			row, ok := v.Find("远处的船慢慢离开")
+			if !ok {
+				t.Fatal("next lyric missing")
+			}
+			return row.Y + row.H/2
+		}
+		start := lineY()
+		if (len(p.words.rows) > 0) == reduce {
+			t.Fatalf("word layout with ReduceMotion=%v", reduce)
+		}
+		a.media.track.Position = 83.2
+		v.Frame()
+		v.Advance(100 * time.Millisecond)
+		mid := lineY()
+		v.Advance(400 * time.Millisecond)
+		end := lineY()
+		want := p.lyricArea.Y + p.lyricArea.H*0.43
+		if end < want-1 || end > want+1 || reduce && mid != end || !reduce && !(end < mid && mid < start) {
+			t.Fatalf("ReduceMotion=%v: %v -> %v -> %v, want %v", reduce, start, mid, end, want)
+		}
+	}
+}
+
+func TestPlayerSplitResponsive(t *testing.T) {
+	p, a := testPlayer(t)
+	playerVerse(a)
+	p.layout = playerLayoutIndex("split")
+	v := ui.NewTesterWith(func(c *ui.Context) { p.view(c, a) }, 2560, 900, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	for _, dims := range [][2]int{{2560, 900}, {1280, 720}, {800, 420}, {360, 740}} {
+		v.SetSize(dims[0], dims[1])
+		cover, ok := v.Find("专辑封面")
+		play, hasPlay := v.Find("播放")
+		area := p.lyricArea
+		more, hasMore := v.Find("播放样式")
+		prev, _ := v.Find("上一首")
+		if !hasMore || more.X < 0 || more.X+more.W > prev.X || more.Y+more.H > float32(dims[1]) {
+			t.Fatalf("style button at %v: %v previous %v", dims, more, prev)
+		}
+		if !ok || !hasPlay || area.W <= 0 || area.X < 0 || area.X+area.W > float32(dims[0]) || area.W > 900 {
+			t.Fatalf("layout at %v: %v %v", dims, cover, area)
+		}
+		if dims[0] < 760 {
+			if cover.Y+cover.H > area.Y || play.Y < area.Y+area.H {
+				t.Fatal("narrow layout overlaps lyrics")
+			}
+		} else if cover.X+cover.W > area.X || play.X+play.W > area.X || play.Y < cover.Y+cover.H {
+			t.Fatal("split controls displaced")
+		}
+	}
+}
+
+func TestPlayerSplitRecentersWhenLyricsDisappear(t *testing.T) {
+	p, a := testPlayer(t)
+	playerVerse(a)
+	p.layout = playerLayoutIndex("split")
+	v := ui.NewTester(func(c *ui.Context) { p.splitLayout(c, a, 880, 560) }, 880, 560)
+	coverX := func() float32 {
+		r, ok := v.Find("专辑封面")
+		if !ok {
+			t.Fatal("missing split cover")
+		}
+		return r.X + r.W/2
+	}
+	start := coverX()
+	a.lyrics.cache[songForTrack(a.media.track)] = lyricCacheEntry{}
+	v.Frame()
+	v.Advance(100 * time.Millisecond)
+	middle := coverX()
+	v.Advance(350 * time.Millisecond)
+	end := coverX()
+	if !(start < middle && middle < end) || end < 439 || end > 441 || v.HasText("我仍在原地等候") {
+		t.Fatalf("cover did not smoothly recenter: %v -> %v -> %v", start, middle, end)
+	}
+}
+
+func TestPlayerLayoutShortcuts(t *testing.T) {
+	p, a := testPlayer(t)
+	playerVerse(a)
+	a.media.action = nowplaying.Toggle
+	v := ui.NewTesterWith(func(c *ui.Context) { p.view(c, a) }, 860, 560, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	for _, tc := range []struct {
+		mods   ui.Modifiers
+		key    ui.Key
+		action nowplaying.Action
+	}{
+		{ui.Shift, ui.KeyLeft, nowplaying.Previous}, {ui.Shift, ui.KeyRight, nowplaying.Next}, {0, ui.KeySpace, nowplaying.Toggle},
+	} {
+		v.Key(tc.mods, tc.key)
+		if a.media.pending.Action != tc.action || p.effect != 0 || p.layout != playerLayoutIndex("split") {
+			t.Fatalf("shortcut %v: %+v", tc.key, a.media.pending)
+		}
+	}
+	v.Key(0, ui.KeyTab)
+	if p.effect != 1 || p.layout != playerLayoutIndex("split") {
+		t.Fatal("layout intercepted the effect shortcut")
+	}
+	v.Advance(5 * time.Second)
+	if _, visible := v.Find("播放样式"); visible {
+		t.Fatal("layout control stayed visible while idle")
+	}
+	if !v.HasText("我仍在原地等候") {
+		t.Fatal("idle player lost lyrics")
+	}
+	v.Key(0, ui.KeyL)
+	if p.layout != playerLayoutIndex("lyrics") || p.opacity != 1 {
+		t.Fatal("idle layout shortcut did not wake controls")
+	}
+}
+
+func TestPlayerArtworkResolutionAndTones(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 1440, 960))
+	colors := []color.RGBA{{R: 230, G: 209, B: 180, A: 255}, {R: 36, G: 17, B: 10, A: 255}, {R: 148, G: 98, B: 72, A: 255}}
+	for y := range 960 {
+		for x := range 1440 {
+			img.SetRGBA(x, y, colors[x/480])
+		}
+	}
+	art := preparePlayerArtwork(img)
+	if w, h := art.cover.Size(); w != 1080 || h != 720 {
+		t.Fatalf("fullscreen resolution: %dx%d", w, h)
+	}
+	for i, j := range []int{1, 2, 0} {
+		want := colors[j]
+		if art.tones[i] != ui.RGB(want.R, want.G, want.B) {
+			t.Fatalf("tone %d: %v", i, art.tones[i])
+		}
+	}
+	small := preparePlayerArtwork(image.NewRGBA(image.Rect(0, 0, 80, 60)))
+	if w, h := small.cover.Size(); w != 80 || h != 60 || small.tones[0].A != 0 {
+		t.Fatal("small transparent art should retain its dimensions and fallback palette")
+	}
+	if playerEffects[playerEffectIndex("")].id != "artwork" || playerEffects[playerEffectIndex("metal")].id != "metal" {
+		t.Fatal("default effect or saved preference lost")
+	}
+}
+
+func TestPlayerSplitReferenceAlignment(t *testing.T) {
+	p, a := testPlayer(t)
+	playerVerse(a)
+	p.layout = playerLayoutIndex("split")
+	v := ui.NewTesterWith(func(c *ui.Context) { p.view(c, a) }, 1470, 912, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	cover, ok := v.Find("专辑封面")
+	lyric, hasLyric := v.Find("海风吹过")
+	seek, hasSeek := v.Find("播放进度")
+	if !ok || !hasLyric || !hasSeek {
+		t.Fatal("incomplete split layout")
+	}
+	if diff := cover.Y + cover.H/2 - lyric.Y - lyric.H/2; diff < -1 || diff > 1 {
+		t.Fatalf("misaligned cover and lyric: %v %v", cover, lyric)
+	}
+	if seek.X <= cover.X || seek.X+seek.W >= cover.X+cover.W || seek.Y <= cover.Y+cover.H || cover.W < 450 {
+		t.Fatalf("unexpected player geometry: cover=%v seek=%v", cover, seek)
+	}
+	v.Advance(5 * time.Second)
+	after, _ := v.Find("专辑封面")
+	if after != cover {
+		t.Fatalf("idle controls shifted the cover: %v -> %v", cover, after)
+	}
+}
+
+func TestPlayerArtworkPaletteFade(t *testing.T) {
+	p, a := testPlayer(t)
+	p.effect = playerEffectIndex("artwork")
+	v := ui.NewTester(func(c *ui.Context) { p.view(c, a) }, 160, 100)
+	initial := p.scene.canvas
+	p.art.tones = [3]ui.Color{ink, accent, white}
+	v.Frame()
+	if p.scene.previous != initial || p.scene.fade != 0 {
+		t.Fatal("original artwork replaced the thumbnail palette without fading")
+	}
+	v.Advance(500 * time.Millisecond)
+	if p.scene.previous != nil || p.scene.frame.palette != p.art.tones {
+		t.Fatal("artwork transition did not settle")
+	}
+}
+
+func TestPlayerStyleMenu(t *testing.T) {
+	p, a := testPlayer(t)
+	playerVerse(a)
+	p.layout = playerLayoutIndex("split")
+	closed := false
+	p.close = func() { closed = true }
+	v := ui.NewTesterWith(func(c *ui.Context) { p.view(c, a) }, 960, 640, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	more, _ := v.Find("播放样式")
+	for _, dismiss := range []string{"escape", "outside", "toggle"} {
+		if err := v.Click("播放样式"); err != nil {
+			t.Fatal(err)
+		}
+		v.Advance(5 * time.Second)
+		if !p.stylesOpen || p.opacity != 1 || len(v.Menu()) != len(playerLayouts)+len(playerEffects)+3 {
+			t.Fatalf("menu lost while choosing: %v", v.Menu())
+		}
+		v.Wheel(10, 10, 0, 40)
+		switch dismiss {
+		case "escape":
+			v.Key(0, ui.KeyEscape)
+		case "outside":
+			v.ClickAt(12, 12)
+		case "toggle":
+			v.ClickAt(more.X+22, more.Y+22)
+		}
+		if closed || p.stylesOpen || len(v.Menu()) > 0 || p.effect != 0 || p.layout != playerLayoutIndex("split") {
+			t.Fatalf("%s: closed=%v menu=%v effect=%d layout=%d", dismiss, closed, v.Menu(), p.effect, p.layout)
+		}
+	}
+}
+
+func TestPlayerFocusPreferences(t *testing.T) {
+	p, a := testPlayer(t)
+	v := ui.NewTesterWith(func(c *ui.Context) { p.view(c, a) }, 800, 560, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	for _, step := range []struct{ choice, layout, effect string }{
+		{"极光流光", "split", "aurora"},
+		{"聚焦歌词", "focus", "mist"},
+		{"星云脉冲", "focus", "nebula"},
+		{"分栏歌词", "split", "aurora"},
+		{"聚焦歌词", "focus", "nebula"},
+	} {
+		if err := v.Click("播放样式"); err != nil {
+			t.Fatal(err)
+		}
+		if err := v.ChooseMenuItem(step.choice); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := loadSettings(a.settingsPath())
+		if err != nil || playerLayouts[playerLayoutIndex(saved.PlayerLayout)].id != step.layout || saved.playerBackground() != p.effect || playerEffects[p.effect].id != step.effect {
+			t.Fatalf("after %s: layout=%s background=%s err=%v", step.choice, saved.PlayerLayout, playerEffects[p.effect].id, err)
+		}
+	}
+}
+
+func TestPlayerFocusTransition(t *testing.T) {
+	p, a := testPlayer(t)
+	playerVerse(a)
+	p.opacity = 0
+	p.effect = playerEffectIndex("mist")
+	v := ui.NewTester(func(c *ui.Context) { w, h := c.Size(); p.focusLayout(c, a, w, h) }, 360, 240)
+	track := &a.media.track
+	track.Position = 82.92
+	v.Frame()
+	sharp := bytes.Clone(v.Image().Pix)
+	track.Playing, track.Rate, track.Sampled = true, 1, v.Now()
+	v.Frame()
+	if bytes.Equal(sharp, v.Image().Pix) {
+		t.Fatal("expected defocus before next line")
+	}
+	v.SetPreferences(ui.Preferences{ReduceMotion: true})
+	if !bytes.Equal(sharp, v.Image().Pix) {
+		t.Fatal("reduced motion should match paused text")
+	}
+	v.Advance(120 * time.Millisecond)
+	if !v.HasText("远处的船慢慢离开") || v.HasText("海风吹过") {
+		t.Fatal("expected only the current lyric")
+	}
+	track.Playing = false
+	track.Position = 0
+	v.Frame()
+	if !v.HasText(track.Title) || !v.HasText(track.Artist) {
+		t.Fatal("missing track before first line")
+	}
+}
+
+// Between line changes the two baselines keep moving in opposite directions.
+func TestPlayerFocusRipple(t *testing.T) {
+	p, a := testPlayer(t)
+	p.opacity = 0
+	a.lyrics.cache[songForTrack(a.media.track)] = lyricCacheEntry{lines: lyrics.Lines{{At: 79, Text: "潮起潮落\n浪涌浪息"}}}
+	v := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill().Background(ui.RGB(0, 0, 0)).Children(func() { p.focusLayout(c, a, 320, 180) })
+	}, 320, 180)
+	track := &a.media.track
+	track.Playing, track.Rate, track.Sampled = true, 1, v.Now()
+	v.Frame()
+	// Measure the light distribution at the center of each row, away from the controls.
+	baselines := func() [2]float64 {
+		img := v.Image()
+		var centers [2]float64
+		for row := range centers {
+			var total, sum float64
+			for y := 56 + row*36; y < 92+row*36; y++ {
+				for x := 132; x < 188; x++ {
+					value := float64(img.RGBAAt(x, y).R)
+					total += value
+					sum += value * float64(y)
+				}
+			}
+			if total == 0 {
+				t.Fatal("missing lyric row")
+			}
+			centers[row] = sum / total
+		}
+		return centers
+	}
+	start := baselines()
+	track.Position += 0.68
+	v.Frame()
+	end := baselines()
+	if (start[0]-end[0])*(start[1]-end[1]) >= 0 {
+		t.Fatalf("rows should ripple in opposite directions: %v -> %v", start, end)
+	}
+	// At this font size the two sampled phases span roughly 0.6 px at 2%.
+	for row := range start {
+		if delta := math.Abs(end[row] - start[row]); delta < 0.4 || delta > 0.7 {
+			t.Fatalf("unexpected movement while reading: %v -> %v", start, end)
+		}
+	}
+	track.Playing = false
+	v.Frame()
+	paused := bytes.Clone(v.Image().Pix)
+	v.Advance(time.Second)
+	if !bytes.Equal(paused, v.Image().Pix) {
+		t.Fatal("paused lyrics still moving")
+	}
+}
+
+func TestPlayerMistFocusColors(t *testing.T) {
+	p, a := testPlayer(t)
+	p.layout = playerLayoutIndex("focus")
+	p.effect = playerEffectIndex("mist")
+	a.media.track.Position = 0
+	a.media.track.Title, a.media.track.Artist = "", ""
+	v := ui.NewTester(func(c *ui.Context) { p.view(c, a) }, 160, 90)
+	img := v.Image()
+	// Sample the whole band so individual wisps can move freely.
+	var red, green, blue int
+	for x := 0; x < 160; x++ {
+		pixel := img.RGBAAt(x, 45)
+		red += int(pixel.R)
+		green += int(pixel.G)
+		blue += int(pixel.B)
+	}
+	red, green, blue = red/160, green/160, blue/160
+	if red < 100 || red > 125 || green < red-6 || green > red+3 || blue-red < 40 || blue-red > 65 {
+		t.Fatalf("expected a lavender middle, got rgb(%d, %d, %d)", red, green, blue)
+	}
+	if int(img.RGBAAt(0, 0).B) > blue-50 || int(img.RGBAAt(0, 89).B) > blue-40 {
+		t.Fatal("expected darker corners around the mist")
+	}
+}
+
+func TestPlayerMistDriftWithoutCapture(t *testing.T) {
+	p, a := testPlayer(t)
+	p.effect = playerEffectIndex("mist")
+	a.media.track.Playing = true
+	v := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill().Draw(func(painter *ui.Painter, r ui.Rect) {
+			p.drawBackground(painter, r, playerFrame{effect: p.effect}, a.media.track.Playing)
+		})
+	}, 128, 80)
+	// Measure the moving cloud band without lyrics or fading controls.
+	before := bytes.Clone(v.Image().Pix[128*4*20 : 128*4*60])
+	v.Advance(time.Second)
+	after := v.Image().Pix[128*4*20 : 128*4*60]
+	var change float64
+	for i := 0; i < len(before); i += 4 {
+		change += math.Abs(float64(before[i]) - float64(after[i]))
+	}
+	if mean := change / (128 * 40); p.mistClock < 0.8 || mean < 3 {
+		t.Fatalf("mist barely moved without spectrum input: clock=%v mean change=%.2f", p.mistClock, mean)
+	}
+	a.media.track.Playing = false
+	v.Frame()
+	start := p.mistClock
+	v.Advance(time.Second)
+	if p.mistClock-start > 0.2 {
+		t.Fatal("mist did not slow down when paused")
+	}
+}
+
+func TestPlayerFocusLineFit(t *testing.T) {
+	p, a := testPlayer(t)
+	p.opacity = 0
+	const short = "Boy 有什么话开不了口?"
+	const long = "让风吹过我们的窗前，等到天亮以后再一起去看海"
+	a.lyrics.cache[songForTrack(a.media.track)] = lyricCacheEntry{lines: lyrics.Lines{{At: 79, Text: short}, {At: 83, Text: long}}}
+	v := ui.NewTester(func(c *ui.Context) { w, h := c.Size(); p.focusLayout(c, a, w, h) }, 800, 500)
+	for _, dims := range [][2]int{{800, 500}, {1470, 919}, {360, 740}, {2560, 1080}} {
+		v.SetSize(dims[0], dims[1])
+		a.media.track.Position = 80
+		v.Frame()
+		line, ok := v.Find(short)
+		if !ok || line.H > float32(dims[0])*0.09 || line.H > float32(dims[1])*0.15 {
+			t.Fatalf("short phrase should fit on one line at %v: %v", dims, line)
+		}
+		a.media.track.Position = 84
+		v.Frame()
+		wrapped, ok := v.Find(long)
+		if !ok || wrapped.H <= line.H || wrapped.H > line.H*2.2 || wrapped.X < 0 || wrapped.X+wrapped.W > float32(dims[0]) {
+			t.Fatalf("long phrase should wrap into two lines at %v: %v", dims, wrapped)
+		}
+	}
+}
