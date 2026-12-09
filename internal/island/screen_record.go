@@ -16,6 +16,8 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+const recordDragThreshold = 4
+
 const (
 	recordScopeFull = iota
 	recordScopeArea
@@ -65,15 +67,17 @@ type screenRecordComponent struct {
 	recordingArea *screenrec.Rect
 	frameActive   bool
 
-	dragging   bool
-	dragMode   recordDragMode
-	hoverMode  recordDragMode
-	dragOrigin screenrec.Rect
-	dragStartX float32
-	dragStartY float32
-	dragEndX   float32
-	dragEndY   float32
-	selection  screenrec.Rect
+	dragging      bool
+	dragMode      recordDragMode
+	hoverMode     recordDragMode
+	dragOrigin    screenrec.Rect
+	dragStartX    float32
+	dragStartY    float32
+	dragEndX      float32
+	dragEndY      float32
+	selection     screenrec.Rect
+	windowTargets []screenrec.Rect
+	hoverWindow   screenrec.Rect
 
 	audioSources []screenrec.AudioSource
 	audioLoading bool
@@ -368,6 +372,35 @@ func clampSelectionToDisplay(rect screenrec.Rect, maxW, maxH int) screenrec.Rect
 	return out
 }
 
+// Clip in native desktop coordinates, then convert both edges to overlay units.
+// On Windows the monitor's physical origin can differ from its logical origin.
+func recordWindowRect(window, monitor, display mygo.Rectangle) screenrec.Rect {
+	if monitor.Width <= 0 || monitor.Height <= 0 {
+		return screenrec.Rect{}
+	}
+	left := max(0, window.X-monitor.X)
+	top := max(0, window.Y-monitor.Y)
+	right := min(monitor.Width, window.X+window.Width-monitor.X)
+	bottom := min(monitor.Height, window.Y+window.Height-monitor.Y)
+	if right <= left || bottom <= top {
+		return screenrec.Rect{}
+	}
+	x := (left*display.Width + monitor.Width/2) / monitor.Width
+	y := (top*display.Height + monitor.Height/2) / monitor.Height
+	return screenrec.Rect{X: x, Y: y,
+		Width:  (right*display.Width+monitor.Width/2)/monitor.Width - x,
+		Height: (bottom*display.Height+monitor.Height/2)/monitor.Height - y}
+}
+
+func (r *screenRecordComponent) windowAt(x, y float32) screenrec.Rect {
+	for _, w := range r.windowTargets {
+		if x >= float32(w.X) && x < float32(w.X+w.Width) && y >= float32(w.Y) && y < float32(w.Y+w.Height) {
+			return w
+		}
+	}
+	return screenrec.Rect{}
+}
+
 func (a *island) openScreenRecordPrepare() {
 	r := &a.recording
 	r.phase = recordPhasePrepare
@@ -380,6 +413,8 @@ func (a *island) openScreenRecordPrepare() {
 	r.hoverMode = recordDragNone
 	r.errMsg = ""
 	r.display = a.targetRecordDisplay()
+	r.hoverWindow = screenrec.Rect{}
+	r.windowTargets = nil
 	r.selection = screenrec.Rect{}
 	if r.scope == recordScopeArea {
 		r.selection = clampSelectionToDisplay(a.settings.RecordArea, r.display.Bounds.Width, r.display.Bounds.Height)
@@ -390,6 +425,9 @@ func (a *island) openScreenRecordPrepare() {
 		return
 	}
 	a.closeRecordOverlay()
+	if r.scope == recordScopeArea {
+		r.windowTargets = recordWindowTargets(r.display)
+	}
 	b := r.display.Bounds
 	overlayBounds := mygo.Rectangle{
 		X:      b.X,
@@ -520,6 +558,7 @@ func (a *island) handleRecordPrepareRightClick() {
 		r.dragMode = recordDragNone
 		r.hoverMode = recordDragNone
 		r.selection = screenrec.Rect{}
+		r.hoverWindow = screenrec.Rect{}
 		r.errMsg = ""
 		if r.toolbarWin != nil {
 			r.toolbarWin.Invalidate()
@@ -678,6 +717,11 @@ func (a *island) recordPrepareView(c *ui.Context) {
 					return false
 				}
 				mode := hitTestSelectionEdge(r.selection, x, y)
+				if mode == recordDragNew {
+					r.hoverWindow = r.windowAt(x, y)
+				} else {
+					r.hoverWindow = screenrec.Rect{}
+				}
 				r.dragging = true
 				r.dragMode = mode
 				r.hoverMode = mode
@@ -689,7 +733,12 @@ func (a *island) recordPrepareView(c *ui.Context) {
 			case ui.InputPointerMove:
 				if !r.dragging {
 					mode := hitTestSelectionEdge(r.selection, x, y)
-					if mode != r.hoverMode {
+					var target screenrec.Rect
+					if mode == recordDragNew {
+						target = r.windowAt(x, y)
+					}
+					if mode != r.hoverMode || target != r.hoverWindow {
+						r.hoverWindow = target
 						r.hoverMode = mode
 						if r.overlayWin != nil {
 							r.overlayWin.Invalidate()
@@ -699,12 +748,17 @@ func (a *island) recordPrepareView(c *ui.Context) {
 					return false
 				}
 				r.dragEndX, r.dragEndY = x, y
+				if r.isDraggingNewSelection(maxW, maxH) {
+					r.hoverWindow = screenrec.Rect{}
+				}
 				return true
 			case ui.InputPointerUp:
 				if !r.dragging {
 					return false
 				}
 				mode := r.dragMode
+				target := r.hoverWindow
+				r.hoverWindow = screenrec.Rect{}
 				r.dragging = false
 				r.dragMode = recordDragNone
 				if ev.Canceled {
@@ -715,7 +769,10 @@ func (a *island) recordPrepareView(c *ui.Context) {
 				}
 				r.dragEndX, r.dragEndY = x, y
 				var rect screenrec.Rect
-				if mode == recordDragNew {
+				dx, dy := x-r.dragStartX, y-r.dragStartY
+				if mode == recordDragNew && dx*dx+dy*dy < recordDragThreshold*recordDragThreshold {
+					rect = target
+				} else if mode == recordDragNew {
 					rect = screenrec.NormalizeFromPoints(
 						int(r.dragStartX), int(r.dragStartY),
 						int(r.dragEndX), int(r.dragEndY),
@@ -724,8 +781,7 @@ func (a *island) recordPrepareView(c *ui.Context) {
 				} else {
 					rect = applySelectionDrag(
 						r.dragOrigin, mode,
-						int(r.dragEndX-r.dragStartX), int(r.dragEndY-r.dragStartY),
-						maxW, maxH,
+						int(dx), int(dy), maxW, maxH,
 					)
 				}
 				if rect.Valid() {
@@ -769,6 +825,11 @@ func (a *island) recordPrepareView(c *ui.Context) {
 			// an existing selection immediately starts a new selection.
 			hitRect := recordOverlayHitRect(r.scope, r.dragging, sel, bounds)
 			p.Fill(hitRect, ui.RGBA(0, 0, 0, 0.005), 0)
+			if w := r.hoverWindow; w.Valid() {
+				frame := ui.Rect{X: float32(w.X), Y: float32(w.Y), W: float32(w.Width), H: float32(w.Height)}
+				p.Fill(frame, c.Theme().Accent.Alpha(0.10), 0)
+				p.Stroke(frame, c.Theme().Accent, 0, 2)
+			}
 			if !sel.Valid() {
 				return
 			}
@@ -938,10 +999,15 @@ func (a *island) recordToolbarView(c *ui.Context) {
 				r.dragMode = recordDragNone
 				r.hoverMode = recordDragNone
 				r.errMsg = ""
+				r.hoverWindow = screenrec.Rect{}
 				if target == recordScopeFull {
 					r.selection = screenrec.Rect{}
-				} else if !r.selection.Valid() {
+					r.windowTargets = nil
+				} else {
 					r.selection = clampSelectionToDisplay(a.settings.RecordArea, r.display.Bounds.Width, r.display.Bounds.Height)
+					if r.overlayWin != nil {
+						r.windowTargets = recordWindowTargets(r.display)
+					}
 				}
 				if a.settings.RecordScope != target {
 					a.settings.RecordScope = target
@@ -1052,7 +1118,7 @@ func (r *screenRecordComponent) isDraggingNewSelection(maxW, maxH int) bool {
 	}
 	dx := r.dragEndX - r.dragStartX
 	dy := r.dragEndY - r.dragStartY
-	if dx*dx+dy*dy < 16 {
+	if dx*dx+dy*dy < recordDragThreshold*recordDragThreshold {
 		return false
 	}
 	if r.dragOrigin.Valid() {

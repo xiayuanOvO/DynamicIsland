@@ -621,3 +621,86 @@ func TestScreenRecordPrepareEscapeAndEnterShortcuts(t *testing.T) {
 	a.stopScreenRecording()
 	runNextUI()
 }
+
+func TestRecordWindowRect(t *testing.T) {
+	monitor := mygo.Rectangle{X: -1920, Y: -300, Width: 1920, Height: 1080}
+	display := mygo.Rectangle{X: -1280, Y: -200, Width: 1280, Height: 720}
+	for _, tt := range []struct {
+		name   string
+		window mygo.Rectangle
+		want   screenrec.Rect
+	}{
+		{"150 percent", mygo.Rectangle{X: -1770, Y: -225, Width: 900, Height: 600}, screenrec.Rect{X: 100, Y: 50, Width: 600, Height: 400}},
+		{"clip upper left", mygo.Rectangle{X: -2020, Y: -400, Width: 400, Height: 250}, screenrec.Rect{Width: 200, Height: 100}},
+		{"clip lower right", mygo.Rectangle{X: -300, Y: 630, Width: 800, Height: 600}, screenrec.Rect{X: 1080, Y: 620, Width: 200, Height: 100}},
+		{"adjacent screen", mygo.Rectangle{X: 0, Y: 0, Width: 200, Height: 200}, screenrec.Rect{}},
+		{"round edges independently", mygo.Rectangle{X: -1919, Y: -299, Width: 100, Height: 100}, screenrec.Rect{X: 1, Y: 1, Width: 66, Height: 66}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := recordWindowRect(tt.window, monitor, display); got != tt.want {
+				t.Fatalf("selection = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRecordWindowSnap(t *testing.T) {
+	front := screenrec.Rect{X: 200, Y: 160, Width: 400, Height: 300}
+	back := screenrec.Rect{X: 100, Y: 80, Width: 800, Height: 600}
+	a := island{recording: screenRecordComponent{
+		phase: recordPhasePrepare, scope: recordScopeArea,
+		display:       mygo.Display{Bounds: mygo.Rectangle{Width: 1280, Height: 800}},
+		windowTargets: []screenrec.Rect{front, back},
+	}}
+	r := &a.recording
+	view := ui.NewTester(a.recordPrepareView, 1280, 800)
+	view.Move(300, 250)
+	if r.hoverWindow != front || r.selection.Valid() || a.canStartRecording() || a.settings.RecordArea.Valid() {
+		t.Fatalf("hover must only preview the top window, got %+v, selected %+v", r.hoverWindow, r.selection)
+	}
+	view.Move(600, 250)
+	if r.hoverWindow != back {
+		t.Fatalf("expected rear window at front window's right boundary, got %+v", r.hoverWindow)
+	}
+	view.Move(1000, 250)
+	if r.hoverWindow.Valid() {
+		t.Fatal("desktop retained a hover target")
+	}
+	view.Press(300, 250)
+	view.Release(302, 251)
+	if r.selection != front || a.settings.RecordArea != front || !a.canStartRecording() || r.hoverWindow.Valid() {
+		t.Fatalf("click did not commit front window: %+v", r.selection)
+	}
+	view.Press(600, 300)
+	view.Move(650, 300)
+	view.Release(650, 300)
+	if r.selection.Width != 450 {
+		t.Fatalf("snapped edge could not resize: %+v", r.selection)
+	}
+	view.Press(300, 250)
+	view.Move(320, 270)
+	view.Release(320, 270)
+	if r.selection.X != 220 || r.selection.Y != 180 {
+		t.Fatalf("snapped selection could not move: %+v", r.selection)
+	}
+	view.Move(800, 500)
+	if r.hoverWindow != back || r.selection.Width != 450 {
+		t.Fatalf("preview outside existing selection: hover %+v selection %+v", r.hoverWindow, r.selection)
+	}
+	view.Press(800, 500)
+	view.Release(800, 500)
+	if r.selection != back {
+		t.Fatalf("could not select another window: %+v", r.selection)
+	}
+	view.PressButton(1, 300, 250)
+	view.Release(300, 250)
+	if r.selection.Valid() || a.canStartRecording() {
+		t.Fatal("right-click did not clear snapped selection")
+	}
+	view.Press(300, 250)
+	view.Move(450, 350)
+	view.Release(450, 350)
+	if r.selection != (screenrec.Rect{X: 300, Y: 250, Width: 150, Height: 100}) {
+		t.Fatalf("window snap intercepted free drag: %+v", r.selection)
+	}
+}

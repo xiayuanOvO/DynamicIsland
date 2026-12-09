@@ -7,6 +7,7 @@ import (
 	"unsafe"
 
 	"github.com/egoist/mygo"
+	"golang.org/x/sys/windows"
 )
 
 const (
@@ -223,29 +224,34 @@ func foregroundFullscreen() bool {
 	if monitor == 0 {
 		return false
 	}
-	type rect struct{ left, top, right, bottom int32 }
+	display := monitorBounds(monitor)
+	return display.Width > 0 && windowCoversWindowsDisplay(windowFrameBounds(hwnd), display, style)
+}
+
+func monitorBounds(monitor uintptr) mygo.Rectangle {
 	var info struct {
 		size          uint32
-		monitor, work rect
+		monitor, work windows.Rect
 		flags         uint32
 	}
 	info.size = uint32(unsafe.Sizeof(info))
 	if ok, _, _ := getMonitorInfo.Call(monitor, uintptr(unsafe.Pointer(&info))); ok == 0 {
-		return false
+		return mygo.Rectangle{}
 	}
-	var window rect
+	r := info.monitor
+	return mygo.Rectangle{X: int(r.Left), Y: int(r.Top), Width: int(r.Right - r.Left), Height: int(r.Bottom - r.Top)}
+}
+
+func windowFrameBounds(hwnd uintptr) mygo.Rectangle {
+	var r windows.Rect
 	const extendedFrameBounds = 9
-	status, _, _ := dwmGetWindowAttribute.Call(hwnd, extendedFrameBounds, uintptr(unsafe.Pointer(&window)), unsafe.Sizeof(window))
+	status, _, _ := dwmGetWindowAttribute.Call(hwnd, extendedFrameBounds, uintptr(unsafe.Pointer(&r)), unsafe.Sizeof(r))
 	if int32(status) < 0 {
-		if ok, _, _ := getWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&window))); ok == 0 {
-			return false
+		if ok, _, _ := getWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&r))); ok == 0 {
+			return mygo.Rectangle{}
 		}
 	}
-	return windowCoversWindowsDisplay(
-		mygo.Rectangle{X: int(window.left), Y: int(window.top), Width: int(window.right - window.left), Height: int(window.bottom - window.top)},
-		mygo.Rectangle{X: int(info.monitor.left), Y: int(info.monitor.top), Width: int(info.monitor.right - info.monitor.left), Height: int(info.monitor.bottom - info.monitor.top)},
-		style,
-	)
+	return mygo.Rectangle{X: int(r.Left), Y: int(r.Top), Width: int(r.Right - r.Left), Height: int(r.Bottom - r.Top)}
 }
 
 func windowCoversWindowsDisplay(window, display mygo.Rectangle, style uintptr) bool {

@@ -4,6 +4,8 @@ import (
 	"math"
 	"os"
 
+	"dynamicisland/internal/screenrec"
+
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
 	"github.com/egoist/mygo"
@@ -53,36 +55,12 @@ func foregroundApplicationPID() int32 {
 }
 
 func foregroundFullscreen() bool {
-	if copyOnscreenWindows == nil {
-		return false
-	}
 	pid := int(foregroundApplicationPID())
 	if pid <= 0 || pid == os.Getpid() {
 		return false
 	}
-
-	const onscreenWithoutDesktop = 1 | 16
-	windows := copyOnscreenWindows(onscreenWithoutDesktop, 0)
-	if windows == 0 {
-		return false
-	}
-	defer releaseCF(windows)
-	count := objc.Send[uint](windows, arrayCount)
 	displays := mygo.Screen.Displays()
-	for i := range count {
-		item := windows.Send(objectAtIndex, i)
-		if objc.Send[int](item.Send(objectForKey, ownerPIDKey), integerValue) != pid ||
-			objc.Send[int](item.Send(objectForKey, layerKey), integerValue) != 0 {
-			continue
-		}
-		var rect cgBounds
-		if !windowDictionaryRect(item.Send(objectForKey, boundsKey), &rect) {
-			continue
-		}
-		bounds := mygo.Rectangle{
-			X: int(math.Round(rect.X)), Y: int(math.Round(rect.Y)),
-			Width: int(math.Round(rect.Width)), Height: int(math.Round(rect.Height)),
-		}
+	for bounds := range macWindowBounds(pid) {
 		for _, display := range displays {
 			if windowCoversMacDisplay(bounds, display) {
 				return true
@@ -90,6 +68,51 @@ func foregroundFullscreen() bool {
 		}
 	}
 	return false
+}
+
+func recordWindowTargets(display mygo.Display) []screenrec.Rect {
+	var targets []screenrec.Rect
+	for bounds := range macWindowBounds(0) {
+		if rect := recordWindowRect(bounds, display.Bounds, display.Bounds); rect.Valid() {
+			targets = append(targets, rect)
+		}
+	}
+	return targets
+}
+
+// A zero PID includes all other apps, in front-to-back order.
+func macWindowBounds(pid int) func(func(mygo.Rectangle) bool) {
+	return func(yield func(mygo.Rectangle) bool) {
+		if copyOnscreenWindows == nil {
+			return
+		}
+		const onscreenWithoutDesktop = 1 | 16
+		windows := copyOnscreenWindows(onscreenWithoutDesktop, 0)
+		if windows == 0 {
+			return
+		}
+		defer releaseCF(windows)
+		count := objc.Send[uint](windows, arrayCount)
+		for i := range count {
+			item := windows.Send(objectAtIndex, i)
+			owner := objc.Send[int](item.Send(objectForKey, ownerPIDKey), integerValue)
+			if owner == os.Getpid() || (pid != 0 && owner != pid) ||
+				objc.Send[int](item.Send(objectForKey, layerKey), integerValue) != 0 {
+				continue
+			}
+			var rect cgBounds
+			if !windowDictionaryRect(item.Send(objectForKey, boundsKey), &rect) {
+				continue
+			}
+			bounds := mygo.Rectangle{
+				X: int(math.Round(rect.X)), Y: int(math.Round(rect.Y)),
+				Width: int(math.Round(rect.Width)), Height: int(math.Round(rect.Height)),
+			}
+			if !yield(bounds) {
+				return
+			}
+		}
+	}
 }
 
 func windowCoversMacDisplay(window mygo.Rectangle, display mygo.Display) bool {
