@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"dynamicisland/internal/audioout"
 	"dynamicisland/internal/battery"
 	"github.com/egoist/mygo/ui"
 )
@@ -394,5 +395,55 @@ func TestQueuedAlertWaitsWhilePanelExpandedOrHidden(t *testing.T) {
 	view.Frame()
 	if a.alert.kind != capsuleAlertLowBattery {
 		t.Fatalf("queued alert should present after leaving fullscreen, got %+v", a.alert)
+	}
+}
+
+func TestVolumeHUDResumesInterruptedCapsuleAlert(t *testing.T) {
+	a := &island{}
+	view := ui.NewTester(func(c *ui.Context) {
+		a.advanceCapsuleAlert(c.Now())
+		a.header(c, 0)
+	}, capsuleAlertVolumeWidth, idleCapsuleHeight)
+
+	// Start with a tomorrow rain alert just appearing.
+	a.enqueueCapsuleAlert(capsuleAlert{kind: capsuleAlertTomorrowRain}, view.Now())
+	view.Frame()
+	view.Advance(capsuleAlertEnter)
+	if !view.HasText("明日有雨") {
+		t.Fatalf("expected tomorrow rain alert before volume change: %v", view.Texts())
+	}
+
+	// Adjusting volume interrupts the rain alert without discarding it; continuous adjustments keep extending HUD.
+	a.showVolumeCapsuleHUD(audioout.VolumeState{Level: 0.60}, view.Now())
+	view.Frame()
+	view.Advance(capsuleVolumeEnter)
+	if a.alert.kind != capsuleAlertVolume || !view.HasText("60%") {
+		t.Fatalf("expected volume HUD to preempt rain alert, got kind=%v texts=%v", a.alert.kind, view.Texts())
+	}
+	a.showVolumeCapsuleHUD(audioout.VolumeState{Level: 0.72}, view.Now())
+	view.Frame()
+	if len(a.alertQueue) != 1 || a.alertQueue[0].kind != capsuleAlertTomorrowRain {
+		t.Fatalf("expected interrupted rain alert to remain queued once, got %+v", a.alertQueue)
+	}
+
+	// After volume HUD finishes, the interrupted rain alert resumes and displays cleanly.
+	view.Advance(capsuleVolumeHold + capsuleVolumeExit + 50*time.Millisecond)
+	if a.alert.kind != capsuleAlertTomorrowRain {
+		t.Fatalf("expected interrupted rain alert to resume after volume HUD, got %+v", a.alert)
+	}
+	view.Advance(capsuleAlertEnter)
+	if !view.HasText("明日有雨") {
+		t.Fatalf("resumed rain alert should be visible after volume HUD ends: %v", view.Texts())
+	}
+
+	// Strong todo alerts interrupted by volume HUD should also resume afterward.
+	todo := todoItem{ID: "todo-1", Title: "提交周报", Due: view.Now().Add(10 * time.Minute)}
+	a.enqueueCapsuleAlert(capsuleAlert{kind: capsuleAlertTodo, todo: todo}, view.Now())
+	view.Frame()
+	a.showVolumeCapsuleHUD(audioout.VolumeState{Level: 0.50}, view.Now())
+	view.Frame()
+	view.Advance(capsuleVolumeDuration + 50*time.Millisecond)
+	if a.alert.kind != capsuleAlertTodo || a.alert.todo.ID != "todo-1" {
+		t.Fatalf("expected interrupted todo alert to resume after volume HUD, got %+v", a.alert)
 	}
 }

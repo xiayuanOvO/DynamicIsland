@@ -116,6 +116,16 @@ func (a *island) canShowCapsuleAlert() bool {
 	return true
 }
 
+func (a *island) requeueInterruptedAlert(now time.Time) {
+	if a.alert.kind == capsuleAlertNone || a.alert.kind == capsuleAlertVolume {
+		return
+	}
+	_, exit := a.capsuleAlertTimings()
+	if now.Before(a.alert.until.Add(-exit)) {
+		a.insertAlertQueue(a.alert, true)
+	}
+}
+
 func (a *island) enqueueCapsuleAlert(alert capsuleAlert, now time.Time) {
 	if alert.kind == capsuleAlertNone {
 		return
@@ -138,9 +148,7 @@ func (a *island) enqueueCapsuleAlert(alert capsuleAlert, now time.Time) {
 		return
 	}
 	if alert.kind.priority() > a.alert.kind.priority() {
-		if a.alert.kind.defersOnStartup() && a.capsuleAlertWantsWidth(now) {
-			a.insertAlertQueue(a.alert, true)
-		}
+		a.requeueInterruptedAlert(now)
 		a.presentCapsuleAlert(alert, now)
 		return
 	}
@@ -266,6 +274,7 @@ func (a *island) showVolumeCapsuleHUD(vol audioout.VolumeState, now time.Time) {
 		a.alert.startedAt = startedAt
 		a.alert.until = now.Add(capsuleVolumeHold + capsuleVolumeExit)
 	} else {
+		a.requeueInterruptedAlert(now)
 		a.alert = capsuleAlert{
 			kind:      capsuleAlertVolume,
 			volume:    vol,
