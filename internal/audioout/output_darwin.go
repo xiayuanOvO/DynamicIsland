@@ -11,6 +11,7 @@ import (
 	"unsafe"
 
 	"github.com/ebitengine/purego"
+	"github.com/ebitengine/purego/objc"
 )
 
 type audioObjectPropertyAddress struct {
@@ -60,6 +61,7 @@ var (
 	caOnce sync.Once
 	caErr  error
 
+	addListener, removeListener    func(uint32, *audioObjectPropertyAddress, uintptr, objc.Block) int32
 	audioObjectHasProperty         func(uint32, *audioObjectPropertyAddress) bool
 	audioObjectGetPropertyDataSize func(uint32, *audioObjectPropertyAddress, uint32, unsafe.Pointer, *uint32) int32
 	audioObjectGetPropertyData     func(uint32, *audioObjectPropertyAddress, uint32, unsafe.Pointer, *uint32, unsafe.Pointer) int32
@@ -82,6 +84,8 @@ func initCoreAudio() error {
 			caErr = err
 			return
 		}
+		purego.RegisterLibFunc(&addListener, ca, "AudioObjectAddPropertyListenerBlock")
+		purego.RegisterLibFunc(&removeListener, ca, "AudioObjectRemovePropertyListenerBlock")
 		purego.RegisterLibFunc(&audioObjectHasProperty, ca, "AudioObjectHasProperty")
 		purego.RegisterLibFunc(&audioObjectGetPropertyDataSize, ca, "AudioObjectGetPropertyDataSize")
 		purego.RegisterLibFunc(&audioObjectGetPropertyData, ca, "AudioObjectGetPropertyData")
@@ -444,4 +448,60 @@ func setDefaultMuted(muted bool) error {
 		return errors.New("failed to set audio output mute")
 	}
 	return nil
+}
+
+// WatchVolumeChanges refreshes once per binding and on device notifications.
+// It returns false if the caller needs to fall back to polling.
+func WatchVolumeChanges(stop <-chan struct{}, refresh func()) bool {
+	if initCoreAudio() != nil {
+		return false
+	}
+	changed := make(chan struct{}, 1)
+	listener := objc.NewBlock(func(_ objc.Block, _ uint32, _ *audioObjectPropertyAddress) {
+		select {
+		case changed <- struct{}{}:
+		default:
+		}
+	})
+	defer listener.Release()
+	output := audioObjectPropertyAddress{selector: propDefaultOutput, scope: scopeGlobal}
+	if addListener(kAudioObjectSystemObject, &output, 0, listener) != 0 {
+		return false
+	}
+	defer removeListener(kAudioObjectSystemObject, &output, 0, listener)
+
+	var device uint32
+	var bound []audioObjectPropertyAddress
+	unbind := func() {
+		for _, addr := range bound {
+			removeListener(device, &addr, 0, listener)
+		}
+		bound = bound[:0]
+	}
+	defer unbind()
+	for {
+		if id := defaultOutputDeviceID(); id != device {
+			unbind()
+			device = id
+			for _, addr := range []audioObjectPropertyAddress{
+				{propVirtualMainVolume, scopeOutput, 0},
+				{propVolumeScalar, scopeOutput, 0}, {propVolumeScalar, scopeOutput, 1}, {propVolumeScalar, scopeOutput, 2},
+				{propMute, scopeOutput, 0}, {propMute, scopeOutput, 1},
+			} {
+				if !audioObjectHasProperty(device, &addr) {
+					continue
+				}
+				if addListener(device, &addr, 0, listener) != 0 {
+					return false
+				}
+				bound = append(bound, addr)
+			}
+		}
+		refresh()
+		select {
+		case <-stop:
+			return true
+		case <-changed:
+		}
+	}
 }

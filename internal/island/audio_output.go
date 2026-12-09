@@ -308,6 +308,7 @@ func (a *island) refreshSystemVolume(allowHUD bool) {
 func (a *island) watchSystemVolume() {
 	a.audioOut.stopVolumeWatch()
 	getFn := a.audioVolGetFunc()
+	native := a.audioOut.getVolFn == nil
 	dispatch := a.audioOut.dispatch
 	win := a.win
 	if win == nil && dispatch == nil {
@@ -331,10 +332,17 @@ func (a *island) watchSystemVolume() {
 		}
 		var last audioout.VolumeState
 		var hasLast bool
-		if vol, err := getFn(); err == nil {
-			last, hasLast = vol, true
-			send(vol, false)
+		refresh := func() {
+			vol, err := getFn()
+			if err == nil && (!hasLast || volumeStateChanged(last, vol)) {
+				send(vol, hasLast)
+				last, hasLast = vol, true
+			}
 		}
+		if native && audioout.WatchVolumeChanges(stopCh, refresh) {
+			return
+		}
+		refresh()
 		ticker := time.NewTicker(volumeWatchInterval)
 		defer ticker.Stop()
 		for {
@@ -342,12 +350,7 @@ func (a *island) watchSystemVolume() {
 			case <-stopCh:
 				return
 			case <-ticker.C:
-				if vol, err := getFn(); err == nil {
-					if !hasLast || volumeStateChanged(last, vol) {
-						last, hasLast = vol, true
-						send(vol, true)
-					}
-				}
+				refresh()
 			}
 		}
 	}()

@@ -117,7 +117,6 @@ func (p *fullscreenPlayer) timedLyric(c *ui.Context, line lyrics.Line, l playerL
 				until += wordRelease
 			}
 			if l.pos < until {
-				p.animatingWords = true
 				c.AnimationFrame()
 				return true
 			}

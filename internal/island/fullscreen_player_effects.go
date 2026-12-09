@@ -153,12 +153,9 @@ func (p *fullscreenPlayer) drawBackground(painter *ui.Painter, r ui.Rect, frame 
 	if animated {
 		// MyGo paces these repaints to the display, including 59.94 Hz panels.
 		painter.AnimationFrameRate(30)
-		interval = 0
-		if p.animatingWords {
-			// Reuse the background between 30 Hz updates when lyrics request
-			// every display refresh. Allow a little jitter around the deadline.
-			interval = time.Second/30 - 2*time.Millisecond
-		}
+		// Scrolling, controls and word effects can all request extra frames.
+		// Allow a little jitter around the background deadline.
+		interval = time.Second/30 - 2*time.Millisecond
 	}
 	p.scene.draw(painter, r, frame, fade, interval)
 	if !animated {

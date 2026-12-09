@@ -345,11 +345,26 @@ func (a *island) updateWave(c *ui.Context, showWave bool) {
 		m.stopWave()
 		return
 	}
+	now := c.Now()
+	interval := a.settings.waveFrameInterval()
 	var levels audiolevel.Bars
 	var changing bool
 	if a.mode() == islandModePlayback {
 		if m.capture == nil {
 			m.capture = audiolevel.Start(a.win.Invalidate)
+		}
+		// The rim schedules its next frame even when the spectrum settles.
+		// Starting a second clock on the first audio sample interleaves them.
+		if a.settings.hasPlaybackRim() && !c.Preferences().ReduceMotion {
+			elapsed := now.Sub(m.rimGlow.frameAt)
+			if elapsed >= interval {
+				if m.rimGlow.frameAt.IsZero() {
+					elapsed = time.Second / 60
+				}
+				m.wave.Update(m.capture.Snapshot(), elapsed)
+				m.waveFrameAt = now
+			}
+			return
 		}
 		levels, changing = m.capture.Levels(m.wave)
 	} else {
@@ -365,8 +380,6 @@ func (a *island) updateWave(c *ui.Context, showWave bool) {
 		}
 		return
 	}
-	now := c.Now()
-	interval := a.settings.waveFrameInterval()
 	elapsed := now.Sub(m.waveFrameAt)
 	if m.waveFrameAt.IsZero() {
 		elapsed = time.Second / 60

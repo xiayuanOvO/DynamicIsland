@@ -402,3 +402,28 @@ func TestMediaCoverClickActivatesSourceApp(t *testing.T) {
 		})
 	}
 }
+
+func TestWaveSharesRimDeadline(t *testing.T) {
+	a := island{}
+	a.settings.WaveFPS = 24
+	a.media.track = nowplaying.Track{Playing: true, Title: "Test"}
+	a.media.capture = &audiolevel.Capture{}
+	a.media.wave[0] = 1
+	interval := a.settings.waveFrameInterval()
+	v := ui.NewTester(func(c *ui.Context) {
+		a.updateWave(c, true)
+		a.media.rimGlow.update(c.Now(), interval, true, true, false, [3]ui.Color{}, a.media.wave)
+	}, 1, 1)
+	first := a.media.wave[0]
+	a.media.waveFrameAt = time.Time{} // The spectrum had settled between rim frames.
+	v.Advance(interval / 2)
+	v.Frame()
+	if a.media.wave[0] != first {
+		t.Fatal("a separate audio deadline advanced the bars between rim frames")
+	}
+	v.Advance(interval - interval/2)
+	v.Frame()
+	if a.media.wave[0] >= first || a.media.waveFrameAt != a.media.rimGlow.frameAt {
+		t.Fatal("bars and rim did not advance together")
+	}
+}

@@ -59,6 +59,7 @@ type island struct {
 	animation             islandAnimation
 	media                 islandMedia
 	player                *fullscreenPlayer
+	fullscreenCheck       refreshTimer
 	battery               islandBattery
 	lyrics                lyricOverlay
 	idle                  idleInfo

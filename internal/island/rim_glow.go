@@ -158,12 +158,15 @@ func rimGlowPalette(base ui.Color, dark bool) [3]ui.Color {
 	return [3]ui.Color{primary, secondary, tertiary}
 }
 
+func (s appSettings) hasPlaybackRim() bool {
+	return s.RimGlow == rimGlowReactive || s.RimGlow == rimGlowFlow || s.RimGlow == rimGlowGradientWave
+}
+
 func (a *island) paintPlaybackRimGlow(c *ui.Context, root ui.Element, notch float32) {
 	visible := a.win != nil && a.win.IsVisible()
 	mode := a.settings.RimGlow
-	isRim := mode == rimGlowReactive || mode == rimGlowFlow
 	isWave := mode == rimGlowGradientWave
-	active := a.mode() == islandModePlayback && (isRim || isWave)
+	active := a.mode() == islandModePlayback && a.settings.hasPlaybackRim()
 	reactive := mode == rimGlowReactive || isWave
 	reduceMotion := c.Preferences().ReduceMotion
 	dark := c.Theme().Dark
@@ -177,7 +180,7 @@ func (a *island) paintPlaybackRimGlow(c *ui.Context, root ui.Element, notch floa
 	interval := a.settings.waveFrameInterval()
 	show, animate := a.media.rimGlow.update(c.Now(), interval, active && visible, reactive, reduceMotion, target, a.media.wave)
 	if animate && visible {
-		scheduleWaveFrame(c, interval - c.Now().Sub(a.media.rimGlow.frameAt))
+		scheduleWaveFrame(c, interval-c.Now().Sub(a.media.rimGlow.frameAt))
 	}
 	if !show {
 		return

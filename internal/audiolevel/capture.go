@@ -52,6 +52,15 @@ func (c *Capture) changed(displayed Bars) bool {
 	return false
 }
 
+// Snapshot reads the latest sample without arming a wake when an animation
+// already drives the next frame.
+func (c *Capture) Snapshot() Bars {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.waiting = false
+	return c.levels
+}
+
 // Levels arms one wake-up when the bars settle. Sampling continues without
 // asking the window to redraw until a visible change arrives.
 func (c *Capture) Levels(displayed Bars) (Bars, bool) {

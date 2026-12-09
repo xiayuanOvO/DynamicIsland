@@ -13,24 +13,16 @@ func (a *island) watchFullscreen() {
 	if !supportsFullscreenHiding {
 		return
 	}
-	done := make(chan struct{})
-	mygo.App.OnWillQuit(func(*mygo.QuitEvent) { close(done) })
+	mygo.App.OnWillQuit(func(*mygo.QuitEvent) { a.fullscreenCheck.stop() })
 	a.syncFullscreenVisibility()
-	go func() {
-		tick := time.NewTicker(400 * time.Millisecond)
-		defer tick.Stop()
-		for {
-			select {
-			case <-tick.C:
-				mygo.RunOnMain(a.syncFullscreenVisibility)
-			case <-done:
-				return
-			}
-		}
-	}()
 }
 
 func (a *island) syncFullscreenVisibility() {
+	// Player open/close and settings changes call this directly.
+	a.fullscreenCheck.stop()
+	if supportsFullscreenHiding && a.player == nil && a.settings.HideInFullscreen {
+		a.fullscreenCheck.schedule(400*time.Millisecond, a.syncFullscreenVisibility)
+	}
 	hidden := a.player != nil || (a.settings.HideInFullscreen && foregroundFullscreen())
 	if a.hiddenForFullscreen == hidden {
 		return

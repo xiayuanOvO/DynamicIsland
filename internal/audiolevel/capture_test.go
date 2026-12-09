@@ -45,3 +45,13 @@ func TestCaptureChangeWhileWindowSettles(t *testing.T) {
 		}
 	}
 }
+
+func TestSnapshotDisarmsSettledWake(t *testing.T) {
+	c := Capture{wake: func() { t.Fatal("an animated rim already schedules the next frame") }}
+	c.Levels(Bars{})
+	c.Snapshot()
+	c.publish(Bars{0.8})
+	if got := c.Snapshot(); got[0] != 0.8 {
+		t.Fatalf("snapshot missed the latest sample: %v", got)
+	}
+}
