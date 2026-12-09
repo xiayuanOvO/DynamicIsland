@@ -13,12 +13,12 @@ import (
 type idleMood uint8
 
 const (
-	idleEyeHeight           float32 = 13
-	idleProximityRadius     float64 = 200
-	idleBlinkCloseTime              = 72 * time.Millisecond
-	idleBlinkOpenTime               = 128 * time.Millisecond
-	idleDoubleBlinkGap              = 110 * time.Millisecond
-	idleHoverSmileDuration          = 180 * time.Millisecond
+	idleEyeHeight          float32 = 13
+	idleProximityRadius    float64 = 200
+	idleBlinkCloseTime             = 72 * time.Millisecond
+	idleBlinkOpenTime              = 128 * time.Millisecond
+	idleDoubleBlinkGap             = 110 * time.Millisecond
+	idleHoverSmileDuration         = 180 * time.Millisecond
 )
 
 const (
@@ -30,6 +30,10 @@ const (
 	moodWink
 	moodCurious
 	moodGlance
+	moodRain
+	moodPleading
+	moodEnergized
+	idleMoodCount
 )
 
 type idleFaceState struct {
@@ -84,60 +88,48 @@ func (a *island) watchIdleCursor(cursor mygo.Point) {
 	})
 }
 
-func (a *island) pickNextIdleMood(now time.Time) (idleMood, ui.Point) {
-	hour := now.Local().Hour()
-	lateNight := hour >= 23 || hour < 6
-	charging := false
-	lowBattery := false
+func (a *island) idleMoodWeights(now time.Time) [idleMoodCount]int {
+	weights := [idleMoodCount]int{
+		moodGlance: 4, moodCurious: 3, moodHappy: 3, moodWink: 3,
+		moodLooking: 2, moodBored: 2, moodSleepy: 2,
+	}
+	if hour := now.Local().Hour(); hour >= 23 || hour < 6 {
+		weights[moodSleepy] += 10
+	}
+	switch a.idle.weather.icon {
+	case weatherRainIcon, weatherThunderIcon:
+		weights[moodRain] = 10
+	}
 	for _, r := range a.battery.readings {
-		if r.Charging {
-			charging = true
-		} else if r.Percent != battery.UnknownPercent && r.Percent <= 20 {
-			lowBattery = true
-		}
-	}
-	raining := a.idle.weather.icon == weatherRainIcon || a.idle.weather.icon == weatherThunderIcon
-
-	type weightedMood struct {
-		mood   idleMood
-		weight int
-	}
-	pool := []weightedMood{
-		{moodGlance, 4},
-		{moodCurious, 3},
-		{moodHappy, 3},
-		{moodWink, 3},
-		{moodLooking, 2},
-		{moodBored, 2},
-		{moodSleepy, 2},
-	}
-	if lateNight {
-		pool = append(pool, weightedMood{moodSleepy, 5})
-	}
-	if charging {
-		pool = append(pool, weightedMood{moodHappy, 4}, weightedMood{moodWink, 2})
-	}
-	if lowBattery || raining {
-		pool = append(pool, weightedMood{moodSleepy, 3}, weightedMood{moodBored, 2})
-	}
-
-	total := 0
-	for _, item := range pool {
-		if item.mood != a.face.mood {
-			total += item.weight
-		}
-	}
-	pick := rand.IntN(max(1, total))
-	chosen := moodGlance
-	for _, item := range pool {
-		if item.mood == a.face.mood {
+		if r.Kind != battery.Computer {
 			continue
 		}
-		if pick < item.weight {
-			chosen = item.mood
+		switch {
+		case r.Charging:
+			weights[moodEnergized] = 12
+		case r.Percent != battery.UnknownPercent && r.Percent <= 20:
+			weights[moodPleading] = 14
+		}
+		break
+	}
+	weights[a.face.mood] = 0
+	return weights
+}
+
+func (a *island) pickNextIdleMood(now time.Time) (idleMood, ui.Point) {
+	weights := a.idleMoodWeights(now)
+	total := 0
+	for _, weight := range weights {
+		total += weight
+	}
+	pick := rand.IntN(total)
+	var chosen idleMood
+	for mood, weight := range weights {
+		if pick < weight {
+			chosen = idleMood(mood)
 			break
 		}
-		pick -= item.weight
+		pick -= weight
 	}
 
 	var glance ui.Point
@@ -197,27 +189,28 @@ func (a *island) drawIdleFace(c *ui.Context, slot ui.Element, opacity, offset fl
 
 		// Lively contextual moods and spontaneous glances.
 		const rise, fall = 240 * time.Millisecond, 360 * time.Millisecond
-		duration := face.moodDuration
-		if duration == 0 {
-			duration = 3200 * time.Millisecond
-		}
-		if face.moodAt.IsZero() || !now.Before(face.moodAt.Add(duration)) {
-			nextMood, glance := a.pickNextIdleMood(now)
-			face.mood = nextMood
-			face.glanceTarget = glance
-			if nextMood == moodGlance || nextMood == moodWink {
-				face.moodDuration = 1900*time.Millisecond + time.Duration(rand.IntN(700))*time.Millisecond
-			} else {
-				face.moodDuration = 2600*time.Millisecond + time.Duration(rand.IntN(1000))*time.Millisecond
-			}
+		if face.moodAt.IsZero() || (face.moodDuration > 0 && !now.Before(face.moodAt.Add(face.moodDuration))) {
 			face.moodAt = now.Add(4500*time.Millisecond + time.Duration(rand.IntN(5000))*time.Millisecond)
-			face.gaze, face.gazeAt = ui.Point{}, time.Time{}
-			duration = face.moodDuration
+			face.moodDuration = 0
 		}
 		elapsed = now.Sub(face.moodAt)
 		if elapsed < 0 {
 			c.After(-elapsed)
 		} else {
+			// 等到表情出现时再读取环境，避免等待期间天气或充电状态已经变化。
+			if face.moodDuration == 0 {
+				face.mood, face.glanceTarget = a.pickNextIdleMood(now)
+				if face.mood == moodGlance || face.mood == moodWink {
+					face.moodDuration = 1900*time.Millisecond + time.Duration(rand.IntN(700))*time.Millisecond
+				} else {
+					face.moodDuration = 2600*time.Millisecond + time.Duration(rand.IntN(1000))*time.Millisecond
+				}
+				face.moodAt, elapsed = now, 0
+				if face.proximity == 0 {
+					face.gaze, face.gazeAt = ui.Point{}, time.Time{}
+				}
+			}
+			duration := face.moodDuration
 			amount = ui.EaseInOut(min(1, float32(elapsed)/float32(rise), float32(duration-elapsed)/float32(fall)))
 			if elapsed < rise || elapsed >= duration-fall {
 				c.AnimationFrame()
@@ -298,6 +291,9 @@ func (a *island) drawIdleFace(c *ui.Context, slot ui.Element, opacity, offset fl
 		*face = idleFaceState{}
 	}
 	mood, gaze := face.mood, face.gaze
+	if face.moodDuration == 0 {
+		mood = moodNeutral
+	}
 	slot.IgnoreInput(true).Label("空闲表情").
 		Draw(func(p *ui.Painter, r ui.Rect) {
 			paintIdleFaceWithEffects(p, r, mood, amount, eyeHeight, gaze, blinkSquash, hoverSmile, proximity)
@@ -313,7 +309,7 @@ func paintIdleFaceWithEffects(p *ui.Painter, r ui.Rect, mood idleMood, amount, e
 		x, y := centerX+offset, centerY
 		radiusX := float32(3) + 0.5*blinkSquash
 		upper, lower := eyeHeight/2, eyeHeight/2
-		var lowerCurve float32
+		var lowerCurve, tilt float32
 
 		if hoverSmile > 0.01 {
 			upper -= eyeHeight * 0.14 * hoverSmile
@@ -326,6 +322,23 @@ func paintIdleFaceWithEffects(p *ui.Painter, r ui.Rect, mood idleMood, amount, e
 				upper -= eyeHeight * 0.445 * amount
 				lower -= eyeHeight * 0.27 * amount
 				y += 2 * amount
+			case moodRain:
+				// 微微眯眼，抬头看雨。
+				upper -= eyeHeight * 0.12 * amount
+				lower -= eyeHeight * 0.32 * amount
+				y -= 2 * amount
+				x += 1.2 * amount
+			case moodPleading:
+				// 内眼角抬高，外眼角下垂。
+				tilt = (2*float32(index) - 1) * 1.6 * amount * (1 - blinkSquash)
+				upper -= eyeHeight * 0.22 * amount
+				lower -= eyeHeight * 0.1 * amount
+				y += 1.2 * amount
+			case moodEnergized:
+				radiusX += 0.65 * amount
+				upper += eyeHeight * 0.09 * amount
+				lower -= eyeHeight * 0.08 * amount
+				y -= 1.2 * amount
 			case moodBored:
 				upper -= eyeHeight * (0.23 + 0.16*float32(index)) * amount
 				x -= 0.8 * amount
@@ -379,9 +392,9 @@ func paintIdleFaceWithEffects(p *ui.Painter, r ui.Rect, mood idleMood, amount, e
 		handleX, upperSide := radiusX*ellipseKappa, upperCap*ellipseKappa
 		lowerSide := lowerCap*ellipseKappa + lowerCurve
 		var eye ui.Path
-		eye.MoveTo(left, upperY).
-			CubeTo(left, upperY-upperSide, x-handleX, top, x, top).
-			CubeTo(x+handleX, top, right, upperY-upperSide, right, upperY).
+		eye.MoveTo(left, upperY-tilt).
+			CubeTo(left, upperY-upperSide-tilt, x-handleX, top-tilt*ellipseKappa, x, top).
+			CubeTo(x+handleX, top+tilt*ellipseKappa, right, upperY-upperSide+tilt, right, upperY+tilt).
 			LineTo(right, lowerY).
 			CubeTo(right, lowerY+lowerSide, x+handleX, bottom, x, bottom).
 			CubeTo(x-handleX, bottom, left, lowerY+lowerSide, left, lowerY).
