@@ -13,7 +13,6 @@ import (
 	"strings"
 	"time"
 
-	"dynamicisland/internal/battery"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
@@ -23,15 +22,16 @@ const (
 	idleWeatherQuery    = "?format=j1&lang=zh-cn&m"
 	idleWeatherEndpoint = idleWeatherBase + idleWeatherQuery
 
-	idleCapsulePadding    = 10
-	idleCapsuleGap        = 2
-	idleCapsuleHeight     = 40
-	idleFaceWidth         = 30
-	idleWeatherWidth      = 68
-	idleRainReminderWidth = 60
-	idleClockWidth        = 42
-	idleBatteryItemWidth  = 26
-	idleBatteryStep       = idleBatteryItemWidth + idleCapsuleGap
+	idleCapsulePadding         = 10
+	idleCapsuleGap             = 2
+	idleCapsuleHeight          = 40
+	idleFaceWidth              = 30
+	idleWeatherWidth           = 68
+	idleRainReminderWidth      = 60
+	idleClockWidth             = 42
+	idleBatteryItemWidth       = 26
+	idleBatteryStep            = idleBatteryItemWidth + idleCapsuleGap
+	tomorrowRainAlertStartHour = 17
 )
 
 type idleInfo struct {
@@ -40,7 +40,6 @@ type idleInfo struct {
 	cacheLoaded   bool
 	weatherOpen   bool
 	forecastUntil time.Time
-	rainAlertDate string
 	refresh       refreshTimer
 	reading       bool
 }
@@ -87,16 +86,42 @@ func (a *island) idleCapsuleMetrics(items idleItemSettings) (baseWidth, batterie
 	return baseWidth, min(batteries, (panelWidth-baseWidth)/idleBatteryStep)
 }
 
+func nextRainAlertDelay(now time.Time) time.Duration {
+	local := now.Local()
+	if local.Hour() >= tomorrowRainAlertStartHour {
+		return 0
+	}
+	target := time.Date(local.Year(), local.Month(), local.Day(), tomorrowRainAlertStartHour, 0, 0, 0, local.Location())
+	return target.Sub(local)
+}
+
+func (a *island) weatherNextDelay(now time.Time, base time.Duration) time.Duration {
+	if !a.settings.TomorrowRainAlert || !a.idle.showsTomorrowRain(now) {
+		return base
+	}
+	if wait := nextRainAlertDelay(now); wait > 0 && wait < base {
+		return wait
+	}
+	return base
+}
+
 func (a *island) maybeTriggerRainAlert(now time.Time) {
-	if !a.settings.showsIdleItem(idleItemWeather) || !a.idle.showsTomorrowRain(now) {
+	if !a.settings.TomorrowRainAlert || !a.settings.showsIdleItem(idleItemWeather) || !a.idle.showsTomorrowRain(now) {
 		return
 	}
-	tomorrow := now.AddDate(0, 0, 1).Format(time.DateOnly)
-	if a.idle.rainAlertDate == tomorrow {
+	local := now.Local()
+	if local.Hour() < tomorrowRainAlertStartHour {
 		return
 	}
-	a.idle.rainAlertDate = tomorrow
-	a.showCapsuleAlert(capsuleAlertTomorrowRain, battery.Reading{}, now)
+	tomorrow := local.AddDate(0, 0, 1).Format(time.DateOnly)
+	cityKey := a.settings.WeatherCity.cacheKey()
+	if a.alertState.RainAlertDate == tomorrow && a.alertState.RainCityKey == cityKey {
+		return
+	}
+	a.alertState.RainAlertDate = tomorrow
+	a.alertState.RainCityKey = cityKey
+	a.saveAlertState()
+	a.enqueueCapsuleAlert(capsuleAlert{kind: capsuleAlertTomorrowRain}, now)
 }
 
 func (a *island) weatherVisible() bool {
@@ -119,10 +144,17 @@ func (a *island) updateIdleWeather() {
 				info.weather, info.forecastUntil = w, until
 				a.maybeTriggerRainAlert(now)
 				if delay := cached.UpdatedAt.Add(weatherRefreshInterval).Sub(now); delay > 0 {
-					info.refresh.schedule(delay, a.updateIdleWeather)
+					info.refresh.schedule(a.weatherNextDelay(now, delay), a.updateIdleWeather)
 					return
 				}
 			}
+		}
+	} else if info.weather.condition != "" && info.cache.CityKey == a.settings.WeatherCity.cacheKey() {
+		now := time.Now()
+		if delay := info.cache.UpdatedAt.Add(weatherRefreshInterval).Sub(now); delay > 0 {
+			a.maybeTriggerRainAlert(now)
+			info.refresh.schedule(a.weatherNextDelay(now, delay), a.updateIdleWeather)
+			return
 		}
 	}
 	info.reading = true
@@ -162,7 +194,7 @@ func (a *island) updateIdleWeather() {
 			} else {
 				delay = 5 * time.Minute
 			}
-			info.refresh.schedule(delay, a.updateIdleWeather)
+			info.refresh.schedule(a.weatherNextDelay(now, delay), a.updateIdleWeather)
 		})
 	}()
 }

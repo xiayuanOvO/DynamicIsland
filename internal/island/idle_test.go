@@ -188,7 +188,7 @@ func TestFetchIdleWeatherTomorrowRain(t *testing.T) {
 }
 
 func TestIdleCapsuleRainReminder(t *testing.T) {
-	a := island{}
+	a := island{settings: appSettings{TomorrowRainAlert: true}}
 	noWeatherWidth := a.targetFrame().width
 	a.idle.weather = idleWeather{condition: "晴", temperature: -100, icon: weatherSunIcon}
 	baseWidth := a.targetFrame().width
@@ -197,8 +197,11 @@ func TestIdleCapsuleRainReminder(t *testing.T) {
 	}
 
 	view := ui.NewTester(func(c *ui.Context) { a.header(c, 0) }, capsuleAlertWidth, idleCapsuleHeight)
+	if wait := nextRainAlertDelay(view.Now()); wait > 0 {
+		view.Advance(wait)
+	}
 	now := view.Now()
-	a.idle.weather.rainDates = []string{now.AddDate(0, 0, 1).Format(time.DateOnly)}
+	a.idle.weather.rainDates = []string{now.Local().AddDate(0, 0, 1).Format(time.DateOnly)}
 	a.idle.forecastUntil = now.Add(time.Hour)
 	a.maybeTriggerRainAlert(now)
 	view.Frame()

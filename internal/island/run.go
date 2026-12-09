@@ -45,6 +45,7 @@ func Run(appIcon []byte) {
 	a.loadLyricOffsets()
 	a.loadTodos()
 	a.loadClipboard()
+	a.loadAlertState()
 	a.settings, err = loadSettings(a.settingsPath())
 	if err != nil {
 		log.Printf("load settings: %v", err)
@@ -57,6 +58,8 @@ func Run(appIcon []byte) {
 			mygo.App.WhenReady(a.revealLastRecording)
 		} else if strings.HasPrefix(id, "timer-") {
 			mygo.App.WhenReady(a.openTimer)
+		} else if strings.HasPrefix(id, "battery-") {
+			mygo.App.WhenReady(a.openBattery)
 		}
 	})
 	mygo.App.OnSecondInstance(func([]string, string) {

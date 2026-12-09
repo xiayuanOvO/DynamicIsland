@@ -200,6 +200,17 @@ func (a *island) settingsView(c *ui.Context) {
 								changed = true
 							}
 						})
+						settingsDivider(c)
+						settingsRow(c.Key("tomorrow-rain-alert-settings")).Children(func() {
+							const label = "明日有雨提醒"
+							ui.Text(c, label).Grow(1).FontSize(13).TextColor(c.Theme().Text).AccessHidden(true)
+							if ui.Switch(c.Key("tomorrow-rain-alert"), &a.settings.TomorrowRainAlert).Label(label).Changed() {
+								changed = true
+								if a.settings.TomorrowRainAlert {
+									a.maybeTriggerRainAlert(c.Now())
+								}
+							}
+						})
 					})
 					settingsSection(c.Key("idle-battery-settings"), "电量", func() {
 						settingsRow(c.Key("low-battery-alert-settings")).Children(func() {
@@ -687,9 +698,8 @@ func (a *island) appDebugSettings(c *ui.Context) {
 		settingsRow(c.Key("debug-reset")).Children(func() {
 			ui.Text(c, "调试状态").Grow(1).FontSize(13).TextColor(c.Theme().Text)
 			if ui.Button(c.Key("reset-debug-state"), "重置").Height(settingsControlHeight).FontSize(12).Clicked() {
-				a.clearCapsuleAlert()
-				a.battery.notifiedLow = nil
-				a.idle.rainAlertDate = ""
+				a.clearAllCapsuleAlerts()
+				a.resetAlertState()
 				a.idle.weather.rainDates = nil
 				a.idle.forecastUntil = time.Time{}
 				a.idle.refresh.stop()

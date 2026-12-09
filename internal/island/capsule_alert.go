@@ -34,7 +34,45 @@ const (
 	capsuleAlertWidth       = 200
 	capsuleAlertTodoWidth   = 220
 	capsuleAlertVolumeWidth = 208
+	startupAlertDelay       = 3 * time.Second
+	maxAlertQueue           = 8
 )
+
+func (k capsuleAlertKind) priority() int {
+	switch k {
+	case capsuleAlertVolume:
+		return 4
+	case capsuleAlertTimer, capsuleAlertTodo:
+		return 3
+	case capsuleAlertLowBattery:
+		return 2
+	case capsuleAlertTomorrowRain:
+		return 1
+	default:
+		return 0
+	}
+}
+
+func (k capsuleAlertKind) defersOnStartup() bool {
+	return k == capsuleAlertLowBattery || k == capsuleAlertTomorrowRain
+}
+
+func (alert capsuleAlert) dedupKey() string {
+	switch alert.kind {
+	case capsuleAlertLowBattery:
+		return "battery:" + batteryAlertKey(alert.device)
+	case capsuleAlertTomorrowRain:
+		return "rain"
+	case capsuleAlertTodo:
+		return "todo:" + alert.todo.ID
+	case capsuleAlertTimer:
+		return "timer:" + alert.timerTitle + ":" + alert.timerLabel
+	case capsuleAlertVolume:
+		return "volume"
+	default:
+		return ""
+	}
+}
 
 type capsuleAlert struct {
 	kind       capsuleAlertKind
@@ -48,40 +86,160 @@ type capsuleAlert struct {
 }
 
 func (a *island) showCapsuleAlert(kind capsuleAlertKind, device battery.Reading, now time.Time) {
-	a.alert = capsuleAlert{
-		kind:      kind,
-		device:    device,
-		startedAt: now,
-		until:     now.Add(capsuleAlertDuration),
-	}
-	if a.win != nil {
-		a.win.Invalidate()
-	}
+	a.presentCapsuleAlert(capsuleAlert{kind: kind, device: device}, now)
 }
 
 func (a *island) showTodoCapsuleAlert(item todoItem, now time.Time) {
-	a.alert = capsuleAlert{
-		kind:      capsuleAlertTodo,
-		todo:      item,
-		startedAt: now,
-		until:     now.Add(capsuleAlertDuration),
-	}
+	a.presentCapsuleAlert(capsuleAlert{kind: capsuleAlertTodo, todo: item}, now)
+}
+
+func (a *island) showTimerCapsuleAlert(title, label string, now time.Time) {
+	a.presentCapsuleAlert(capsuleAlert{kind: capsuleAlertTimer, timerTitle: title, timerLabel: label}, now)
+}
+
+func (a *island) presentCapsuleAlert(alert capsuleAlert, now time.Time) {
+	alert.startedAt = now
+	alert.until = now.Add(capsuleAlertDuration)
+	a.alert = alert
 	if a.win != nil {
 		a.win.Invalidate()
 	}
 }
 
-func (a *island) showTimerCapsuleAlert(title, label string, now time.Time) {
-	a.alert = capsuleAlert{
-		kind:       capsuleAlertTimer,
-		timerTitle: title,
-		timerLabel: label,
-		startedAt:  now,
-		until:      now.Add(capsuleAlertDuration),
+func (a *island) enqueueCapsuleAlert(alert capsuleAlert, now time.Time) {
+	if alert.kind == capsuleAlertNone {
+		return
 	}
+	if alert.kind.defersOnStartup() && now.Before(a.alertHoldUntil) {
+		a.insertAlertQueue(alert, false)
+		a.scheduleStartupAlertWake(now)
+		return
+	}
+	a.advanceCapsuleAlert(now)
+	if a.alert.kind == capsuleAlertNone {
+		a.presentCapsuleAlert(alert, now)
+		return
+	}
+	if alert.dedupKey() != "" && alert.dedupKey() == a.alert.dedupKey() {
+		return
+	}
+	if alert.kind.priority() > a.alert.kind.priority() {
+		if a.alert.kind.defersOnStartup() && a.capsuleAlertWantsWidth(now) {
+			a.insertAlertQueue(a.alert, true)
+		}
+		a.presentCapsuleAlert(alert, now)
+		return
+	}
+	a.insertAlertQueue(alert, false)
 	if a.win != nil {
 		a.win.Invalidate()
 	}
+}
+
+func (a *island) insertAlertQueue(alert capsuleAlert, frontOfTier bool) {
+	alert.startedAt = time.Time{}
+	alert.until = time.Time{}
+	key := alert.dedupKey()
+	if key != "" {
+		for i := range a.alertQueue {
+			if a.alertQueue[i].dedupKey() == key {
+				a.alertQueue[i] = alert
+				return
+			}
+		}
+	}
+	prio := alert.kind.priority()
+	idx := len(a.alertQueue)
+	for i, existing := range a.alertQueue {
+		if frontOfTier {
+			if existing.kind.priority() <= prio {
+				idx = i
+				break
+			}
+		} else if existing.kind.priority() < prio {
+			idx = i
+			break
+		}
+	}
+	a.alertQueue = append(a.alertQueue, capsuleAlert{})
+	copy(a.alertQueue[idx+1:], a.alertQueue[idx:])
+	a.alertQueue[idx] = alert
+	if len(a.alertQueue) > maxAlertQueue {
+		a.alertQueue = a.alertQueue[:maxAlertQueue]
+	}
+}
+
+func (a *island) scheduleStartupAlertWake(now time.Time) {
+	if a.win == nil || !now.Before(a.alertHoldUntil) {
+		return
+	}
+	delay := a.alertHoldUntil.Sub(now)
+	a.alertWake.schedule(delay, func() {
+		if a.advanceCapsuleAlert(time.Now()) && a.win != nil {
+			a.win.Invalidate()
+		}
+	})
+}
+
+func (a *island) alertReady(alert capsuleAlert, now time.Time) bool {
+	return !alert.kind.defersOnStartup() || !now.Before(a.alertHoldUntil)
+}
+
+func (a *island) hasReadyQueuedAlert(now time.Time) bool {
+	for _, item := range a.alertQueue {
+		if a.alertReady(item, now) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *island) advanceCapsuleAlert(now time.Time) bool {
+	changed := false
+	if a.alert.kind != capsuleAlertNone && !now.Before(a.alert.until) {
+		a.alert = capsuleAlert{}
+		changed = true
+	}
+	if a.alert.kind == capsuleAlertNone && len(a.alertQueue) > 0 {
+		for i, item := range a.alertQueue {
+			if !a.alertReady(item, now) {
+				continue
+			}
+			a.alertQueue = append(a.alertQueue[:i], a.alertQueue[i+1:]...)
+			item.startedAt = now
+			item.until = now.Add(capsuleAlertDuration)
+			a.alert = item
+			return true
+		}
+	}
+	return changed
+}
+
+func (a *island) removeQueuedTodoAlert(todoID string) {
+	if todoID == "" || len(a.alertQueue) == 0 {
+		return
+	}
+	out := a.alertQueue[:0]
+	for _, item := range a.alertQueue {
+		if item.kind == capsuleAlertTodo && item.todo.ID == todoID {
+			continue
+		}
+		out = append(out, item)
+	}
+	a.alertQueue = out
+}
+
+func (a *island) clearAllCapsuleAlerts() {
+	a.alertWake.stop()
+	a.alert = capsuleAlert{}
+	a.alertQueue = nil
+	if a.win != nil {
+		a.win.Invalidate()
+	}
+}
+
+func (a *island) hasDismissibleCapsuleAlert(now time.Time) bool {
+	return a.alert.kind != capsuleAlertNone && a.alert.kind != capsuleAlertVolume && now.Before(a.alert.until)
 }
 
 func (a *island) showVolumeCapsuleHUD(vol audioout.VolumeState, now time.Time) {
@@ -124,6 +282,12 @@ func (a *island) capsuleAlertWantsWidth(now time.Time) bool {
 	if a.alert.kind == capsuleAlertNone {
 		return false
 	}
+	if !now.Before(a.alert.until) {
+		return false
+	}
+	if a.hasReadyQueuedAlert(now) {
+		return true
+	}
 	_, exit := a.capsuleAlertTimings()
 	return now.Before(a.alert.until.Add(-exit))
 }
@@ -148,6 +312,7 @@ func (a *island) capsuleAlertTargetWidth() float32 {
 }
 
 func (a *island) activeCapsuleAlert(now time.Time, reduceMotion bool) (active bool, progress float32, exiting bool) {
+	a.advanceCapsuleAlert(now)
 	if a.alert.kind == capsuleAlertNone || !now.Before(a.alert.until) {
 		return false, 0, false
 	}

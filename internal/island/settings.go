@@ -82,6 +82,7 @@ type appSettings struct {
 	CompactMediaStyle    int                 `json:"compactMediaStyle,omitempty"`
 	HideInFullscreen     bool                `json:"hideInFullscreen"`
 	LowBatteryAlert      bool                `json:"lowBatteryAlert"`
+	TomorrowRainAlert    bool                `json:"tomorrowRainAlert"`
 	ToggleShortcut       string              `json:"toggleShortcut,omitempty"`
 	RecordShortcut       string              `json:"recordShortcut,omitempty"`
 	RecordAutoCopy       bool                `json:"recordAutoCopy,omitempty"`
@@ -144,7 +145,7 @@ func (s appSettings) waveColor(artwork ui.Color, dark bool) ui.Color {
 }
 
 func loadSettings(path string) (appSettings, error) {
-	defaults := appSettings{Color: accent, WaveFPS: 24, HideInFullscreen: true, LowBatteryAlert: true}
+	defaults := appSettings{Color: accent, WaveFPS: 24, HideInFullscreen: true, LowBatteryAlert: true, TomorrowRainAlert: true}
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return defaults, nil

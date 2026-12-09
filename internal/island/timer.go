@@ -254,7 +254,7 @@ func (a *island) finishTimer(now time.Time) {
 			body = "本轮番茄钟已完成"
 		}
 	}
-	a.showTimerCapsuleAlert(title, label, now)
+	a.enqueueCapsuleAlert(capsuleAlert{kind: capsuleAlertTimer, timerTitle: title, timerLabel: label}, now)
 	if t.notifyFn != nil {
 		t.notifyFn(title, body, chime)
 		return

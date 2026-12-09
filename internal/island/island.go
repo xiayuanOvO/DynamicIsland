@@ -65,6 +65,10 @@ type island struct {
 	idle                  idleInfo
 	face                  idleFaceState
 	alert                 capsuleAlert
+	alertQueue            []capsuleAlert
+	alertState            alertState
+	alertHoldUntil        time.Time
+	alertWake             refreshTimer
 	expanded              bool
 	hiddenForFullscreen   bool
 	hiddenByUser          bool
@@ -118,6 +122,7 @@ type island struct {
 
 func (a *island) start() {
 	a.applyTheme()
+	a.alertHoldUntil = time.Now().Add(startupAlertDelay)
 	displays, primary := a.connectedDisplays()
 	a.centerX, a.top, a.dock = resolvePlacement(a.settings, displays, primary)
 	frame := a.targetFrame()
@@ -188,6 +193,7 @@ func (a *island) start() {
 		a.media.stopWave()
 		a.battery.refresh.stop()
 		a.idle.refresh.stop()
+		a.alertWake.stop()
 		a.face.cursorWatch.stop()
 		a.audioOut.stopVolumeWatch()
 		a.timer.stopWatch()

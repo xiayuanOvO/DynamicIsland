@@ -13,18 +13,20 @@ import (
 )
 
 const (
-	batteryRowHeight         = 50
-	batteryRowGap            = 10
-	lowBatteryThreshold      = 15
-	lowBatteryResetThreshold = 20
+	batteryRowHeight            = 50
+	batteryRowGap               = 10
+	lowBatteryThreshold         = 15
+	lowBatteryCriticalThreshold = 5
+	lowBatteryCriticalDrop      = 5
+	lowBatteryResetThreshold    = 20
+	lowBatteryRenotifyInterval  = 24 * time.Hour
 )
 
 type islandBattery struct {
-	readings    []battery.Reading
-	refresh     refreshTimer
-	reading     bool
-	notifiedLow map[string]bool
-	notifyLow   func(battery.Reading)
+	readings  []battery.Reading
+	refresh   refreshTimer
+	reading   bool
+	notifyLow func(battery.Reading)
 }
 
 var (
@@ -121,39 +123,79 @@ func batteryDeviceIcon(reading battery.Reading) *ui.SVG {
 	}
 }
 
+func batteryAlertKey(reading battery.Reading) string {
+	return fmt.Sprintf("%s:%d", reading.ID, reading.Part)
+}
+
+func shouldNotifyLowBattery(prev lowBatteryAlert, hasPrev bool, percent int, now time.Time) bool {
+	if !hasPrev {
+		return true
+	}
+	if percent <= lowBatteryCriticalThreshold && prev.Percent-percent >= lowBatteryCriticalDrop {
+		return true
+	}
+	return !prev.NotifiedAt.IsZero() && now.Sub(prev.NotifiedAt) >= lowBatteryRenotifyInterval
+}
+
+func (a *island) openBattery() {
+	a.editingWidgets = false
+	a.todos.open = false
+	a.todos.draft, a.todos.leaving = nil, nil
+	a.clipboard.open, a.clipboard.confirmClear = false, false
+	a.idle.weatherOpen = false
+	a.showPanel()
+	a.extendHoverGrace()
+}
+
 func (a *island) checkLowBattery(now time.Time) {
 	b := &a.battery
 	if !a.settings.LowBatteryAlert {
 		return
 	}
-	if b.notifiedLow == nil {
-		b.notifiedLow = make(map[string]bool)
-	}
+	dirty := false
 	for _, reading := range b.readings {
 		if reading.Kind == battery.Computer || reading.Percent == battery.UnknownPercent {
 			continue
 		}
-		key := fmt.Sprintf("%s:%d", reading.ID, reading.Part)
+		key := batteryAlertKey(reading)
 		if reading.Charging || reading.Percent > lowBatteryResetThreshold {
-			delete(b.notifiedLow, key)
+			if _, exists := a.alertState.LowBattery[key]; exists {
+				delete(a.alertState.LowBattery, key)
+				dirty = true
+			}
 			continue
 		}
-		if reading.Percent <= lowBatteryThreshold && !b.notifiedLow[key] {
-			b.notifiedLow[key] = true
-			r := reading
-			a.showCapsuleAlert(capsuleAlertLowBattery, r, now)
-			if b.notifyLow != nil {
-				b.notifyLow(r)
-			} else {
-				name := batteryDeviceName(r)
-				notice := mygo.NewNotification(mygo.NotificationOptions{
-					ID: "battery-" + key, Group: "battery",
-					Title: name + " 电量低",
-					Body:  fmt.Sprintf("剩余电量 %d%%", r.Percent),
-				})
-				go func() { _ = notice.Show() }()
-			}
+		if reading.Percent > lowBatteryThreshold {
+			continue
 		}
+		prev, hasPrev := a.alertState.LowBattery[key]
+		if !shouldNotifyLowBattery(prev, hasPrev, reading.Percent, now) {
+			continue
+		}
+		if a.alertState.LowBattery == nil {
+			a.alertState.LowBattery = make(map[string]lowBatteryAlert)
+		}
+		a.alertState.LowBattery[key] = lowBatteryAlert{
+			Percent:    reading.Percent,
+			NotifiedAt: now,
+		}
+		dirty = true
+		r := reading
+		a.enqueueCapsuleAlert(capsuleAlert{kind: capsuleAlertLowBattery, device: r}, now)
+		if b.notifyLow != nil {
+			b.notifyLow(r)
+		} else {
+			name := batteryDeviceName(r)
+			notice := mygo.NewNotification(mygo.NotificationOptions{
+				ID: "battery-" + key, Group: "battery",
+				Title: name + " 电量低",
+				Body:  fmt.Sprintf("剩余电量 %d%%", r.Percent),
+			})
+			go func() { _ = notice.Show() }()
+		}
+	}
+	if dirty {
+		a.saveAlertState()
 	}
 }
 

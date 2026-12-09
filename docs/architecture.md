@@ -43,7 +43,7 @@
 | --- | --- |
 | `settings.json` | 应用与外观设置 |
 | `data/clipboard.db` | 剪贴板历史及设置（SQLite） |
-| `data/todos.json`、`data/lyric-offsets.json` | 待办与提醒、单曲歌词偏移 |
+| `data/todos.json`、`data/lyric-offsets.json`、`data/alerts.json` | 待办与提醒、单曲歌词偏移、低电量与明日有雨提醒去重状态 |
 | `data/updater.json`、`data/shelf.json` | 更新偏好与检查时间、旧版暂存数据（如有） |
 | `logs/app.log`、`logs/performance.log` | 运行日志、性能采样与 MyGo 帧统计 |
 | `cache/lyrics/`、`cache/weather.json` | 在线歌词缓存与天气缓存 |

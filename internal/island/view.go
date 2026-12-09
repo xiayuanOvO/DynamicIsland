@@ -82,6 +82,7 @@ func (a *island) view(c *ui.Context) {
 	a.updateMedia(c)
 	a.updateBattery()
 	a.updateIdleWeather()
+	a.advanceCapsuleAlert(c.Now())
 	if !a.moving {
 		a.animation.retarget(a.targetFrame(), c.Now())
 		a.scheduleWindowFrame(time.Now().Add(windowFrameInterval))
@@ -131,6 +132,9 @@ func (a *island) header(c *ui.Context, open float32) bool {
 	alertActive, alertProgress, alertExiting := false, float32(0), false
 	if !docked && !a.expanded {
 		alertActive, alertProgress, alertExiting = a.activeCapsuleAlert(now, c.Preferences().ReduceMotion)
+		if !alertActive && len(a.alertQueue) > 0 && now.Before(a.alertHoldUntil) {
+			c.After(a.alertHoldUntil.Sub(now))
+		}
 	}
 	height := float32(compactHeight)
 	if !docked && (mode != islandModeTodo || alertActive) {
@@ -167,6 +171,16 @@ func (a *island) header(c *ui.Context, open float32) bool {
 			} else if alertActive && a.alert.kind == capsuleAlertTimer {
 				a.clearCapsuleAlert()
 				a.openTimer()
+			} else if alertActive && a.alert.kind == capsuleAlertTomorrowRain {
+				a.clearCapsuleAlert()
+				if a.idle.weather.condition != "" {
+					a.openWeather()
+				} else {
+					a.showPanel()
+				}
+			} else if alertActive && a.alert.kind == capsuleAlertLowBattery {
+				a.clearCapsuleAlert()
+				a.openBattery()
 			} else {
 				var clickX float32
 				if press != nil {
@@ -667,6 +681,12 @@ func (a *island) lyricMenu(m *ui.Menu, showOffset bool) {
 }
 
 func (a *island) menu(m *ui.Menu) {
+	if !a.expanded && a.hasDismissibleCapsuleAlert(time.Now()) {
+		if m.Item("关闭当前提醒").Chosen() {
+			a.clearCapsuleAlert()
+		}
+		m.Separator()
+	}
 	if a.mode() == islandModePlayback {
 		a.lyricMenu(m, a.usesPlaybackLyrics())
 		m.Separator()
@@ -722,7 +742,11 @@ func (a *island) shortcuts(c *ui.Context) {
 		return
 	}
 	if c.Shortcut(0, ui.KeyEscape) {
-		a.setExpanded(false)
+		if !a.expanded && a.hasDismissibleCapsuleAlert(c.Now()) {
+			a.clearCapsuleAlert()
+		} else {
+			a.setExpanded(false)
+		}
 	}
 }
 
