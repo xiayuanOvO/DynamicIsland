@@ -317,6 +317,9 @@ func (a *island) setExpanded(expanded bool) {
 	}
 	a.media.scrubbing = false
 	now := time.Now()
+	if !expanded {
+		a.advanceCapsuleAlert(now)
+	}
 	a.leaveSince = now
 	if expanded {
 		// Hovering clears this grace; external opens remain reachable.

@@ -331,3 +331,68 @@ func TestBatteryNotificationClickPreservesActiveTodoDraft(t *testing.T) {
 			a.expanded, a.todos.open, a.todos.draft)
 	}
 }
+
+func TestQueuedAlertWaitsWhilePanelExpandedOrHidden(t *testing.T) {
+	a := &island{
+		settings: appSettings{LowBatteryAlert: true, TomorrowRainAlert: true},
+		idle: idleInfo{
+			weather: idleWeather{condition: "晴", temperature: 18, icon: weatherSunIcon},
+		},
+		battery: islandBattery{
+			readings: []battery.Reading{
+				{ID: "mouse-1", Name: "无线鼠标", Kind: battery.Mouse, Percent: 10},
+			},
+		},
+	}
+	view := ui.NewTester(func(c *ui.Context) {
+		a.advanceCapsuleAlert(c.Now())
+		a.header(c, 0)
+	}, capsuleAlertWidth, idleCapsuleHeight)
+
+	// Queue low battery and tomorrow rain together.
+	now := view.Now()
+	a.enqueueCapsuleAlert(capsuleAlert{kind: capsuleAlertLowBattery, device: a.battery.readings[0]}, now)
+	a.enqueueCapsuleAlert(capsuleAlert{kind: capsuleAlertTomorrowRain}, now)
+	view.Frame()
+	if a.alert.kind != capsuleAlertLowBattery || len(a.alertQueue) != 1 {
+		t.Fatalf("expected low battery active and rain queued, got alert=%+v queue=%+v", a.alert, a.alertQueue)
+	}
+
+	// Clicking the low-battery alert expands the panel; staying open longer than capsuleAlertDuration
+	// must not dequeue or expire the queued rain alert.
+	if err := view.Click("展开灵动岛"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.expanded || a.alert.kind != capsuleAlertNone {
+		t.Fatalf("clicking low battery alert should expand panel and clear current alert, got expanded=%v alert=%+v", a.expanded, a.alert)
+	}
+	view.Advance(2 * capsuleAlertDuration)
+	if a.alert.kind != capsuleAlertNone || len(a.alertQueue) != 1 || a.alertQueue[0].kind != capsuleAlertTomorrowRain {
+		t.Fatalf("queued rain alert should stay waiting while panel is expanded, got alert=%+v queue=%+v", a.alert, a.alertQueue)
+	}
+
+	// Collapsing the panel should finally present the queued rain alert for its full duration.
+	a.expanded = false
+	view.Frame()
+	if a.alert.kind != capsuleAlertTomorrowRain || len(a.alertQueue) != 0 {
+		t.Fatalf("collapsing panel should dequeue waiting rain alert, got alert=%+v queue=%+v", a.alert, a.alertQueue)
+	}
+	view.Advance(capsuleAlertEnter)
+	if !view.HasText("明日有雨") {
+		t.Fatalf("queued rain alert should be visible after collapsing panel: %v", view.Texts())
+	}
+
+	// Enqueuing an alert while hidden for fullscreen should also wait until visible again.
+	view.Advance(capsuleAlertDuration)
+	a.hiddenForFullscreen = true
+	a.enqueueCapsuleAlert(capsuleAlert{kind: capsuleAlertLowBattery, device: a.battery.readings[0]}, view.Now())
+	view.Advance(2 * capsuleAlertDuration)
+	if a.alert.kind != capsuleAlertNone || len(a.alertQueue) != 1 {
+		t.Fatalf("alert enqueued while hidden for fullscreen should wait in queue, got alert=%+v queue=%+v", a.alert, a.alertQueue)
+	}
+	a.hiddenForFullscreen = false
+	view.Frame()
+	if a.alert.kind != capsuleAlertLowBattery {
+		t.Fatalf("queued alert should present after leaving fullscreen, got %+v", a.alert)
+	}
+}

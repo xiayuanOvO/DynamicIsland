@@ -106,8 +106,22 @@ func (a *island) presentCapsuleAlert(alert capsuleAlert, now time.Time) {
 	}
 }
 
+func (a *island) canShowCapsuleAlert() bool {
+	if a.expanded || a.dock.side.isSide() || a.hiddenForFullscreen || a.hiddenByUser {
+		return false
+	}
+	if a.win != nil && !a.win.IsVisible() {
+		return false
+	}
+	return true
+}
+
 func (a *island) enqueueCapsuleAlert(alert capsuleAlert, now time.Time) {
 	if alert.kind == capsuleAlertNone {
+		return
+	}
+	if !a.canShowCapsuleAlert() {
+		a.insertAlertQueue(alert, false)
 		return
 	}
 	if alert.kind.defersOnStartup() && now.Before(a.alertHoldUntil) {
@@ -200,7 +214,7 @@ func (a *island) advanceCapsuleAlert(now time.Time) bool {
 		a.alert = capsuleAlert{}
 		changed = true
 	}
-	if a.alert.kind == capsuleAlertNone && len(a.alertQueue) > 0 {
+	if a.alert.kind == capsuleAlertNone && len(a.alertQueue) > 0 && a.canShowCapsuleAlert() {
 		for i, item := range a.alertQueue {
 			if !a.alertReady(item, now) {
 				continue
