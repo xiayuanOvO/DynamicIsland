@@ -456,14 +456,20 @@ func (a *island) openRecordToolbar() {
 		X: r.display.Bounds.X + (r.display.Bounds.Width-toolbarW)/2,
 		Y: r.display.Bounds.Y + r.display.Bounds.Height - toolbarH - bottom,
 	}
-	r.toolbarWin = mygo.NewWindow(mygo.WindowOptions{
+	options := mygo.WindowOptions{
 		Title: "录屏工具条", Content: ui.View(a.recordToolbarView),
 		Position: &pos, Width: toolbarW, Height: toolbarH,
 		Frameless: true, Transparent: true, Panel: true, AlwaysOnTop: true,
 		SkipTaskbar: true, DisableResize: true,
 		DisableMaximize: true, DisableMinimize: true, DisableFullScreen: true,
 		CornerRadius: 14, BackgroundColor: "#00000000", Vibrancy: mygo.VibrancyHUD,
-	})
+	}
+	if runtime.GOOS == "windows" {
+		// Focusing the selection overlay must not put its transparent
+		// hit area above the toolbar.
+		options.Parent = r.overlayWin
+	}
+	r.toolbarWin = mygo.NewWindow(options)
 	makeIslandWindowBorderless(r.toolbarWin)
 	excludeWindowFromCapture(r.toolbarWin)
 	configureFloatingWindow(r.toolbarWin)

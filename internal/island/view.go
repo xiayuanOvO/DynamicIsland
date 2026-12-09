@@ -34,7 +34,7 @@ func (a *island) view(c *ui.Context) {
 		root.Radius(islandCornerRadius(frame.height)).Clip()
 	}
 	hovered := false
-	if a.canvas.restore != nil {
+	if a.canvas.bounds.Width > 0 {
 		width, height := c.Size()
 		if int(width) == a.canvas.bounds.Width && int(height) == a.canvas.bounds.Height {
 			a.canvas.warming = false

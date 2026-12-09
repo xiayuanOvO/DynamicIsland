@@ -31,7 +31,7 @@ func checkDesktopBackdrop() error {
 	mygo.App.WhenReady(func() {
 		area := mygo.Screen.PrimaryDisplay().WorkArea
 		x, y := area.X+area.Width/2, area.Y+200
-		mygo.NewWindow(mygo.WindowOptions{
+		background := mygo.NewWindow(mygo.WindowOptions{
 			X: x - 360, Y: y - 70, Width: 720, Height: 350,
 			Frameless: true, AlwaysOnTop: true, DisableShadow: true,
 			Content: ui.View(func(c *ui.Context) {
@@ -46,9 +46,13 @@ func checkDesktopBackdrop() error {
 				backdrop := false
 				var notch float32
 				win := mygo.NewWindow(mygo.WindowOptions{
-					X: x - 100, Y: y, Width: 200, Height: compactHeight,
+					// Keep the glass above its reference colors even if the background gets focus.
+					Parent: background, X: x - 100, Y: y, Width: 200, Height: compactHeight,
 					Frameless: true, Panel: true, AlwaysOnTop: true, Hidden: true,
-					Transparent: true, DisableShadow: true, BackgroundColor: "#00000000",
+					// Match the island: invisible resize borders would put the
+					// 52x52 samples on the rim instead of inside the glass.
+					DisableResize: true,
+					Transparent:   true, DisableShadow: true, BackgroundColor: "#00000000",
 					Content: ui.View(func(c *ui.Context) {
 						c.Root().Background(ui.Transparent)
 						if notch > 0 {
@@ -61,9 +65,14 @@ func checkDesktopBackdrop() error {
 					}),
 				})
 				configureFloatingWindow(win)
-				var refreshRegion func()
+				var refreshRegion func(mygo.Rectangle)
 				backdrop, refreshRegion = configureWindowGlass(win, windowRadius, func() float32 { return notch })
 				win.ShowInactive()
+				if err := checkIdleExpansion(win, refreshRegion); err != nil {
+					result <- err
+					mygo.App.Quit()
+					return
+				}
 				win.Invalidate()
 				frames := [...]struct {
 					width, height int
@@ -82,18 +91,28 @@ func checkDesktopBackdrop() error {
 						mygo.RunOnMain(func() {
 							notch = frame.notch
 							win.SetBounds(mygo.Rectangle{X: x - frame.width/2, Y: y, Width: frame.width, Height: frame.height})
-							refreshRegion()
+							refreshRegion(mygo.Rectangle{})
 							win.Invalidate()
 						})
-						time.Sleep(1100 * time.Millisecond)
-						done := make(chan error, 1)
-						mygo.RunOnMain(func() { done <- checkBackdropPixels(win.NativeHandle(), frame.notch) })
-						if err := <-done; err != nil {
-							result <- fmt.Errorf("%dx%d notch=%g: %w", frame.width, frame.height, frame.notch, err)
-							return
+						// Changing the HWND region and presenting the new glass happen
+						// separately. Require two consecutive samples to pass.
+						deadline := time.Now().Add(2 * time.Second)
+						for passes := 0; passes < 2; {
+							time.Sleep(100 * time.Millisecond)
+							var err error
+							mygo.RunOnMain(func() { err = checkBackdropPixels(win.NativeHandle(), frame.notch) })
+							if err == nil {
+								passes++
+								continue
+							}
+							passes = 0
+							if time.Now().After(deadline) {
+								result <- fmt.Errorf("%dx%d notch=%g did not settle: %w", frame.width, frame.height, frame.notch, err)
+								return
+							}
 						}
 					}
-					result <- nil
+					result <- checkRecordToolbar(win)
 				}()
 			})
 		})
@@ -112,17 +131,37 @@ func checkDesktopBackdrop() error {
 func checkBackdropPixels(hwnd uintptr, notch float32) error {
 	var bounds struct{ left, top, right, bottom int32 }
 	getWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&bounds)))
+	var client struct{ left, top, right, bottom int32 }
+	user32.NewProc("GetClientRect").Call(hwnd, uintptr(unsafe.Pointer(&client)))
+	if client.right != bounds.right-bounds.left || client.bottom != bounds.bottom-bounds.top {
+		return fmt.Errorf("glass client area %dx%d does not fill the %dx%d window", client.right, client.bottom, bounds.right-bounds.left, bounds.bottom-bounds.top)
+	}
 	dc, _, _ := user32.NewProc("GetDC").Call(0)
 	defer user32.NewProc("ReleaseDC").Call(0, dc)
+	// Read the whole test area once. Individual desktop GetPixel calls
+	// can span multiple compositor frames, including a change of focus.
+	const margin = 10
+	width, height := uintptr(client.right), uintptr(client.bottom+margin)
+	snapshot, _, _ := gdi32.NewProc("CreateCompatibleDC").Call(dc)
+	defer gdi32.NewProc("DeleteDC").Call(snapshot)
+	bitmap, _, _ := gdi32.NewProc("CreateCompatibleBitmap").Call(dc, width, height)
+	defer deleteObject.Call(bitmap)
+	selectObject := gdi32.NewProc("SelectObject")
+	old, _, _ := selectObject.Call(snapshot, bitmap)
+	defer selectObject.Call(snapshot, old)
+	const srcCopy = 0x00cc0020
+	if ok, _, err := gdi32.NewProc("BitBlt").Call(snapshot, 0, 0, width, height, dc, uintptr(bounds.left), uintptr(bounds.top-margin), srcCopy); ok == 0 {
+		return fmt.Errorf("capture glass pixels: %w", err)
+	}
 	getPixel := gdi32.NewProc("GetPixel")
 	pixel := func(x, y int32) uint32 {
-		value, _, _ := getPixel.Call(dc, uintptr(x), uintptr(y))
+		value, _, _ := getPixel.Call(snapshot, uintptr(x-bounds.left), uintptr(y-bounds.top+margin))
 		return uint32(value)
 	}
 	left, right := bounds.left+1, bounds.right-2
 	top, bottom := bounds.top+1, bounds.bottom-2
 	for _, x := range []int32{left, right} {
-		background := pixel(x, bounds.top-10)
+		background := pixel(x, bounds.top-margin)
 		if color := pixel(x, bottom); color != background || color == 0xffffffff {
 			return fmt.Errorf("blur leaked outside the bottom corner at (%d, %d)", x, bottom)
 		}
@@ -136,7 +175,7 @@ func checkBackdropPixels(hwnd uintptr, notch float32) error {
 		earX := int32(math.Round(6 * scale))
 		belowEar := bounds.top + int32(math.Round((notchEar+2)*scale))
 		for _, x := range []int32{bounds.left + earX, bounds.right - 1 - earX} {
-			background := pixel(x, bounds.top-10)
+			background := pixel(x, bounds.top-margin)
 			if color := pixel(x, bounds.top); color == background || color == 0xffffffff {
 				return fmt.Errorf("the notch tip at x=%d was cut off", x)
 			}
@@ -156,7 +195,7 @@ func checkBackdropPixels(hwnd uintptr, notch float32) error {
 	if root, _, _ := user32.NewProc("GetAncestor").Call(hit, gaRoot); root != hwnd {
 		return fmt.Errorf("the island no longer receives input at its center")
 	}
-	if pixel(mid-22, bounds.top-10) == pixel(mid+24, bounds.top-10) {
+	if pixel(mid-22, bounds.top-margin) == pixel(mid+24, bounds.top-margin) {
 		return fmt.Errorf("the two-color test background is obscured")
 	}
 	span := min(int32(24), (right-left)/2-5)
@@ -172,6 +211,61 @@ func checkBackdropPixels(hwnd uintptr, notch float32) error {
 	}
 	if math.Abs(previous-start) < 6 || largestStep > 9 {
 		return fmt.Errorf("background transition is missing or sharp, total change %.0f, largest pixel step %.0f", previous-start, largestStep)
+	}
+	return nil
+}
+
+// Exercise the actual HWND and its clip. A centered child can jump if the
+// compositor presents the previous frame after the window has moved.
+func checkIdleExpansion(win *mygo.Window, refresh func(mygo.Rectangle)) error {
+	b := win.Bounds()
+	a := island{win: win, centerX: b.X + b.Width/2, top: b.Y, refreshWindowRegion: refresh}
+	compact := a.targetFrame()
+	a.shownFrame = compact
+	a.animation = islandAnimation{from: compact, to: compact, started: time.Now()}
+	a.applyWindowFrame(compact, false)
+	canvas := win.Bounds()
+	a.openFromCapsuleClick(0)
+	target := a.animation.to
+	if canvas != a.windowBounds(int(target.width), int(target.height)) {
+		return fmt.Errorf("idle window %v would have to move on click to fit %v", canvas, target)
+	}
+	getRegion := user32.NewProc("GetWindowRgnBox")
+	dpi, _, _ := getDPIForWindow.Call(win.NativeHandle())
+	for _, elapsed := range []time.Duration{16, 80, 160, 300} {
+		frame, _ := a.animation.sample(a.animation.started.Add(elapsed * time.Millisecond))
+		a.applyWindowFrame(frame.aligned(), true)
+		if got := win.Bounds(); got != canvas {
+			return fmt.Errorf("idle expansion at %d ms moved the window to %+v, want %+v", elapsed, got, canvas)
+		}
+		var clip [4]int32
+		getRegion.Call(win.NativeHandle(), uintptr(unsafe.Pointer(&clip)))
+		scale := float64(dpi) / 96
+		center := float64(clip[0]+clip[2]) / 2
+		width := float64(clip[2] - clip[0])
+		// The round region includes two pixels of antialiasing on each edge.
+		if math.Abs(center-float64(canvas.Width)*scale/2) > 1 || math.Abs(width-float64(a.shownFrame.width)*scale-4) > 1 {
+			return fmt.Errorf("idle expansion at %d ms: clip %v on %+v, visible width %g", elapsed, clip, canvas, a.shownFrame.width)
+		}
+	}
+	a.applyWindowFrame(target, true)
+	if win.Bounds() != canvas {
+		return fmt.Errorf("idle expansion did not settle at %+v", canvas)
+	}
+	a.applyWindowFrame(compact, true)
+	if got := win.Bounds(); got != canvas {
+		return fmt.Errorf("collapse moved the window from %v to %v", canvas, got)
+	}
+	// A click outside the visible capsule must pass through the canvas.
+	var clip [4]int32
+	getRegion.Call(win.NativeHandle(), uintptr(unsafe.Pointer(&clip)))
+	if clip[0] <= 0 || clip[2]-clip[0] > int32(compact.width*float32(dpi)/96)+5 {
+		return fmt.Errorf("collapse left the expanded input region in place: %v", clip)
+	}
+	win.SetPosition(canvas.X+30, canvas.Y+10)
+	a.windowMoved()
+	if a.centerX != b.X+b.Width/2+30 || a.top != b.Y+10 {
+		return fmt.Errorf("drag moved the capsule anchor to (%d, %d)", a.centerX, a.top)
 	}
 	return nil
 }

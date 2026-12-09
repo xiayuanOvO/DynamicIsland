@@ -50,7 +50,7 @@ func (r *refreshTimer) stop() {
 type island struct {
 	win                   *mygo.Window
 	hasWindowBackdrop     bool
-	refreshWindowRegion   func()
+	refreshWindowRegion   func(mygo.Rectangle)
 	tray                  *mygo.Tray
 	statePath             string
 	previews              map[string]*cachedPreview
@@ -149,6 +149,9 @@ func (a *island) start() {
 	a.hasWindowBackdrop, a.refreshWindowRegion = configureWindowGlass(a.win, windowRadius, func() float32 {
 		return a.shownFrame.notch
 	})
+	if a.refreshWindowRegion != nil {
+		a.applyWindowFrame(frame, false)
+	}
 	a.win.OnMove(a.windowMoved)
 	a.win.OnBlur(a.clipboardWindowBlurred)
 	mygo.Screen.OnDisplaysChanged(a.restorePlacement)
@@ -391,6 +394,29 @@ func (a *island) applyWindowFrame(frame islandFrame, animated bool) {
 	a.shownFrame = frame
 	bounds := a.windowBounds(int(frame.width), int(frame.height))
 	nativeBounds := bounds
+	if a.refreshWindowRegion != nil {
+		// Windows can present the old surface at the new origin for one
+		// refresh. Reserve the overview before the first click and keep
+		// the same HWND bounds through expansion and collapse.
+		a.canvas.bounds = mygo.Rectangle{}
+		region := mygo.Rectangle{}
+		if !a.dock.side.isSide() {
+			width := panelWidth
+			if a.dock.side.isTop() {
+				width += 2 * notchEar
+			}
+			nativeBounds = a.windowBounds(max(width, bounds.Width), max(a.overviewHeight(), bounds.Height))
+			a.canvas.bounds = nativeBounds
+			region = a.canvas.contentRect(bounds)
+		}
+		if a.win.Bounds() != nativeBounds {
+			a.resizing = true
+			a.win.SetBounds(nativeBounds)
+			a.resizing = false
+		}
+		a.refreshWindowRegion(region)
+		return
+	}
 	usingCanvas := false
 	keepExpandedCanvas := a.clipboard.Recording && a.animation.to.open == 1
 	topNotch := frame.notch > 0.001
@@ -438,11 +464,7 @@ func (a *island) applyWindowFrame(frame islandFrame, animated bool) {
 		a.win.SetInputRegion(nil)
 	}
 	if !usingCanvas && (topNotch || a.wasTopNotch || restore != nil || islandCornerRadius(frame.height) != islandCornerRadius(previous.height)) {
-		if a.refreshWindowRegion != nil {
-			a.refreshWindowRegion()
-		} else {
-			setIslandWindowShape(a.win, int(frame.width), int(frame.height), frame.notch)
-		}
+		setIslandWindowShape(a.win, int(frame.width), int(frame.height), frame.notch)
 		a.wasTopNotch = topNotch
 	}
 }

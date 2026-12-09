@@ -8,8 +8,10 @@ import (
 	"github.com/egoist/mygo"
 )
 
-func configureWindowGlass(*mygo.Window, int, func() float32) (bool, func()) { return false, nil }
-func configureFloatingWindow(*mygo.Window)                                  {}
+func configureWindowGlass(*mygo.Window, int, func() float32) (bool, func(mygo.Rectangle)) {
+	return false, nil
+}
+func configureFloatingWindow(*mygo.Window) {}
 
 // On macOS the window can resize beneath a stationary pointer.
 func pointerOverWindow(win *mygo.Window, fallback bool) bool {

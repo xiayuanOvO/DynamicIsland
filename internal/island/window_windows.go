@@ -34,6 +34,7 @@ var (
 	getAsyncKeyState      = user32.NewProc("GetAsyncKeyState")
 	getSystemMetrics      = user32.NewProc("GetSystemMetrics")
 	getDPIForWindow       = user32.NewProc("GetDpiForWindow")
+	offsetRgn             = gdi32.NewProc("OffsetRgn")
 	setWindowRgn          = user32.NewProc("SetWindowRgn")
 	createRoundRectRgn    = gdi32.NewProc("CreateRoundRectRgn")
 	extCreateRegion       = gdi32.NewProc("ExtCreateRegion")
@@ -102,16 +103,17 @@ func pointerOverWindow(win *mygo.Window, fallback bool) bool {
 	return point.x >= rect.left && point.x < rect.right && point.y >= rect.top && point.y < rect.bottom
 }
 
-func configureWindowGlass(win *mygo.Window, radius int, notchProgress func() float32) (bool, func()) {
+func configureWindowGlass(win *mygo.Window, radius int, notchProgress func() float32) (bool, func(mygo.Rectangle)) {
 	resizeBackdrop := startWindowBackdrop(win)
 	type windowShape struct {
-		width, height, diameter int32
-		dpi                     uintptr
-		notch                   float32
+		x, y, width, height, diameter int32
+		dpi                           uintptr
+		notch                         float32
 	}
 	var lastWindowShape windowShape
 	var lastBands, bands [][4]int32
 	var regionData []byte
+	var content mygo.Rectangle
 	update := func() {
 		hwnd := win.NativeHandle()
 		if hwnd == 0 {
@@ -126,6 +128,12 @@ func configureWindowGlass(win *mygo.Window, radius int, notchProgress func() flo
 			dpi = 96
 		}
 		width, height := rect.right-rect.left, rect.bottom-rect.top
+		var x, y int32
+		if content.Width > 0 {
+			pixel := func(v int) int32 { return int32((v*int(dpi) + 48) / 96) }
+			x, y = pixel(content.X), pixel(content.Y)
+			width, height = pixel(content.Width), pixel(content.Height)
+		}
 		if width <= 0 || height <= 0 {
 			return
 		}
@@ -135,7 +143,7 @@ func configureWindowGlass(win *mygo.Window, radius int, notchProgress func() flo
 			notch = 0
 			diameter = min(int32(uintptr(radius*2)*dpi/96), width, height)
 		}
-		shape := windowShape{width: width, height: height, diameter: diameter, dpi: dpi, notch: notch}
+		shape := windowShape{x: x, y: y, width: width, height: height, diameter: diameter, dpi: dpi, notch: notch}
 		if shape == lastWindowShape {
 			return
 		}
@@ -143,7 +151,7 @@ func configureWindowGlass(win *mygo.Window, radius int, notchProgress func() flo
 		if notch > 0 {
 			bands = notchPixelBands(bands, width, height, float32(dpi)/96, notch)
 			// Fractional progress can leave the device-pixel region unchanged.
-			if slices.Equal(lastBands, bands) {
+			if x == lastWindowShape.x && y == lastWindowShape.y && slices.Equal(lastBands, bands) {
 				lastWindowShape = shape
 				return
 			}
@@ -171,6 +179,9 @@ func configureWindowGlass(win *mygo.Window, radius int, notchProgress func() flo
 		if region == 0 {
 			return
 		}
+		if x != 0 || y != 0 {
+			offsetRgn.Call(region, uintptr(x), uintptr(y))
+		}
 		// SetWindowRgn sends window-position messages, so cache first to
 		// avoid applying the same region again from a nested resize event.
 		previous := lastWindowShape
@@ -186,15 +197,19 @@ func configureWindowGlass(win *mygo.Window, radius int, notchProgress func() flo
 			lastBands = lastBands[:0]
 			return
 		}
-		if resizeBackdrop != nil && (width != previous.width || height != previous.height || diameter != previous.diameter) {
+		if resizeBackdrop != nil && (x != previous.x || y != previous.y || width != previous.width || height != previous.height || diameter != previous.diameter) {
 			// In the notch morph, the HWND region clips both the UI and its
 			// child blur visual. A second rounded clip would cut off the ears.
-			resizeBackdrop(float32(width), float32(height), float32(diameter)/2)
+			resizeBackdrop(x, y, float32(width), float32(height), float32(diameter)/2)
 		}
 	}
 	win.OnResize(func() { mygo.RunOnMain(update) })
 	update()
-	return resizeBackdrop != nil, update
+	// An empty region restores clipping to the native window bounds.
+	return resizeBackdrop != nil, func(r mygo.Rectangle) {
+		content = r
+		update()
+	}
 }
 
 func foregroundFullscreen() bool {
