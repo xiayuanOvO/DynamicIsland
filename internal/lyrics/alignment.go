@@ -65,67 +65,111 @@ func withTimingReferences(best scoredLyrics, candidates []scoredLyrics) Lines {
 
 type onsetWindow [2*alignRadius + 1]float64
 
-// Alignment estimates a single offset from independent, non-overlapping
-// phrase windows. Only relative strengths are retained, never PCM.
+// Only keep onset strengths. With anchors at least 120 ms apart, at most
+// 14 windows overlap within the 1.6 s search interval.
 type Alignment struct {
-	lines  Lines
-	next   int
-	last   float64
-	window onsetWindow
-	votes  [12]onsetWindow
-	count  int
+	anchors    []float64
+	refs       []float64
+	consensus  float64
+	words      bool
+	next       int
+	last       float64
+	windows    [16]onsetWindow
+	votes      [64]onsetWindow
+	count      int
+	pendingAt  int
+	pendingBin int
 }
 
 func NewAlignment(lines Lines) *Alignment {
-	var phrases Lines
+	var phrases, refs, words, delays []float64
 	for _, line := range lines {
 		at := phraseStart(line)
-		if at < maxAlignment || !strings.ContainsFunc(line.Text, unicode.IsLetter) ||
-			strings.ContainsAny(line.Text, ":：") || len(phrases) > 0 && at-phraseStart(phrases[len(phrases)-1]) < 2*maxAlignment+alignStep {
+		if at < maxAlignment || !strings.ContainsFunc(line.Text, unicode.IsLetter) || strings.ContainsAny(line.Text, ":：") {
 			continue
 		}
-		phrases = append(phrases, line)
+		if len(phrases) == 0 || at-phrases[len(phrases)-1] >= 2*maxAlignment+alignStep {
+			phrases = append(phrases, at)
+			refs = append(refs, line.ReferenceAt)
+		}
+		if line.ReferenceAt > 0 {
+			delays = append(delays, line.ReferenceAt-at)
+		}
+		for _, w := range line.Words {
+			if w.Start >= maxAlignment && (len(words) == 0 || w.Start-words[len(words)-1] >= 0.12) && strings.ContainsFunc(w.Text, unicode.IsLetter) {
+				words = append(words, w.Start)
+			}
+		}
 	}
 	if len(phrases) < minPhrases {
 		return nil
 	}
-	return &Alignment{lines: phrases}
+	if len(words) >= 32 && len(words) >= 2*len(phrases) {
+		a := &Alignment{anchors: words, words: true}
+		// A second timeline is useful only if most shared phrases agree.
+		if len(delays) >= minPhrases {
+			slices.Sort(delays)
+			median := delays[len(delays)/2]
+			support := 0
+			for _, d := range delays {
+				if math.Abs(d-median) <= 0.12 {
+					support++
+				}
+			}
+			if support*5 >= len(delays)*3 {
+				a.consensus = median
+			}
+		}
+		return a
+	}
+	return &Alignment{anchors: phrases, refs: refs}
 }
 
-// Observe takes unadjusted playback seconds and a vocal-band onset strength.
-// A positive playback offset advances lyrics, opposite to the observed delay.
-func (a *Alignment) Observe(position, strength float64) (offset float64, done bool) {
+// Observe takes raw player seconds. A positive playback offset advances lyrics.
+func (a *Alignment) Observe(position, strength float64) (float64, bool) {
 	if a.last == 0 || position <= a.last || position-a.last > 0.16 {
-		a.next = sort.Search(len(a.lines), func(i int) bool { return phraseStart(a.lines[i])-maxAlignment >= position })
+		a.next = sort.SearchFloat64s(a.anchors, position+maxAlignment)
 		a.count = 0
-		a.window = onsetWindow{}
+		a.pendingAt = 0
+		clear(a.windows[:])
 	}
 	a.last = position
-	if a.next == len(a.lines) {
-		return 0, true
+	for j := a.next; j < len(a.anchors); j++ {
+		delta := position - a.anchors[j]
+		if delta < -maxAlignment {
+			break
+		}
+		window := &a.windows[j%len(a.windows)]
+		if delta <= maxAlignment {
+			i := alignRadius + int(math.Round(delta/alignStep))
+			window[i] = max(window[i], strength)
+			continue
+		}
+		a.next++
+		var ref float64
+		if !a.words && a.refs[j] > 0 {
+			ref = a.refs[j] - a.anchors[j]
+		}
+		offset, ok := a.vote(*window, ref)
+		*window = onsetWindow{}
+		if ok {
+			return offset, true
+		}
 	}
-	line := a.lines[a.next]
-	delta := position - phraseStart(line)
-	if delta < -maxAlignment {
-		return 0, false
-	}
-	if delta <= maxAlignment {
-		i := alignRadius + int(math.Round(delta/alignStep))
-		a.window[i] = max(a.window[i], strength)
-		return 0, false
-	}
+	return 0, a.next == len(a.anchors)
+}
 
-	a.next++
-	window := a.window
-	a.window = onsetWindow{}
-	peak := slices.Max(window[:])
-	vote := &a.votes[a.count%len(a.votes)]
+func (a *Alignment) vote(window onsetWindow, ref float64) (float64, bool) {
+	limit, minimum := 12, minPhrases
+	if a.words {
+		limit, minimum = len(a.votes), 32
+	}
+	vote := &a.votes[a.count%limit]
 	*vote = onsetWindow{}
 	a.count++
-	if peak >= 0.012 {
+	peak := slices.Max(window[:])
+	if peak >= 0.012 || a.words && peak >= 0.004 {
 		for i := range vote {
-			// Allow one frame of jitter. A second timeline can reinforce a
-			// measured peak but cannot manufacture evidence in silence.
 			value := window[i]
 			if i > 0 {
 				value = max(value, 0.8*window[i-1])
@@ -134,36 +178,80 @@ func (a *Alignment) Observe(position, strength float64) (offset float64, done bo
 				value = max(value, 0.8*window[i+1])
 			}
 			lag := float64(i-alignRadius) * alignStep
-			if line.ReferenceAt > 0 && math.Abs(phraseStart(line)+lag-line.ReferenceAt) < 0.08 {
+			if ref != 0 && math.Abs(lag-ref) < 0.08 {
 				value *= 1.12
 			}
 			vote[i] = min(1, value/peak)
 		}
 	}
-	n := min(a.count, len(a.votes))
-	if n >= minPhrases {
-		var scores onsetWindow
-		for _, row := range a.votes[:n] {
-			for i, v := range row {
-				scores[i] += v
-			}
-		}
-		winner := slices.Index(scores[:], slices.Max(scores[:]))
-		var rival float64
-		for i, score := range scores {
-			if i < winner-2 || i > winner+2 {
-				rival = max(rival, score)
-			}
-		}
-		// A beat grid produces several comparable peaks. Require a unique
-		// winner with support across the majority of independent phrases.
-		if scores[winner] >= 0.68*float64(n) && scores[winner]-rival >= 0.22*float64(n) {
-			offset = float64(alignRadius-winner) * alignStep
-			if math.Abs(offset) < 0.08 {
-				offset = 0
-			}
-			return offset, true
+	n := min(a.count, limit)
+	if a.pendingAt > 0 && a.count-a.pendingAt >= minimum {
+		n = min(n, a.count-a.pendingAt)
+	}
+	if n < minimum {
+		return 0, false
+	}
+	// Two chronological halves must agree. A loud snare in one section
+	// should not decide the offset for the entire recording.
+	var scores onsetWindow
+	var halves [2]onsetWindow
+	for j := range n {
+		for i, v := range a.votes[(a.count-n+j)%limit] {
+			scores[i] += v
+			halves[j*2/n][i] += v
 		}
 	}
-	return 0, a.next == len(a.lines) || a.count >= 24
+	winner := slices.Index(scores[:], slices.Max(scores[:]))
+	var rival, mean float64
+	for i, score := range scores {
+		mean += score / float64(len(scores))
+		if i < winner-2 || i > winner+2 {
+			rival = max(rival, score)
+		}
+	}
+	if a.words {
+		contrast := scores[winner] - mean
+		lag := float64(winner-alignRadius) * alignStep
+		corroborated := a.consensus != 0 && math.Abs(lag-a.consensus) <= 0.08
+		// Compare prominence above the local background, so two strong
+		// competing peaks cannot win just because the recording is loud.
+		minContrast := 0.14
+		if corroborated {
+			minContrast = 0.10
+		}
+		if contrast < minContrast*float64(n) || scores[winner]-rival < 0.30*contrast {
+			return 0, false
+		}
+		for _, half := range halves {
+			if corroborated {
+				var baseline float64
+				for _, v := range half {
+					baseline += v / float64(len(half))
+				}
+				if half[winner]-baseline < 0.03*float64(n) {
+					return 0, false
+				}
+			} else if math.Abs(float64(slices.Index(half[:], slices.Max(half[:]))-winner)) > 2 {
+				return 0, false
+			}
+		}
+		// Without independent timing, verify a moderate peak on fresh
+		// words. Adjacent sliding windows share nearly all their samples.
+		if !corroborated && contrast < 0.25*float64(n) {
+			if a.pendingAt == 0 || a.count-a.pendingAt > limit {
+				a.pendingAt, a.pendingBin = a.count, winner
+				return 0, false
+			}
+			if a.count-a.pendingAt < minimum || winner < a.pendingBin-1 || winner > a.pendingBin+1 {
+				return 0, false
+			}
+		}
+	} else if scores[winner] < 0.68*float64(n) || scores[winner]-rival < 0.22*float64(n) {
+		return 0, false
+	}
+	offset := float64(alignRadius-winner) * alignStep
+	if math.Abs(offset) < 0.08 {
+		offset = 0
+	}
+	return offset, true
 }
