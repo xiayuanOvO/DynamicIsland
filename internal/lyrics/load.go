@@ -7,13 +7,16 @@ import (
 	"io"
 	"math"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 type Song struct {
@@ -67,14 +70,34 @@ func (c Cache) Load(ctx context.Context, folder string, song Song) (lines Lines,
 	return nil, false
 }
 
-// splitTitleArtistCandidates returns search candidates for a song. When Artist
-// is empty and Title contains a standard separator (e.g. "Artist - Title"), it
-// splits into (Artist, Title) and (Title, Artist) candidates.
+// Read a single artist《title》 pair, keeping the surrounding labels separate.
+var videoSongTitle = regexp.MustCompile(
+	`^((?:(?:【[^】]+】|\[[^\]]+\])\s*)*)` +
+		`((?:[^【】《》()\[\]]|\([^()]*\))+)《([^《》]+)》([^《》]*)$`,
+)
+var videoCaption = regexp.MustCompile(`[“"「『].*$`)
+var presentationLabel = regexp.MustCompile(`(?:歌词|字幕|画面|音质|高清|无损|纯享|动态|双语|滚动)+版`)
+
 func splitTitleArtistCandidates(song Song) []Song {
+	title := strings.TrimSpace(song.Title)
+	// Parse before splitting on dashes in "Hi-Res" or before a lyric excerpt.
+	if parts := videoSongTitle.FindStringSubmatch(norm.NFKC.String(title)); parts != nil {
+		// Ignore quoted lyrics when checking the surrounding labels for another recording.
+		labels := strings.ToLower(parts[1] + videoCaption.ReplaceAllString(parts[4], ""))
+		labels = presentationLabel.ReplaceAllString(labels, "")
+		video := song
+		video.Artist = strings.TrimSpace(strings.TrimRight(parts[2], " -—–:|"))
+		video.Title = strings.TrimSpace(parts[3])
+		if video.Artist != "" && video.Title != "" && !isEditionTag(labels) {
+			if strings.TrimSpace(song.Artist) != "" {
+				return []Song{video, song}
+			}
+			return []Song{video}
+		}
+	}
 	if strings.TrimSpace(song.Artist) != "" {
 		return []Song{song}
 	}
-	title := strings.TrimSpace(song.Title)
 	if title == "" {
 		return nil
 	}
@@ -128,13 +151,6 @@ func lyricsMatchSongLanguage(song Song, lines Lines) bool {
 	return false
 }
 
-func simplifySong(song Song) Song {
-	song.Title = simplifyText(song.Title)
-	song.Artist = simplifyText(song.Artist)
-	song.Album = simplifyText(song.Album)
-	return song
-}
-
 var comparableReplacer = strings.NewReplacer(
 	"（", "(",
 	"）", ")",
@@ -186,7 +202,7 @@ func sameText(a, b string) bool {
 	if strings.EqualFold(na, nb) {
 		return true
 	}
-	return strings.EqualFold(simplifyText(na), simplifyText(nb))
+	return strings.EqualFold(comparisonText(na), comparisonText(nb))
 }
 
 const (
@@ -207,46 +223,35 @@ func loadOnline(ctx context.Context, client *http.Client, song Song) Lines {
 		searchQQScored,
 		searchNetEaseScored,
 		searchKugouScored,
-		func(ctx context.Context, client *http.Client, song Song) scoredLyrics {
-			return searchLRCLIBScored(ctx, client, "https://lrclib.net/api/search", song)
-		},
+		searchLRCLIBScored,
 	}
-	variants := []Song{song}
-	if simplified := simplifySong(song); simplified != song {
-		variants = append(variants, simplified)
+	if ctx.Err() != nil {
+		return nil
 	}
-	var fallback []scoredLyrics
-	for _, query := range variants {
-		if ctx.Err() != nil {
-			break
-		}
-		results := make([]scoredLyrics, len(sources))
-		var wg sync.WaitGroup
-		for i, source := range sources {
-			wg.Add(1)
-			go func(idx int, fn func(context.Context, *http.Client, Song) scoredLyrics) {
-				defer wg.Done()
-				attempt, cancel := context.WithTimeout(ctx, 4*time.Second)
-				defer cancel()
-				results[idx] = fn(attempt, client, query)
-			}(i, source)
-		}
-		wg.Wait()
+	results := make([]scoredLyrics, len(sources))
+	var wg sync.WaitGroup
+	for i, source := range sources {
+		wg.Go(func() {
+			attempt, cancel := context.WithTimeout(ctx, 4*time.Second)
+			defer cancel()
+			results[i] = source(attempt, client, song)
+		})
+	}
+	wg.Wait()
 
-		var matched []scoredLyrics
-		for _, r := range results {
-			if len(r.lines) == 0 {
-				continue
-			}
-			if lyricsMatchSongLanguage(song, r.lines) {
-				matched = append(matched, r)
-			} else {
-				fallback = append(fallback, r)
-			}
+	var matched, fallback []scoredLyrics
+	for _, r := range results {
+		if len(r.lines) == 0 {
+			continue
 		}
-		if best := chooseBestOnline(matched); len(best) > 0 {
-			return best
+		if lyricsMatchSongLanguage(song, r.lines) {
+			matched = append(matched, r)
+		} else {
+			fallback = append(fallback, r)
 		}
+	}
+	if len(matched) > 0 {
+		return chooseBestOnline(matched)
 	}
 	return chooseBestOnline(fallback)
 }
@@ -290,24 +295,75 @@ func betterOnlineCandidate(a, b scoredLyrics) bool {
 	return at && !bt
 }
 
-func searchLRCLIBScored(ctx context.Context, client *http.Client, endpoint string, song Song) scoredLyrics {
-	params := url.Values{"track_name": {song.Title}, "artist_name": {song.Artist}}
-	var matches []struct {
-		TrackName, ArtistName, AlbumName, SyncedLyrics string
-		Duration                                       float64
+// Only split a Latin x between spaces so names like "X Japan" stay intact.
+var artistSeparator = regexp.MustCompile(`(?i)[\s　]+(?:x|feat\.?|ft\.?|featuring)[\s　]+|[×/、&＆,，;；]`)
+
+var artistAlias = regexp.MustCompile(`^([^()]+)\(([^()]+)\)$`)
+var hanSpacing = regexp.MustCompile(`\s*(\p{Han})\s*`)
+var namePunctuation = regexp.MustCompile(`[.·•・'’‘“”"!?。]+`)
+var bilingualArtist = regexp.MustCompile(`^(\p{Han}{2,})([\p{Latin} ]{2,})$|^([\p{Latin} ]{2,})(\p{Han}{2,})$`)
+
+// Preserve word boundaries in Latin names and recording qualifiers in titles.
+func metadataKey(value string) string {
+	value = norm.NFKC.String(value)
+	value = namePunctuation.ReplaceAllString(value, "")
+	return hanSpacing.ReplaceAllString(value, "$1")
+}
+
+func artistNamesMatch(a, b string) bool {
+	if strings.EqualFold(a, b) {
+		return true
 	}
-	if !fetchJSON(ctx, client, endpoint+"?"+params.Encode(), "", nil, &matches) {
-		return scoredLyrics{score: math.Inf(1)}
+	a, b = metadataKey(a), metadataKey(b)
+	if a == "" || b == "" {
+		return false
 	}
-	best := scoredLyrics{score: math.Inf(1), priority: providerPriorityLRCLIB}
-	for _, match := range matches {
-		score := matchScore(song, match.TrackName, []string{match.ArtistName}, match.AlbumName, match.Duration)
-		if math.IsInf(score, 1) {
+	if sameText(a, b) {
+		return true
+	}
+	// A bilingual credit may appear as one name, two scripts or an explicit alias.
+	for _, pair := range [][2]string{{a, b}, {b, a}} {
+		parts := artistAlias.FindStringSubmatch(strings.TrimSpace(pair[0]))
+		if parts == nil {
+			parts = bilingualArtist.FindStringSubmatch(strings.TrimSpace(pair[0]))
+		}
+		if parts == nil {
 			continue
 		}
-		best.consider(song, Parse(match.SyncedLyrics), score)
+		for _, name := range parts[1:] {
+			if name != "" && sameText(name, pair[1]) {
+				return true
+			}
+		}
 	}
-	return best
+	return false
+}
+
+func artistCreditsMatch(credit string, artists []string) bool {
+	for _, artist := range artists {
+		if artistNamesMatch(credit, artist) {
+			return true
+		}
+	}
+	if !artistSeparator.MatchString(credit) {
+		return false
+	}
+	// Each collaborator must match a separate credit, regardless of order.
+	want := artistSeparator.Split(credit, -1)
+	remaining := artistSeparator.Split(strings.Join(artists, "、"), -1)
+	if len(want) != len(remaining) {
+		return false
+	}
+	for _, name := range want {
+		i := slices.IndexFunc(remaining, func(artist string) bool {
+			return artistNamesMatch(name, artist)
+		})
+		if i < 0 {
+			return false
+		}
+		remaining = slices.Delete(remaining, i, i+1)
+	}
+	return true
 }
 
 func matchScore(song Song, title string, artists []string, album string, duration float64) float64 {
@@ -321,11 +377,8 @@ func matchScore(song Song, title string, artists []string, album string, duratio
 	sameAlbum := song.Album != "" && sameText(normalizeAlbumName(album), normalizeAlbumName(song.Album))
 	sameRelease := sameAlbum && song.Duration > 0 && duration > 0 && difference <= 2
 	artistScore := math.Inf(1)
-	for _, artist := range artists {
-		if sameText(artist, song.Artist) {
-			artistScore = 0
-			break
-		}
+	if artistCreditsMatch(song.Artist, artists) {
+		artistScore = 0
 	}
 	if !sameText(title, song.Title) {
 		if artistScore != 0 || !(song.Duration > 0 && duration > 0 && difference <= 2) {
@@ -333,7 +386,7 @@ func matchScore(song Song, title string, artists []string, album string, duratio
 		}
 		playing, playingLanguage := comparableTitle(song.Title)
 		candidate, candidateLanguage := comparableTitle(title)
-		if !sameText(playing, candidate) || (playingLanguage != "" && candidateLanguage != "" && playingLanguage != candidateLanguage) {
+		if !sameText(metadataKey(playing), metadataKey(candidate)) || (playingLanguage != "" && candidateLanguage != "" && playingLanguage != candidateLanguage) {
 			return math.Inf(1)
 		}
 		// Language-tagged variants (e.g. "(国语)" vs untagged) require the same
@@ -385,6 +438,7 @@ func isEditionTag(tag string) bool {
 		"live", "remix", "dj", "instrumental", "karaoke", "acoustic", "cover",
 		"demo", "edit", "mix", "ver", "version", "remaster", "radio", "sped", "slowed",
 		"伴奏", "纯音乐", "现场", "翻唱", "版", "变调", "加速", "降调",
+		"粤语", "粵語", "国语", "國語", "mandarin", "cantonese",
 	} {
 		if strings.Contains(tag, keyword) {
 			return true

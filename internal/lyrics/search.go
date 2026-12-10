@@ -13,6 +13,8 @@ import (
 	"time"
 )
 
+const maxLyricCandidates = 10
+
 const (
 	ProviderAll     = "all"
 	ProviderQQ      = "qq"
@@ -54,8 +56,7 @@ func ProviderLabel(provider string) string {
 	}
 }
 
-// DefaultSearchQuery returns the initial title and artist for manual lyric search,
-// splitting "Artist - Title" when Artist is empty.
+// DefaultSearchQuery starts manual search with the first automatic match candidate.
 func DefaultSearchQuery(song Song) (title, artist string) {
 	if candidates := splitTitleArtistCandidates(song); len(candidates) > 0 {
 		return strings.TrimSpace(candidates[0].Title), strings.TrimSpace(candidates[0].Artist)
@@ -111,7 +112,7 @@ func searchCandidatesWithClient(ctx context.Context, client *http.Client, provid
 	}
 	// Interleave providers so no single source crowds out the others.
 	var merged []SearchResult
-	for round := 0; round < 10; round++ {
+	for round := 0; round < maxLyricCandidates; round++ {
 		added := false
 		for _, bucket := range buckets {
 			if round < len(bucket) {
@@ -220,7 +221,7 @@ func listQQCandidates(ctx context.Context, client *http.Client, title, artist st
 			"module": module,
 			"method": "DoSearchForQQMusicDesktop",
 			"param": map[string]any{
-				"grp": 1, "num_per_page": 10, "page_num": 1,
+				"grp": 1, "num_per_page": maxLyricCandidates, "page_num": 1,
 				"query": searchKeyword(title, artist), "search_type": 0,
 				"remoteplace": "txt.newclient.top",
 			},
@@ -303,7 +304,7 @@ func listQQCandidates(ctx context.Context, client *http.Client, title, artist st
 }
 
 func listNetEaseCandidates(ctx context.Context, client *http.Client, title, artist string) []SearchResult {
-	params := url.Values{"s": {searchKeyword(title, artist)}, "type": {"1"}, "limit": {"10"}}
+	params := url.Values{"s": {searchKeyword(title, artist)}, "type": {"1"}, "limit": {strconv.Itoa(maxLyricCandidates)}}
 	var result struct {
 		Code   int
 		Result struct {
@@ -367,7 +368,7 @@ func listLRCLIBCandidates(ctx context.Context, client *http.Client, title, artis
 			Duration: m.Duration,
 			Lines:    lines,
 		})
-		if len(out) >= 10 {
+		if len(out) >= maxLyricCandidates {
 			break
 		}
 	}
@@ -377,7 +378,7 @@ func listLRCLIBCandidates(ctx context.Context, client *http.Client, title, artis
 func listKugouCandidates(ctx context.Context, client *http.Client, title, artist string) []SearchResult {
 	params := url.Values{
 		"keyword": {searchKeyword(title, artist)}, "format": {"json"},
-		"page": {"1"}, "pagesize": {"10"}, "showtype": {"1"},
+		"page": {"1"}, "pagesize": {strconv.Itoa(maxLyricCandidates)}, "showtype": {"1"},
 	}
 	var result struct {
 		Status int

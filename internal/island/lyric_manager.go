@@ -254,7 +254,7 @@ func (a *island) applyLyricPreview(lines lyrics.Lines) {
 	if a.lyrics.cache == nil {
 		a.lyrics.cache = make(map[lyrics.Song]lyricCacheEntry)
 	}
-	a.lyrics.cache[m.song] = lyricCacheEntry{lines: lines.Simplified()}
+	a.lyrics.cache[m.song] = lyricCacheEntry{lines: lines}
 	a.resetLyricOverlayState()
 }
 
@@ -289,7 +289,7 @@ func (a *island) commitLyricPreview() {
 	if a.lyrics.cache == nil {
 		a.lyrics.cache = make(map[lyrics.Song]lyricCacheEntry)
 	}
-	a.lyrics.cache[m.song] = lyricCacheEntry{lines: m.previewLines.Simplified()}
+	a.lyrics.cache[m.song] = lyricCacheEntry{lines: m.previewLines}
 	m.committed = true
 	a.resetLyricOverlayState()
 	if m.win != nil {

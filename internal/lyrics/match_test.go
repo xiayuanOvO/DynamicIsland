@@ -65,7 +65,7 @@ func TestNetEaseLoadsLyricsForTitleVariant(t *testing.T) {
 	}
 }
 
-func TestMatchScoreAndLoadOnlineTraditionalChineseToSimplified(t *testing.T) {
+func TestLoadOnlinePreservesTraditionalQueryAndMatchesSimplifiedCredits(t *testing.T) {
 	song := Song{Title: "再見太難", Artist: "利得彙", Album: "再見太難", Duration: 288}
 	if score := matchScore(song, "再见太难", []string{"利得汇"}, "再见太难", 288.48); math.IsInf(score, 1) || score > 1 {
 		t.Fatalf("expected Traditional song to match Simplified candidate, got score %v", score)
@@ -78,14 +78,14 @@ func TestMatchScoreAndLoadOnlineTraditionalChineseToSimplified(t *testing.T) {
 			if r.URL.Path == "/api/search/get/web" {
 				q := r.URL.Query().Get("s")
 				queries = append(queries, q)
-				if q == "再见太难 利得汇" {
+				if q == "再見太難 利得彙" {
 					body := `{"code":200,"result":{"songs":[{"id":42,"name":"再见太难","duration":288480,"album":{"name":"再见太难"},"artists":[{"name":"利得汇"}]}]}}`
 					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 				}
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"code":200,"result":{"songs":[]}}`))}, nil
 			}
 			if r.URL.Path == "/api/song/lyric/v1" {
-				body := `{"code":200,"lrc":{"lyric":"[00:10.00]再见太难"}}`
+				body := `{"code":200,"lrc":{"lyric":"[00:10.00]再見太難"}}`
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 			}
 		}
@@ -93,8 +93,8 @@ func TestMatchScoreAndLoadOnlineTraditionalChineseToSimplified(t *testing.T) {
 	})}
 
 	lines := loadOnline(t.Context(), client, song)
-	if text, _ := lines.Current(12); text != "再见太难" {
-		t.Fatalf("expected Simplified fallback query to load lyrics, got %q (queries=%v)", text, queries)
+	if text, _ := lines.Current(12); text != "再見太難" || len(queries) != 1 {
+		t.Fatalf("expected original query and lyrics, got %q (queries=%v)", text, queries)
 	}
 }
 
@@ -118,6 +118,109 @@ func TestSplitTitleArtistCandidates(t *testing.T) {
 	}
 }
 
+func TestVideoTitleLyricMatch(t *testing.T) {
+	for _, song := range []Song{
+		{Title: "【Hi-Res·无损】成龙《谢谢一辈子》 - “人生像一场无本的戏”", Duration: 292},
+		{Title: "【Hi-Res·无损】 成龙 《谢谢一辈子》“人生像一场无本的戏”", Artist: "音乐频道", Duration: 292},
+		{Title: "成龙《谢谢一辈子》", Duration: 292},
+		{Title: "[4K]【无损】成龙 - 《谢谢一辈子》｜动态字幕 • 高清音质", Duration: 292},
+	} {
+		candidates := splitTitleArtistCandidates(song)
+		if len(candidates) == 0 || candidates[0] != (Song{Title: "谢谢一辈子", Artist: "成龙", Duration: 292}) {
+			t.Fatalf("%q: unexpected candidates %+v", song.Title, candidates)
+		}
+		if score := matchScore(candidates[0], "谢谢一辈子", []string{"成龙"}, "谢谢一辈子", 292); score != 0 {
+			t.Errorf("%q: match score = %v", song.Title, score)
+		}
+		if title, artist := DefaultSearchQuery(song); title != "谢谢一辈子" || artist != "成龙" {
+			t.Errorf("%q: search query = %q / %q", song.Title, title, artist)
+		}
+	}
+}
+
+func TestMatchMixedScriptMetadata(t *testing.T) {
+	song := Song{Artist: "Ｇ.Ｅ.Ｍ. 邓紫棋 feat. 周杰倫", Title: "倒 数！", Duration: 230}
+	for _, tt := range []struct {
+		title, artist string
+		match         bool
+	}{
+		{"倒数", "周杰伦 / GEM邓紫棋", true},
+		{"倒数", "鄧紫棋、周杰伦", true},
+		{"倒数", "周杰伦", false},
+		{"倒数", "邓紫棋、周杰伦乐队", false},
+		{"倒数 (Remix)", "周杰伦 / GEM邓紫棋", false},
+	} {
+		score := matchScore(song, tt.title, []string{tt.artist}, "", 229)
+		if matched := !math.IsInf(score, 1); matched != tt.match {
+			t.Errorf("%+v: score %v", tt, score)
+		}
+	}
+}
+
+func TestMatchArtistAliases(t *testing.T) {
+	video := Song{Title: "【𝐇𝐢-𝐑𝐞𝐬·无损】Dizzy Dizzo《雨过后的风景》歌词纯享版 - “歌词摘录”", Duration: 244}
+	song := splitTitleArtistCandidates(video)[0]
+	for _, tt := range []struct {
+		title, artist string
+		duration      float64
+		match         bool
+	}{
+		{"雨过后的风景", "Dizzy Dizzo (蔡诗芸)", 243, true},
+		{"雨过后的风景", "蔡詩芸（Dizzy Dizzo）", 243.133, true},
+		{"雨过后的风景", "Dizzy Dizzo (蔡诗芸)", 188, false},
+		{"雨过后的风景", "Dizzy Dizzo Band (乐队)", 243, false},
+		{"雨过后的风景", "乐乐仔", 243, false},
+		{"雨过后的风景 (DJ Celes版)", "Dizzy Dizzo (蔡诗芸)", 243, false},
+	} {
+		score := matchScore(song, tt.title, []string{tt.artist}, "黑色彩虹", tt.duration)
+		if matched := !math.IsInf(score, 1); matched != tt.match {
+			t.Errorf("%+v: score %v", tt, score)
+		}
+	}
+	song.Artist = "蔡诗芸"
+	if math.IsInf(matchScore(song, song.Title, []string{"Dizzy Dizzo (蔡詩芸)"}, "", 243), 1) {
+		t.Error("expected the Chinese alias to match")
+	}
+}
+
+func TestMatchVideoDuetCredits(t *testing.T) {
+	video := Song{Title: "【𝐇𝐢-𝐑𝐞𝐬·无损】邓福如 AFÜ x 费聿锋《一点点喜欢》歌词纯享版 - “歌词摘录”", Duration: 193}
+	song := splitTitleArtistCandidates(video)[0]
+	for _, tt := range []struct {
+		artists []string
+		match   bool
+	}{
+		{[]string{"邓福如 AFÜ", "费聿锋"}, true},
+		{[]string{"费聿锋 / 邓福如 AFÜ"}, true},
+		{[]string{"邓福如 AFÜ、费聿锋"}, true},
+		{[]string{"费聿锋（Suffa）", "邓福如 AFÜ"}, true},
+		{[]string{"邓福如 AFÜ"}, false},
+		{[]string{"邓福如 AFÜ", "其他歌手"}, false},
+	} {
+		score := matchScore(song, "一点点喜欢", tt.artists, "原来如此", 192)
+		if matched := !math.IsInf(score, 1); matched != tt.match {
+			t.Errorf("artists %v: score %v, want match %v", tt.artists, score, tt.match)
+		}
+	}
+}
+
+func TestLyricsOnlyVideoTitle(t *testing.T) {
+	song := Song{Title: "【𝐇𝐢-𝐑𝐞𝐬·无损】孙燕姿《我不难过》歌词纯享版 - “歌词摘录”", Duration: 322}
+	want := Song{Title: "我不难过", Artist: "孙燕姿", Duration: 322}
+	if got := splitTitleArtistCandidates(song); len(got) != 1 || got[0] != want {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestVideoTitleKeepsAmbiguousMetadata(t *testing.T) {
+	for _, title := range []string{"成龙《谢谢一辈子》 (Live)", "【现场】成龙《谢谢一辈子》", "成龙《甲》《乙》", "成龙《  》", "爱殇 (电视剧《东宫》插曲)"} {
+		song := Song{Title: title, Artist: "原歌手"}
+		if got := splitTitleArtistCandidates(song); len(got) != 1 || got[0] != song {
+			t.Errorf("%q: unexpected candidates %+v", title, got)
+		}
+	}
+}
+
 func TestNetEaseMergesBilingualTranslationAndCacheDelete(t *testing.T) {
 	song := Song{Title: "Lemon", Artist: "米津玄师", Duration: 255}
 	client := &http.Client{Transport: lyricTransport(func(r *http.Request) (*http.Response, error) {
@@ -136,13 +239,13 @@ func TestNetEaseMergesBilingualTranslationAndCacheDelete(t *testing.T) {
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}
 
-	lines := searchNetEase(t.Context(), client, song).Simplified()
+	lines := searchNetEase(t.Context(), client, song)
 	rows, idx, _ := lines.Surrounding(6)
 	if rows[1] != "夢ならばどれほどよかったでしょう" {
 		t.Fatalf("Japanese original line should be preserved, got %q", rows[1])
 	}
-	if tr := lines.TranslationAt(idx); tr != "如果这是一场梦该有多好" {
-		t.Fatalf("translation should be merged and simplified, got %q", tr)
+	if tr := lines.TranslationAt(idx); tr != "如果這是一場夢該有多好" {
+		t.Fatalf("translation should retain its original script, got %q", tr)
 	}
 
 	cache := NewCache(t.TempDir())

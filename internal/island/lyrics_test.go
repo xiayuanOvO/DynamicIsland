@@ -289,7 +289,7 @@ func TestLyricsEmptyResultRetriesAfterTTLAndRefetchClearsCache(t *testing.T) {
 			return nil, false
 		}
 		return lyrics.Lines{
-			{At: 0, Text: "Hello world", Translation: "你好世界"},
+			{At: 0, Text: "風吹過", Translation: "聽見風聲"},
 			{At: 200, Text: "Next line", Translation: "下一句"},
 		}, true
 	}
@@ -327,7 +327,7 @@ func TestLyricsEmptyResultRetriesAfterTTLAndRefetchClearsCache(t *testing.T) {
 		t.Fatalf("expected automatic retry call 2, got %d", calls.Load())
 	}
 	view.Frame()
-	if a.lyrics.rows[1] != "Hello world" || a.lyrics.translation != "你好世界" {
+	if a.lyrics.rows[1] != "風吹過" || a.lyrics.translation != "聽見風聲" {
 		t.Fatalf("expected recovered lyric + translation, got row=%q trans=%q", a.lyrics.rows[1], a.lyrics.translation)
 	}
 

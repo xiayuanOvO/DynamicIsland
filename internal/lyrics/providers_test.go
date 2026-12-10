@@ -33,6 +33,66 @@ func TestFindNetEaseTrackReturnsDurationForMatchingMix(t *testing.T) {
 	}
 }
 
+func TestOnlinePrefersWordsDespiteArtistSpacing(t *testing.T) {
+	video := Song{Title: "【Hi-Res·无损】G.E.M. 邓紫棋《倒数》歌词纯享版", Duration: 230}
+	song := splitTitleArtistCandidates(video)[0]
+	qrc, err := encryptQRCForTest(`<QrcInfos><LyricInfo LyricCount="1"><Lyric_1 LyricType="1" LyricContent="[1000,2000]倒(1000,500)数(1500,500)"/></LyricInfo></QrcInfos>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Transport: lyricTransport(func(r *http.Request) (*http.Response, error) {
+		var body string
+		switch r.URL.Path {
+		case "/cgi-bin/musics.fcg":
+			body = `{"code":0,"req":{"data":{"body":{"song":{"list":[{"songid":1,"songname":"倒数","interval":229,"singer":[{"name":"G.E.M.邓紫棋"}]}]}}}}}`
+		case "/cgi-bin/musicu.fcg":
+			body = `{"code":0,"req":{"data":{"lyric":"` + qrc + `"}}}`
+		case "/api/search":
+			body = `[{"trackName":"倒数","artistName":"G.E.M. 邓紫棋","duration":229,"syncedLyrics":"[00:01.00]倒数"}]`
+		default:
+			return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody}, nil
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	if got := loadOnline(t.Context(), client, song); !got.HasWords() {
+		t.Fatalf("expected word timing from QQ, got %+v", got)
+	}
+	if artistNamesMatch("A B", "AB") {
+		t.Fatal("spaces within Latin names must remain significant")
+	}
+}
+
+func TestAutomaticSearchReachesFourthWordTimedRecording(t *testing.T) {
+	song := Song{Title: "晴天", Artist: "周杰伦", Duration: 269}
+	var ids []string
+	client := &http.Client{Transport: lyricTransport(func(r *http.Request) (*http.Response, error) {
+		id := r.URL.Query().Get("id")
+		var body string
+		switch id {
+		case "":
+			body = `{"code":200,"result":{"songs":[
+				{"id":1,"name":"晴天","duration":269000,"artists":[{"name":"周杰伦"}]},
+				{"id":2,"name":"晴天","duration":269000,"artists":[{"name":"周杰伦"}]},
+				{"id":3,"name":"晴天","duration":269000,"artists":[{"name":"周杰伦"}]},
+				{"id":4,"name":"晴天","duration":270000,"artists":[{"name":"周杰伦"}]},
+				{"id":5,"name":"晴天","duration":271000,"artists":[{"name":"周杰伦"}]}
+			]}}`
+		case "4":
+			body = `{"code":200,"yrc":{"lyric":"[1000,1500](1000,500,0)晴(1500,1000,0)天"}}`
+		default:
+			body = `{"code":200,"lrc":{"lyric":"[00:01.00]晴天"}}`
+		}
+		if id != "" {
+			ids = append(ids, id)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	got := searchNetEase(t.Context(), client, song)
+	if !got.HasWords() || !slices.Equal(ids, []string{"1", "2", "3", "4"}) {
+		t.Fatalf("downloads %v, got %+v", ids, got)
+	}
+}
+
 func TestChooseBestOnlineProviderOrder(t *testing.T) {
 	plain := func(provider int, name string, score float64) scoredLyrics {
 		return scoredLyrics{lines: Lines{{Text: name}}, priority: provider, score: score}

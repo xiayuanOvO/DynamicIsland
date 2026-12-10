@@ -171,7 +171,6 @@ func (a *island) playbackLines(c *ui.Context, song lyrics.Song) lyrics.Lines {
 			timer := measurePerformance()
 			lines, downloaded := loader(context.Background(), folder, song)
 			timer.finish("后台/歌词加载")
-			displayLines := lines.Simplified()
 			apply := func() {
 				overlay.loading = false
 				a.invalidatePlayer()
@@ -191,10 +190,10 @@ func (a *island) playbackLines(c *ui.Context, song lyrics.Song) lyrics.Lines {
 					overlay.cache = make(map[lyrics.Song]lyricCacheEntry)
 				}
 				var retryAfter time.Time
-				if len(displayLines) == 0 {
+				if len(lines) == 0 {
 					retryAfter = requestedAt.Add(lyricEmptyRetryTTL)
 				}
-				overlay.cache[song] = lyricCacheEntry{lines: displayLines, retryAfter: retryAfter}
+				overlay.cache[song] = lyricCacheEntry{lines: lines, retryAfter: retryAfter}
 			}
 			if overlay.dispatch != nil {
 				overlay.dispatch(apply)

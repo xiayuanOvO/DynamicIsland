@@ -15,7 +15,7 @@ func TestLyricManagerPreviewCommitAndCancel(t *testing.T) {
 	dir := t.TempDir()
 	song := lyrics.Song{Title: "周杰伦 - 晴天", Duration: 269}
 	origLines := lyrics.Lines{{At: 1, Text: "原始歌词"}}
-	pickedLines := lyrics.Lines{{At: 1, Text: "新選歌詞", Words: []lyrics.Word{{Text: "新選", Start: 1, End: 2}, {Text: "歌詞", Start: 2, End: 3}}}}
+	pickedLines := lyrics.Lines{{At: 1, Text: "新選歌詞", Translation: "這是譯文", Words: []lyrics.Word{{Text: "新選", Start: 1, End: 2}, {Text: "歌詞", Start: 2, End: 3}}}}
 
 	a := &island{
 		lyrics: lyricOverlay{
@@ -38,13 +38,13 @@ func TestLyricManagerPreviewCommitAndCancel(t *testing.T) {
 		Lines:    pickedLines,
 	}
 
-	// Single-click previews immediately in memory cache (simplified) without writing disk yet.
+	// Single-click previews immediately in memory cache without writing disk yet.
 	a.previewLyricCandidate(cand)
 	if !a.lyricMgr.hasPreview {
 		t.Fatal("expected preview state after selecting candidate")
 	}
-	if got := a.lyrics.cache[song].lines; len(got) != 1 || got[0].Text != "新选歌词" {
-		t.Fatalf("expected simplified preview in cache, got %+v", got)
+	if got := a.lyrics.cache[song].lines; len(got) != 1 || !got[0].Equal(pickedLines[0]) {
+		t.Fatalf("expected original preview in cache, got %+v", got)
 	}
 	if size, err := a.lyrics.diskCache.Size(); err != nil || size != 0 {
 		t.Fatalf("preview should not persist to disk before confirm, got size=%d err=%v", size, err)
@@ -60,13 +60,16 @@ func TestLyricManagerPreviewCommitAndCancel(t *testing.T) {
 	a.initLyricManagerSession(song)
 	a.previewLyricCandidate(cand)
 	a.commitLyricPreview()
+	if got := a.lyrics.cache[song].lines; len(got) != 1 || !got[0].Equal(pickedLines[0]) {
+		t.Fatalf("committed lyrics changed: %+v", got)
+	}
 	if !a.lyricMgr.committed {
 		t.Fatal("expected committed flag after confirm")
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	loaded, downloaded := a.lyrics.diskCache.Load(ctx, "", song)
-	if downloaded || len(loaded) != 1 || loaded[0].Text != "新選歌詞" || !loaded.HasWords() {
+	if downloaded || len(loaded) != 1 || !loaded[0].Equal(pickedLines[0]) {
 		t.Fatalf("confirmed lyrics should persist to disk cache, got %+v (downloaded=%v)", loaded, downloaded)
 	}
 }

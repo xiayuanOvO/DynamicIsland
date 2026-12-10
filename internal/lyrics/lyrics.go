@@ -41,7 +41,8 @@ var simplifiedChinese = sync.OnceValue(func() *gocc.Converter {
 	return converter
 })
 
-func simplifyText(s string) string {
+// comparisonText is only for matching. Keep the source script for queries and display.
+func comparisonText(s string) string {
 	if s == "" || strings.ContainsFunc(s, func(r rune) bool {
 		return unicode.In(r, unicode.Hiragana, unicode.Katakana)
 	}) {
@@ -52,39 +53,6 @@ func simplifyText(s string) string {
 		return s
 	}
 	return converter.Convert(s)
-}
-
-// Simplified returns display lyrics without changing the source lines.
-func (l Lines) Simplified() Lines {
-	if len(l) == 0 {
-		return l
-	}
-	converter := simplifiedChinese()
-	if converter == nil {
-		return l
-	}
-	result := slices.Clone(l)
-	for i, line := range result {
-		// Preserve Japanese lines that contain kana and share kanji with Chinese.
-		if !strings.ContainsFunc(line.Text, func(r rune) bool {
-			return unicode.In(r, unicode.Hiragana, unicode.Katakana)
-		}) {
-			result[i].Text = converter.Convert(line.Text)
-			if len(line.Words) > 0 {
-				words := slices.Clone(line.Words)
-				for j := range words {
-					words[j].Text = converter.Convert(words[j].Text)
-				}
-				result[i].Words = words
-			}
-		}
-		if line.Translation != "" && !strings.ContainsFunc(line.Translation, func(r rune) bool {
-			return unicode.In(r, unicode.Hiragana, unicode.Katakana)
-		}) {
-			result[i].Translation = converter.Convert(line.Translation)
-		}
-	}
-	return result
 }
 
 // Some lyric providers use "//" for lines without a translation.
@@ -146,7 +114,7 @@ func fillTranslations(base, source Lines) Lines {
 				return -1
 			}
 			return unicode.ToLower(r)
-		}, simplifyText(text))
+		}, comparisonText(text))
 		return strings.Join(strings.Fields(text), " ")
 	}
 	nearest := func(lines Lines, at float64, original string) int {

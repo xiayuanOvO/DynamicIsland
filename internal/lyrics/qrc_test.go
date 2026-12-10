@@ -61,17 +61,17 @@ func TestQRCUnescapedQuotesRecovery(t *testing.T) {
 	}
 }
 
-func TestParseEnhancedLRCAndSimplifiedWords(t *testing.T) {
+func TestParseEnhancedLRCPreservesTraditionalWords(t *testing.T) {
 	raw := "[offset:500]\n[00:01.000]<00:01.000>風<00:01.400>吹<00:01.800>過<00:02.200>"
-	lines := Parse(raw).Simplified()
-	if len(lines) != 1 || lines[0].Text != "风吹过" {
+	lines := Parse(raw)
+	if len(lines) != 1 || lines[0].Text != "風吹過" {
 		t.Fatalf("parsed lines = %+v", lines)
 	}
 	if len(lines[0].Words) != 3 {
 		t.Fatalf("expected 3 words, got %+v", lines[0].Words)
 	}
-	if lines[0].Words[0].Text != "风" || lines[0].Words[2].Text != "过" {
-		t.Fatalf("words were not simplified: %+v", lines[0].Words)
+	if lines[0].Words[0].Text != "風" || lines[0].Words[2].Text != "過" {
+		t.Fatalf("word text changed: %+v", lines[0].Words)
 	}
 	if math.Abs(lines[0].At-1.5) > 1e-6 || math.Abs(lines[0].Words[0].Start-1.5) > 1e-6 || math.Abs(lines[0].Words[2].End-2.7) > 1e-6 {
 		t.Fatalf("offset not applied to words: %+v", lines[0])
