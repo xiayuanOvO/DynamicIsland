@@ -226,3 +226,41 @@ func TestWordReferenceCannotMoveSilentLyrics(t *testing.T) {
 	}
 	t.Fatal("analysis never finished")
 }
+
+func TestAlignmentIndependentSections(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		bins [5]int
+		want float64
+	}{
+		{"consistent delay", [5]int{15, 16, 16, 17, 17}, -0.64},
+		{"one silent block", [5]int{-17, -16, 0, -16, -15}, 0.64},
+		{"one outlier", [5]int{16, 17, -9, 15, 16}, -0.64},
+		{"changing direction", [5]int{16, 15, -7, 16, -14}, 0},
+		{"drifting", [5]int{8, 10, 12, 14, 16}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &Alignment{words: true}
+			for _, bin := range tc.bins {
+				for j := range 32 {
+					var window onsetWindow
+					// Three quiet onsets in a block are too few for a single
+					// block to correct the entire track.
+					if bin != 0 && j%11 == 0 {
+						window[alignRadius+bin] = 0.008
+					}
+					offset, done := a.vote(window, 0)
+					if done {
+						if a.count != 160 || tc.want == 0 || math.Abs(offset-tc.want) > 0.001 || a.reason != "section-consensus" {
+							t.Fatalf("unexpected correction %.2f: %s", offset, a)
+						}
+						return
+					}
+				}
+			}
+			if tc.want != 0 {
+				t.Fatalf("missed stable offset: %s", a)
+			}
+		})
+	}
+}

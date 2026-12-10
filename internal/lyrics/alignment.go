@@ -80,6 +80,7 @@ type Alignment struct {
 	count                       int
 	pendingAt                   int
 	pendingBin                  int
+	sections                    [5]int
 	reason                      string
 	candidate, contrast, margin float64
 	resets                      int
@@ -149,6 +150,7 @@ func (a *Alignment) Observe(position, strength float64) (float64, bool) {
 		a.next = sort.SearchFloat64s(a.anchors, position+maxAlignment)
 		a.count = 0
 		a.pendingAt = 0
+		clear(a.sections[:])
 		clear(a.windows[:])
 	}
 	a.last = position
@@ -206,6 +208,17 @@ func (a *Alignment) vote(window onsetWindow, ref float64) (float64, bool) {
 			vote[i] = min(1, value/peak)
 		}
 	}
+	if a.words && a.count%minimum == 0 {
+		if bin, ok := a.sectionConsensus(minimum); ok {
+			a.candidate = float64(alignRadius-bin) * alignStep
+			a.reason = "section-consensus"
+			if math.Abs(a.candidate) < 0.08 {
+				a.reason = "aligned"
+				return 0, true
+			}
+			return a.candidate, true
+		}
+	}
 	n := min(a.count, limit)
 	if a.pendingAt > 0 && a.count-a.pendingAt >= minimum {
 		n = min(n, a.count-a.pendingAt)
@@ -223,14 +236,7 @@ func (a *Alignment) vote(window onsetWindow, ref float64) (float64, bool) {
 			halves[j*2/n][i] += v
 		}
 	}
-	winner := slices.Index(scores[:], slices.Max(scores[:]))
-	var rival, mean float64
-	for i, score := range scores {
-		mean += score / float64(len(scores))
-		if i < winner-2 || i > winner+2 {
-			rival = max(rival, score)
-		}
-	}
+	winner, mean, rival := scores.peak()
 	a.candidate = float64(alignRadius-winner) * alignStep
 	a.contrast = (scores[winner] - mean) / float64(n)
 	a.margin = (scores[winner] - rival) / float64(n)
@@ -284,4 +290,59 @@ func (a *Alignment) vote(window onsetWindow, ref float64) (float64, bool) {
 		offset = 0
 	}
 	return offset, true
+}
+
+func (scores *onsetWindow) peak() (int, float64, float64) {
+	winner := slices.Index(scores[:], slices.Max(scores[:]))
+	var rival, mean float64
+	for i, score := range scores {
+		mean += score / float64(len(scores))
+		if i < winner-2 || i > winner+2 {
+			rival = max(rival, score)
+		}
+	}
+	return winner, mean, rival
+}
+
+// Each block votes once, using only fresh word anchors. Overlapping
+// sliding windows would count one loud passage many times.
+func (a *Alignment) sectionConsensus(size int) (int, bool) {
+	var scores onsetWindow
+	for j := a.count - size; j < a.count; j++ {
+		for i, v := range a.votes[j%len(a.votes)] {
+			scores[i] += v
+		}
+	}
+	winner, mean, rival := scores.peak()
+	copy(a.sections[:], a.sections[1:])
+	// Zero denotes an inconclusive block, including silence and tied beats.
+	a.sections[len(a.sections)-1] = 0
+	contrast := (scores[winner] - mean) / float64(size)
+	margin := (scores[winner] - rival) / float64(size)
+	if contrast >= 0.055 && margin >= max(0.009, contrast*0.12) {
+		a.sections[len(a.sections)-1] = winner + 1
+	}
+	if a.count < size*len(a.sections) {
+		return 0, false
+	}
+	bins := a.sections
+	slices.Sort(bins[:])
+	if bins[1] == 0 {
+		return 0, false
+	}
+	median := bins[len(bins)/2]
+	if bins[0] == 0 {
+		median = (bins[2] + bins[3] + 1) / 2
+	}
+	support := 0
+	for _, bin := range bins {
+		if bin != 0 && bin >= median-2 && bin <= median+2 {
+			support++
+		}
+	}
+	if support < 4 {
+		return 0, false
+	}
+	a.contrast, a.margin = contrast, margin
+	return median - 1, true
 }
