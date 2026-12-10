@@ -41,7 +41,6 @@ var playerEffects = []playerEffect{
 	newPlayerEffect("mist", "暮色云雾"),
 	newPlayerEffect("sunset", "霓虹落日"),
 	newPlayerEffect("caustics", "深海波光"),
-	newPlayerEffect("filaments", "光纤弦浪"),
 	newPlayerEffect("embers", "余烬飞火"),
 }
 

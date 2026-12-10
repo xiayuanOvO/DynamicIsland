@@ -20,7 +20,7 @@ import (
 )
 
 func TestPlayerEffects(t *testing.T) {
-	if len(playerEffects) != 9 {
+	if len(playerEffects) != 8 {
 		t.Fatal("missing effects")
 	}
 	for i, e := range playerEffects {
@@ -373,14 +373,17 @@ func TestPlayerLayouts(t *testing.T) {
 	}
 }
 
-func TestPlayerRemovedOceanPreference(t *testing.T) {
+func TestPlayerRemovedEffectPreference(t *testing.T) {
 	_, a := testPlayer(t)
-	if err := os.WriteFile(a.settingsPath(), []byte(`{"playerLayout":"center","playerEffect":"ocean"}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-	saved, err := loadSettings(a.settingsPath())
-	if err != nil || saved.PlayerLayout != "center" || saved.PlayerEffect != "artwork" {
-		t.Fatalf("legacy preferences: layout=%q effect=%q err=%v", saved.PlayerLayout, saved.PlayerEffect, err)
+	for _, id := range []string{"ocean", "filaments"} {
+		data := []byte(`{"playerLayout":"center","playerEffect":"` + id + `"}`)
+		if err := os.WriteFile(a.settingsPath(), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := loadSettings(a.settingsPath())
+		if err != nil || saved.PlayerLayout != "center" || saved.PlayerEffect != "artwork" {
+			t.Fatalf("removed effect %q: layout=%q effect=%q err=%v", id, saved.PlayerLayout, saved.PlayerEffect, err)
+		}
 	}
 }
 
@@ -1220,7 +1223,6 @@ func TestPlayerLayoutKeepsBackground(t *testing.T) {
 		{"霓虹落日", "split", "sunset"},
 		{"居中经典", "center", "sunset"},
 		{"深海波光", "center", "caustics"},
-		{"光纤弦浪", "center", "filaments"},
 		{"余烬飞火", "center", "embers"},
 		{"诗词映像", "poem", "embers"},
 	} {
