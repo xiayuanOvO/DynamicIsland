@@ -78,6 +78,18 @@ var videoSongTitle = regexp.MustCompile(
 var videoCaption = regexp.MustCompile(`[“"「『].*$`)
 var presentationLabel = regexp.MustCompile(`(?:歌词|字幕|画面|音质|高清|无损|纯享|动态|双语|滚动)+版`)
 
+func videoHashtags(title string) []string {
+	title = strings.TrimSuffix(title, "_哔哩哔哩_bilibili")
+	parts := strings.Split(strings.ReplaceAll(title, "＃", "#"), "#")
+	var tags []string
+	for _, part := range parts[1:] {
+		if tag := strings.TrimSpace(part); tag != "" {
+			tags = append(tags, tag)
+		}
+	}
+	return tags
+}
+
 func splitTitleArtistCandidates(song Song) []Song {
 	title := strings.TrimSpace(song.Title)
 	// Parse before splitting on dashes in "Hi-Res" or before a lyric excerpt.
@@ -100,6 +112,11 @@ func splitTitleArtistCandidates(song Song) []Song {
 	}
 	if title == "" {
 		return nil
+	}
+	// Keep the same query as manual search. The catalog tells us which tags
+	// represent the title and artist, independent of their order in the caption.
+	if len(videoHashtags(title)) >= 2 {
+		return []Song{song}
 	}
 	for _, sep := range []string{" - ", " — ", " – ", "－", "—", "–", "-"} {
 		left, right, ok := strings.Cut(title, sep)
@@ -373,6 +390,27 @@ func matchScore(song Song, title string, artists []string, album string, duratio
 		if difference > 5 {
 			return math.Inf(1)
 		}
+	}
+	if strings.TrimSpace(song.Artist) == "" {
+		if song.Duration <= 0 || duration <= 0 {
+			return math.Inf(1)
+		}
+		titleTag, artistTag := false, false
+		titleKey := metadataKey(title)
+		for _, tag := range videoHashtags(song.Title) {
+			switch {
+			case sameText(metadataKey(tag), titleKey):
+				titleTag = true
+			case artistCreditsMatch(tag, artists):
+				artistTag = true
+			case isEditionTag(strings.ToLower(presentationLabel.ReplaceAllString(tag, ""))):
+				return math.Inf(1)
+			}
+		}
+		if titleTag && artistTag {
+			return difference
+		}
+		return math.Inf(1)
 	}
 	sameAlbum := song.Album != "" && sameText(normalizeAlbumName(album), normalizeAlbumName(song.Album))
 	sameRelease := sameAlbum && song.Duration > 0 && duration > 0 && difference <= 2

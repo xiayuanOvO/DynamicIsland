@@ -118,6 +118,38 @@ func TestSplitTitleArtistCandidates(t *testing.T) {
 	}
 }
 
+func TestVideoHashtagsMatchRecording(t *testing.T) {
+	for _, title := range []string{
+		"人生像一场无本的戏 没有人可以知道结局.#谢谢一辈子 #成龙 #戴上耳机 #音乐分享_哔哩哔哩_bilibili",
+		"音乐分享 - ＃成龍 ＃无损 ＃谢谢一辈子",
+		"#音乐分享#谢谢一辈子#成龙_哔哩哔哩_bilibili",
+	} {
+		song := Song{Title: title, Duration: 289}
+		queries := splitTitleArtistCandidates(song)
+		if len(queries) != 1 || queries[0] != song {
+			t.Fatalf("expected a single search with the original title, got %+v", queries)
+		}
+		results := []SearchResult{
+			{Title: "谢谢一辈子", Artist: "高高在这呢", Duration: 292},
+			{Title: "谢谢一辈子", Artist: "成龙", Duration: 44},
+			{Title: "谢谢一辈子", Artist: "成龙", Duration: 0},
+			{Title: "谢谢一辈子 (Live)", Artist: "成龙", Duration: 289},
+			{Title: "一辈子", Artist: "成龙", Duration: 289},
+			{Title: "谢谢一辈子", Artist: "成龙", Duration: 292},
+		}
+		got := rankTracks(queries[0], results)
+		if len(got) != 1 || got[0].Artist != "成龙" || got[0].Title != "谢谢一辈子" || got[0].Duration != 292 {
+			t.Fatalf("%q: matched %+v", title, got)
+		}
+	}
+	for _, title := range []string{"#谢谢一辈子 #音乐分享", "#成龙 #音乐分享", "#谢谢一辈子 #成龙 #翻唱"} {
+		score := matchScore(Song{Title: title, Duration: 289}, "谢谢一辈子", []string{"成龙"}, "", 292)
+		if !math.IsInf(score, 1) {
+			t.Errorf("%q: unexpected original recording match", title)
+		}
+	}
+}
+
 func TestVideoTitleLyricMatch(t *testing.T) {
 	for _, song := range []Song{
 		{Title: "【Hi-Res·无损】成龙《谢谢一辈子》 - “人生像一场无本的戏”", Duration: 292},
