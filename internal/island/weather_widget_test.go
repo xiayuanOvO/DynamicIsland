@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -86,7 +87,7 @@ func TestWeatherWidgetExpandBackEscapeAndMutualExclusion(t *testing.T) {
 		a.shownFrame = a.targetFrame()
 		ui.Column(c).Fill().Clip().Children(func() {
 			ui.Box(c).Height(panelHeaderHeight).Shrink(0)
-			a.body(c, a.shownFrame)
+			a.stageBody(c, a.shownFrame)
 		})
 		a.shortcuts(c)
 	}, panelWidth, 640)
@@ -103,8 +104,8 @@ func TestWeatherWidgetExpandBackEscapeAndMutualExclusion(t *testing.T) {
 	}
 
 	cardRect, ok := view.Find("天气卡片")
-	if !ok || math.Abs(float64(cardRect.W-panelBodyWidth)) > 0.5 || math.Abs(float64(cardRect.H-weatherDetailHeight)) > 0.5 {
-		t.Fatalf("expanded weather card rect = %+v, want %dx%d", cardRect, panelBodyWidth, weatherDetailHeight)
+	if !ok || math.Abs(float64(cardRect.W-(panelWidth-2))) > 0.5 || math.Abs(float64(cardRect.H-weatherDetailHeight)) > 0.5 {
+		t.Fatalf("expanded weather card rect = %+v, want %dx%d", cardRect, panelWidth-2, weatherDetailHeight)
 	}
 
 	// Detail view shows header, metrics, sunrise/sunset, >6 hourly slots, and >4 daily rows with dates.
@@ -161,44 +162,45 @@ func TestWeatherWidgetExpandBackEscapeAndMutualExclusion(t *testing.T) {
 	}
 }
 
-func TestWeatherWidgetEditModeAndDragDoNotExpand(t *testing.T) {
-	baseHour := time.Now().Truncate(time.Hour)
-	a := newWeatherTestIsland(t, baseHour)
-	a.todos.items = []todoItem{{ID: "t1", Title: "买菜"}}
-
-	view := ui.NewTester(func(c *ui.Context) {
-		a.shownFrame = a.targetFrame()
-		ui.Column(c).Fill().Clip().Children(func() {
-			ui.Box(c).Height(panelHeaderHeight).Shrink(0)
-			a.gridBody(c, a.shownFrame)
-		})
-	}, panelWidth, 640)
-
-	// In edit mode, clicking the weather card should not open weather detail.
-	if err := view.Click("编辑组件"); err != nil {
+func TestLegacyPanelWidgetsPreserveWeatherRefreshSetting(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	data := []byte(`{"panelWidgets":[{"id":"media","size":"large"},{"id":"weather","hidden":true}]}`)
+	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	rect, ok := view.Find("天气卡片")
-	if !ok {
-		t.Fatal("missing weather card")
-	}
-	view.ClickAt(rect.X+rect.W/2, rect.Y+rect.H/2)
-	if a.idle.weatherOpen {
-		t.Fatal("clicking weather card in edit mode should not open weather detail")
-	}
-	if err := view.Click("完成"); err != nil {
+	settings, err := loadSettings(path)
+	if err != nil {
 		t.Fatal(err)
 	}
+	a := island{expanded: true, settings: settings}
+	if a.weatherVisible() {
+		t.Fatal("the old hidden weather setting should suppress overview refreshes")
+	}
+	a.idle.weatherOpen = true
+	if !a.weatherVisible() {
+		t.Fatal("the weather detail should refresh when opened")
+	}
 
-	// Long-press drag on weather card should not open weather detail.
-	weatherBefore, _ := view.Find("天气卡片")
-	todoBefore, _ := view.Find("待办卡片")
-	view.Press(weatherBefore.X+weatherBefore.W/2, weatherBefore.Y+weatherBefore.H/2)
-	view.Advance(widgetLongPressDelay + 20*time.Millisecond)
-	view.Move(todoBefore.X+todoBefore.W/2, todoBefore.Y+todoBefore.H/2)
-	view.Release(todoBefore.X+todoBefore.W/2, todoBefore.Y+todoBefore.H/2)
-	if a.idle.weatherOpen {
-		t.Fatal("long-press drag on weather card should not open weather detail")
+	if err := settings.save(path); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := loadSettings(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := legacyPanelSettings{{ID: "media", Size: "large"}, {ID: "weather", Hidden: true}}
+	if saved.LegacyPanelWidgets != want {
+		t.Fatalf("saved legacy layout = %+v, want %+v", saved.LegacyPanelWidgets, want)
+	}
+}
+
+func TestWeatherHourlyForecastInsertsSunsetInOrder(t *testing.T) {
+	base := time.Date(2026, time.December, 10, 14, 0, 0, 0, time.Local)
+	a := newWeatherTestIsland(t, base)
+	slots := a.weatherHourlySlots(base, 6)
+	if len(slots) != 6 || slots[0].label != "14时" || slots[3].label != "17时" ||
+		slots[4].label != "17:42" || slots[4].icon != sunsetIcon || slots[5].label != "18时" {
+		t.Fatalf("unexpected hourly slots with sunset: %+v", slots)
 	}
 }
 

@@ -49,7 +49,7 @@ func TestStageFixedHeightIconRailAndHotspot(t *testing.T) {
 	if !a.expanded || a.resolvedStage() != widgetMedia {
 		t.Fatalf("expected media stage on playback click: expanded=%v stage=%q", a.expanded, a.resolvedStage())
 	}
-	baseHeight := a.overviewHeight()
+	baseHeight := a.stageOverviewHeight()
 	frame := islandFrame{width: panelWidth, height: float32(baseHeight), open: 1, content: 1}
 	a.shownFrame = frame
 
@@ -57,7 +57,7 @@ func TestStageFixedHeightIconRailAndHotspot(t *testing.T) {
 		c.SetTheme(islandThemes[themeDark])
 		ui.Column(c).Fill().Children(func() {
 			a.header(c, 1)
-			a.body(c, frame)
+			a.stageBody(c, frame)
 		})
 	}, panelWidth, baseHeight)
 
@@ -85,7 +85,7 @@ func TestStageFixedHeightIconRailAndHotspot(t *testing.T) {
 		if a.resolvedStage() != tc.stage {
 			t.Fatalf("stage after clicking %s = %q, want %q", tc.button, a.resolvedStage(), tc.stage)
 		}
-		if gotH := a.overviewHeight(); gotH != baseHeight {
+		if gotH := a.stageOverviewHeight(); gotH != baseHeight {
 			t.Fatalf("overview height changed to %d after switching to %s, want fixed %d", gotH, tc.button, baseHeight)
 		}
 		if !view.HasText(tc.want) {
@@ -117,13 +117,13 @@ func TestWaveEffectSettingPersistsAndRendersAllModes(t *testing.T) {
 					artworkColor: ui.RGB(255, 92, 57),
 				},
 			}
-			frame := islandFrame{width: panelWidth, height: float32(a.overviewHeight()), open: 1, content: 1}
+			frame := islandFrame{width: panelWidth, height: float32(a.stageOverviewHeight()), open: 1, content: 1}
 			a.shownFrame = frame
 			view := ui.NewTester(func(c *ui.Context) {
 				c.SetTheme(islandThemes[themeDark])
 				ui.Column(c).Fill().Children(func() {
 					a.header(c, 1)
-					a.body(c, frame)
+					a.stageBody(c, frame)
 				})
 			}, panelWidth, int(frame.height))
 			if !view.HasText("测试曲目") {

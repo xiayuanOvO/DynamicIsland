@@ -2,14 +2,11 @@ package island
 
 import (
 	"context"
-	"math"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"dynamicisland/internal/nowplaying"
-	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -24,7 +21,7 @@ func TestPanelCardsFollowWindowHeight(t *testing.T) {
 	view := ui.NewTester(func(c *ui.Context) {
 		ui.Column(c).Fill().Clip().Children(func() {
 			ui.Box(c).Height(panelHeaderHeight).Shrink(0)
-			a.body(c, a.shownFrame)
+			a.stageBody(c, a.shownFrame)
 		})
 	}, panelWidth, int(overview.height))
 
@@ -52,12 +49,16 @@ func TestClipboardOpeningFadesOverviewBeforeRemovingIt(t *testing.T) {
 	view := ui.NewTester(func(c *ui.Context) {
 		ui.Column(c).Fill().Clip().Children(func() {
 			ui.Box(c).Height(panelHeaderHeight).Shrink(0)
-			a.body(c, a.shownFrame)
+			a.stageBody(c, a.shownFrame)
 		})
 	}, panelWidth, int(overview.height))
 
 	if err := view.Click("剪贴板"); err != nil {
 		t.Fatal(err)
+	}
+	heading, ok := view.Find("查看剪贴板历史")
+	if !ok {
+		t.Fatal("missing clipboard stage heading")
 	}
 	if err := view.Click("查看剪贴板历史"); err != nil {
 		t.Fatal(err)
@@ -65,51 +66,15 @@ func TestClipboardOpeningFadesOverviewBeforeRemovingIt(t *testing.T) {
 	if !a.clipboard.open {
 		t.Fatal("clicking clipboard stage header should open full clipboard detail")
 	}
-}
-
-func TestPanelOpeningKeepsMediaCardGeometry(t *testing.T) {
-	for _, style := range []int{mediaCardDefault, mediaCardLargeCover} {
-		a := newTestClipboard(t, true, "示例记录")
-		a.settings.MediaCardStyle = style
-		a.media.track = nowplaying.Track{Title: "示例曲目", Artist: "示例艺人", Duration: 190, Previous: true, Toggle: true}
-		a.expanded = true
-		a.shownFrame = a.targetFrame()
-		now := time.Now()
-		a.animation = islandAnimation{from: a.shownFrame, to: a.shownFrame, started: now}
-		view := ui.NewTester(func(c *ui.Context) {
-			ui.Column(c).Fill().Clip().Children(func() {
-				ui.Box(c).Height(panelHeaderHeight).Shrink(0)
-				a.gridBody(c, a.shownFrame)
-			})
-		}, panelWidth, int(a.shownFrame.height))
-		labels := []string{"示例曲目", "示例艺人", "上一首", "3:10"}
-		bounds := make([]ui.Rect, len(labels))
-		for i, label := range labels {
-			box, ok := view.Find(label)
-			if !ok || box.H <= 0 {
-				t.Fatalf("style %d: could not find %q before opening", style, label)
-			}
-			bounds[i] = box
-		}
-		if err := view.Click("查看剪贴板历史"); err != nil {
-			t.Fatal(err)
-		}
-		for _, elapsed := range []time.Duration{35 * time.Millisecond, 60 * time.Millisecond, 75 * time.Millisecond} {
-			frame, _ := a.animation.sample(a.animation.started.Add(elapsed))
-			a.shownFrame = frame.aligned()
-			view.SetSize(panelWidth, int(a.shownFrame.height))
-			for i, label := range labels {
-				if box, ok := view.Find(label); !ok || box != bounds[i] {
-					t.Fatalf("style %d at %v: %q changed from %+v to %+v", style, elapsed, label, bounds[i], box)
-				}
-			}
-		}
-		frame, _ := a.animation.sample(a.animation.started.Add(100 * time.Millisecond))
-		a.shownFrame = frame.aligned()
-		view.SetSize(panelWidth, int(a.shownFrame.height))
-		if !view.HasText("示例记录") || view.HasText("示例曲目") {
-			t.Fatalf("style %d: the music card should finish fading out as the history appears", style)
-		}
+	a.shownFrame.clipboard = panelCardPreviewEnd / 2
+	view.Frame()
+	if bounds, ok := view.Find("查看剪贴板历史"); !ok || bounds != heading {
+		t.Fatalf("clipboard stage heading moved during fade: got %+v, want %+v", bounds, heading)
+	}
+	a.shownFrame = a.targetFrame()
+	view.SetSize(panelWidth, int(a.shownFrame.height))
+	if _, ok := view.Find("查看剪贴板历史"); ok || !view.HasText("示例记录") {
+		t.Fatal("clipboard detail should replace the stage after the transition")
 	}
 }
 
@@ -157,77 +122,6 @@ func TestTodoRepeatReschedulesOnCompletionAndFormatsLabel(t *testing.T) {
 	}
 }
 
-func TestOverviewAdaptiveWidthEqualHeightAndClipboardPreviewCopy(t *testing.T) {
-	// 1. Clipboard disabled: todo card spans full panelBodyWidth.
-	a := &island{}
-	a.todos.items = []todoItem{{ID: "1", Title: "整理文档"}}
-	a.expanded = true
-	frame := a.targetFrame()
-	view := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Clip().Children(func() {
-			a.header(c, frame.open)
-			a.gridBody(c, frame)
-		})
-	}, panelWidth, int(frame.height))
-	todo, ok := view.Find("待办卡片")
-	if !ok || math.Abs(float64(todo.W-panelBodyWidth)) > 0.5 {
-		t.Fatalf("todo card should span full panelBodyWidth (%d) when clipboard is disabled, got %+v", panelBodyWidth, todo)
-	}
-	if _, hasSettings := view.Find("设置"); !hasSettings {
-		t.Fatal("expanded header should show the settings icon button")
-	}
-
-	// Collapsed header should hide the settings icon button.
-	collapsed := ui.NewTester(func(c *ui.Context) {
-		a.expanded = false
-		a.header(c, 0)
-	}, compactWidth, compactHeight)
-	if _, hasSettings := collapsed.Find("设置"); hasSettings {
-		t.Fatal("collapsed header should not show the settings icon button")
-	}
-
-	// 2. Clipboard enabled with 3 items and 1 todo: both cards match height and show recent clipboard entries.
-	b := newTestClipboard(t, true, "最新一条", "第二条记录", "第三条记录", "第四条不预览")
-	b.todos.items = []todoItem{{ID: "1", Title: "唯一待办"}}
-	b.expanded = true
-	bFrame := b.targetFrame()
-	var copied string
-	bView := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Clip().Children(func() {
-			ui.Box(c).Height(panelHeaderHeight).Shrink(0)
-			toolsPreview := float32(b.toolsPreviewHeight())
-			b.todoCard(c, 0, 1, bFrame)
-			b.clipboardPreviewCard(c, toolsPreview, 1, func(data transfer.Data) error {
-				text, err := data.Read(transfer.Text)
-				copied = string(text)
-				return err
-			})
-		})
-	}, panelWidth, int(bFrame.height))
-	if !bView.HasText("最新一条") || !bView.HasText("第二条记录") || !bView.HasText("第三条记录") || bView.HasText("第四条不预览") {
-		t.Fatalf("clipboard preview should show latest 3 entries: %v", bView.Texts())
-	}
-	if err := bView.Click("复制 第二条记录"); err != nil {
-		t.Fatal(err)
-	}
-	if copied != "第二条记录" || b.clipboard.open {
-		t.Fatalf("clicking a preview row should copy directly without opening full panel: copied=%q open=%v", copied, b.clipboard.open)
-	}
-
-	// Verify equal height in full grid body render.
-	fullView := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Fill().Clip().Children(func() {
-			ui.Box(c).Height(panelHeaderHeight).Shrink(0)
-			b.gridBody(c, bFrame)
-		})
-	}, panelWidth, int(bFrame.height))
-	todoRect, ok1 := fullView.Find("待办卡片")
-	clipRect, ok2 := fullView.Find("剪贴板卡片")
-	if !ok1 || !ok2 || math.Abs(float64(todoRect.H-clipRect.H)) > 0.5 || math.Abs(float64(todoRect.W-clipRect.W)) > 0.5 {
-		t.Fatalf("todo and clipboard cards should have equal width and height: todo=%+v clip=%+v", todoRect, clipRect)
-	}
-}
-
 func TestTodoRepeatDebounceClearCompletedOverdueAndQuickAdd(t *testing.T) {
 	a := &island{statePath: filepath.Join(t.TempDir(), "settings.json"), expanded: true}
 	now := time.Now().Truncate(time.Minute)
@@ -254,7 +148,7 @@ func TestTodoRepeatDebounceClearCompletedOverdueAndQuickAdd(t *testing.T) {
 	preview := ui.NewTester(func(c *ui.Context) {
 		ui.Column(c).Fill().Clip().Children(func() {
 			ui.Box(c).Height(panelHeaderHeight).Shrink(0)
-			a.body(c, frame)
+			a.stageBody(c, frame)
 		})
 	}, panelWidth, int(frame.height))
 	if err := preview.Click("新建待办"); err != nil {

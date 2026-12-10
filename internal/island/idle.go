@@ -126,8 +126,18 @@ func (a *island) maybeTriggerRainAlert(now time.Time) {
 
 func (a *island) weatherVisible() bool {
 	showIdle := a.showsIdleCapsule() && a.settings.showsIdleItem(idleItemWeather)
-	showWidget := a.expanded && (a.idle.weatherOpen || (!a.todos.open && !a.clipboard.open && !a.widgetHidden(widgetWeather)))
-	return showIdle || showWidget
+	if showIdle || (a.expanded && a.idle.weatherOpen) {
+		return true
+	}
+	if !a.expanded || a.todos.open || a.clipboard.open {
+		return false
+	}
+	for _, item := range a.settings.LegacyPanelWidgets {
+		if item.ID == "weather" {
+			return !item.Hidden
+		}
+	}
+	return true
 }
 
 func (a *island) updateIdleWeather() {

@@ -255,7 +255,7 @@ func TestClipboardSettingTogglesHistoryEntrypoints(t *testing.T) {
 	})
 	a.settingsPage = settingsPageClipboard
 	settings := ui.NewTester(a.settingsView, settingsWidth, settingsHeight)
-	islandView := ui.NewTester(func(c *ui.Context) { a.body(c, a.targetFrame()) }, panelWidth, clipboardPanelHeight+20)
+	islandView := ui.NewTester(func(c *ui.Context) { a.stageBody(c, a.targetFrame()) }, panelWidth, clipboardPanelHeight+20)
 	for _, enabled := range []bool{false, true, false, true} {
 		if a.clipboard.Recording != enabled {
 			for range 6 {
@@ -621,7 +621,7 @@ func TestGlobalHotkeyConflictShowsInAppSettingsNotPanel(t *testing.T) {
 	panel := ui.NewTester(func(c *ui.Context) {
 		ui.Column(c).Fill().Clip().Children(func() {
 			ui.Box(c).Height(panelHeaderHeight).Shrink(0)
-			a.body(c, a.shownFrame)
+			a.stageBody(c, a.shownFrame)
 		})
 	}, panelWidth, int(a.shownFrame.height))
 	if panel.HasText("快捷键被占用") || panel.HasText("剪贴板无文件") {

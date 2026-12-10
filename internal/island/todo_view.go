@@ -2,7 +2,6 @@ package island
 
 import (
 	"crypto/rand"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -11,19 +10,14 @@ import (
 )
 
 const (
-	todoPreviewMinHeight = 52
-	todoPreviewHeader    = 23
-	todoPreviewRowHeight = 34
-	todoPreviewRows      = 3
-	todoPreviewPadding   = 7
-	todoListHeight       = 240
-	todoEditorGap        = 10
-	todoEditorTitle      = 32
-	todoEditorName       = 34
-	todoEditorRow        = 30
-	todoEditorStatus     = 16
-	todoEditorHeight     = detailPadTop + detailPadBottom + todoEditorTitle + todoEditorName + 2*todoEditorRow + 3*todoEditorGap
-	todoEditorSchedule   = 3*todoEditorRow + 3*todoEditorGap
+	todoListHeight     = 240
+	todoEditorGap      = 10
+	todoEditorTitle    = 32
+	todoEditorName     = 34
+	todoEditorRow      = 30
+	todoEditorStatus   = 16
+	todoEditorHeight   = detailPadTop + detailPadBottom + todoEditorTitle + todoEditorName + 2*todoEditorRow + 3*todoEditorGap
+	todoEditorSchedule = 3*todoEditorRow + 3*todoEditorGap
 )
 
 var (
@@ -88,187 +82,8 @@ func (t *todoComponent) detailHeight() int {
 	return todoListHeight
 }
 
-func (t *todoComponent) previewHeight() int {
-	rows := 0
-	for _, item := range t.items {
-		if item.Done || rows == todoPreviewRows {
-			break
-		}
-		rows++
-	}
-	return max(todoPreviewMinHeight, todoPreviewHeader+rows*todoPreviewRowHeight+2*todoPreviewPadding)
-}
-
-func (a *island) todoCard(c *ui.Context, progress, opacity float32, frame islandFrame) ui.Element {
-	slot, ok := a.panelWidgetLayout().slot(widgetTodo)
-	if !ok {
-		previewWidth := float32(panelBodyWidth)
-		if a.clipboard.Recording {
-			previewWidth = overviewToolCardWidth
-		}
-		slot = panelWidgetSlot{
-			id:   widgetTodo,
-			size: a.effectiveWidgetSize(widgetTodo),
-			rect: ui.Rect{W: previewWidth, H: float32(a.toolsPreviewHeight())},
-		}
-	}
-	return a.todoCardInSlot(c, slot, progress, opacity, frame)
-}
-
-func (a *island) todoCardInSlot(c *ui.Context, slot panelWidgetSlot, progress, opacity float32, frame islandFrame) ui.Element {
-	previewHeight := slot.rect.H
-	detailHeight := float32(a.todos.detailHeight())
-	if progress == 1 && frame.open == 1 {
-		detailHeight = frame.height - panelHeaderHeight - panelBodyBottomPadding
-	}
-	height := previewHeight + (detailHeight-previewHeight)*progress
-	surface := panelCardSurface(c.Key("todo-surface"), progress, slot.rect.W, height).
-		Label("待办卡片").Opacity(opacity).IgnoreInput(a.clipboard.open || a.idle.weatherOpen || opacity < panelCardInputStart)
-	surface.Children(func() {
-		if progress < panelCardPreviewEnd {
-			a.todoPreviewWithSize(c, previewHeight, 1-animationPhase(progress, 0, panelCardPreviewEnd), slot.size)
-		}
-		if progress > panelCardPreviewEnd {
-			ui.Column(c.Key("todo-detail")).Absolute().Top(0).Left(0).Right(0).
-				Height(detailHeight).Opacity(animationPhase(progress, panelCardPreviewEnd, panelCardDetailEnd)).
-				IgnoreInput(!a.todos.open || progress < panelCardInputStart).Children(func() { a.todoView(c, frame) })
-		}
-	})
-	return surface
-}
-
-func (a *island) todoPreviewWithSize(c *ui.Context, height, opacity float32, size widgetSize) {
-	dragging := a.widgetDrag.active() || a.editingWidgets
-	colors := colorsFor(c.Theme().Dark)
-	card := ui.ButtonBase(c.Key("todo-card")).Column().Absolute().Top(0).Left(0).Right(0).
-		Height(height).Radius(widgetCardRadius).Cursor(ui.CursorPointer).Label("查看待办事项").
-		Opacity(opacity).IgnoreInput(a.todos.open || dragging)
-	if card.Hovered() && !dragging {
-		card.Background(colors.cardHover)
-	}
-	quickAdded := false
-	pendingCount := 0
-	for _, item := range a.todos.items {
-		if item.Done {
-			break
-		}
-		pendingCount++
-	}
-
-	if size == widgetSizeSmall {
-		card.Padding(14, 22, 12).Gap(7).Children(func() {
-			ui.Row(c.Key("todo-preview-heading")).FillWidth().Height(20).Shrink(0).
-				Gap(6).AlignItems(ui.Center).Children(func() {
-				widgetHeaderBadge(c, todoIcon, 13)
-				ui.Text(c, "待办事项").SingleLine().FontSize(11.5).FontWeight(650).TextColor(c.Theme().TextMuted)
-				if pendingCount > 0 {
-					ui.Text(c, fmt.Sprintf("%d", pendingCount)).Shrink(0).FontSize(11).FontWeight(700).FontFeatures("tnum").
-						TextColor(c.Theme().Accent)
-				}
-				ui.Box(c).Grow(1)
-				if iconButton(c.Key("quick-add-todo"), plusIcon, "新建待办").Size(20, 20).Radius(6).
-					Disabled(a.todos.loadFailed || dragging).Clicked() && !a.widgetDrag.suppressClick {
-					quickAdded = true
-					a.openNewTodo(c.Now())
-				}
-			})
-			if pendingCount == 0 {
-				ui.Box(c).FillWidth().Grow(1).Center().Children(func() {
-					ui.Text(c, "暂无待办").FontSize(11.5).TextColor(c.Theme().TextMuted)
-				})
-				return
-			}
-			ui.Scroll(c.Key("todo-preview-list")).FillWidth().Grow(1).MinHeight(0).Children(func() {
-				for _, item := range a.todos.items {
-					if item.Done {
-						break
-					}
-					ui.Row(c.Key(item.ID)).FillWidth().Height(29).Shrink(0).
-						Gap(7).AlignItems(ui.Center).Children(func() {
-						done := item.Done
-						if ui.Checkbox(c.Key("done"), &done, "").Label("完成状态 " + item.Title).Changed() {
-							item.Done = done
-							if ok, nextDue := a.changeTodoAt(item, false, c.Now()); ok && !nextDue.IsZero() {
-								c.Toast("已完成，下次：" + formatTodoNextDue(nextDue, c.Now()))
-							}
-						}
-						ui.Text(c, item.Title).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").
-							FontSize(12).FontWeight(550).TextColor(c.Theme().Text)
-						if !item.Due.IsZero() {
-							dueText := item.Due.Local().Format("15:04")
-							if item.overdue(c.Now()) {
-								ui.Text(c, dueText).Shrink(0).Padding(1, 6).Radius(6).
-									Background(colors.problem.Alpha(0.16)).FontSize(9.5).FontWeight(650).FontFeatures("tnum").
-									TextColor(colors.problem)
-							} else {
-								ui.Text(c, dueText).Shrink(0).FontSize(10).FontWeight(500).FontFeatures("tnum").
-									TextColor(c.Theme().TextMuted)
-							}
-						}
-					})
-				}
-			})
-		})
-	} else {
-		card.Padding(14, 22, 12).Gap(7).Children(func() {
-			ui.Row(c.Key("todo-preview-heading")).FillWidth().Height(20).Shrink(0).
-				Gap(6).AlignItems(ui.Center).Children(func() {
-				widgetHeaderBadge(c, todoIcon, 13)
-				ui.Text(c, "待办事项").SingleLine().FontSize(11.5).FontWeight(650).TextColor(c.Theme().TextMuted)
-				if pendingCount > 0 {
-					ui.Text(c, fmt.Sprintf("%d", pendingCount)).Shrink(0).FontSize(11).FontWeight(700).FontFeatures("tnum").
-						TextColor(c.Theme().Accent)
-				}
-				ui.Box(c).Grow(1)
-				if iconButton(c.Key("quick-add-todo"), plusIcon, "新建待办").Size(22, 22).Radius(6).
-					Disabled(a.todos.loadFailed || dragging).Clicked() && !a.widgetDrag.suppressClick {
-					quickAdded = true
-					a.openNewTodo(c.Now())
-				}
-			})
-			if pendingCount == 0 {
-				ui.Box(c).FillWidth().Grow(1).Center().Children(func() {
-					ui.Text(c, "暂无待办").FontSize(12).TextColor(c.Theme().TextMuted)
-				})
-				return
-			}
-			ui.Scroll(c.Key("todo-preview-list")).FillWidth().Grow(1).MinHeight(0).Children(func() {
-				for _, item := range a.todos.items {
-					if item.Done {
-						break
-					}
-					ui.Row(c.Key(item.ID)).FillWidth().Height(todoPreviewRowHeight).Shrink(0).
-						Gap(8).AlignItems(ui.Center).Children(func() {
-						done := item.Done
-						if ui.Checkbox(c.Key("done"), &done, "").Label("完成状态 " + item.Title).Changed() {
-							item.Done = done
-							if ok, nextDue := a.changeTodoAt(item, false, c.Now()); ok && !nextDue.IsZero() {
-								c.Toast("已完成，下次：" + formatTodoNextDue(nextDue, c.Now()))
-							}
-						}
-						ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-							ui.Text(c, item.Title).SingleLine().Ellipsis("…").FontSize(12.5).FontWeight(600).TextColor(c.Theme().Text)
-							if !item.Due.IsZero() {
-								dueColor := c.Theme().TextMuted
-								if item.overdue(c.Now()) {
-									dueColor = colors.problem
-								}
-								ui.Text(c, item.deadlineLabel(c.Now())).SingleLine().Ellipsis("…").FontSize(9.5).FontFeatures("tnum").TextColor(dueColor)
-							}
-						})
-					})
-				}
-			})
-		})
-	}
-	if card.Clicked() && !quickAdded && !a.widgetDrag.suppressClick && !dragging {
-		a.openTodos()
-	}
-}
-
 func (a *island) openTodos() {
 	t := &a.todos
-	a.editingWidgets = false
 	a.clipboard.open, a.clipboard.confirmClear = false, false
 	a.idle.weatherOpen = false
 	if t.loadFailed {

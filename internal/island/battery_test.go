@@ -26,7 +26,7 @@ func TestBatteryRowInOverview(t *testing.T) {
 	view := ui.NewTester(func(c *ui.Context) {
 		ui.Column(c).Fill().Clip().Children(func() {
 			ui.Box(c).Height(panelHeaderHeight).Shrink(0)
-			a.body(c, a.shownFrame)
+			a.stageBody(c, a.shownFrame)
 		})
 	}, panelWidth, int(a.shownFrame.height))
 	for _, label := range []string{"100%", "—", "0%"} {

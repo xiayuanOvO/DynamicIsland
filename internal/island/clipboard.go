@@ -78,14 +78,6 @@ func (h *clipboardComponent) selectedIndex() int {
 	return max(0, slices.IndexFunc(h.entries, func(entry clipboardEntry) bool { return entry.ID == h.selected }))
 }
 
-func (h *clipboardComponent) previewHeight() int {
-	if !h.Recording {
-		return 0
-	}
-	rows := min(len(h.preview), clipboardPreviewRows)
-	return max(todoPreviewMinHeight, todoPreviewHeader+rows*todoPreviewRowHeight+2*todoPreviewPadding)
-}
-
 func (a *island) refreshClipboardPreview() {
 	history := &a.clipboard
 	if history.store == nil {
@@ -93,7 +85,7 @@ func (a *island) refreshClipboardPreview() {
 		history.previewLoaded = false
 		return
 	}
-	entries, _, err := history.store.entryPage("", clipboardEntry{}, clipboardLargePreviewRows)
+	entries, _, err := history.store.entryPage("", clipboardEntry{}, clipboardPreviewRows)
 	if err != nil {
 		log.Printf("read clipboard preview: %v", err)
 		return

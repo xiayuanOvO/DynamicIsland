@@ -18,8 +18,8 @@ const (
 	panelBodyBottomPadding = 0
 	panelWidth             = 548
 	windowRadius           = 24
-	hotkey            = "CmdOrCtrl+Alt+Space"
-	recordHotkey      = "Alt+Shift+R"
+	hotkey                 = "CmdOrCtrl+Alt+Space"
+	recordHotkey           = "Alt+Shift+R"
 )
 
 // Background checks run on the UI thread without scheduling a paint.
@@ -95,8 +95,6 @@ type island struct {
 	recording          screenRecordComponent
 	timer              timerComponent
 	audioOut           audioOutputComponent
-	widgetDrag         widgetDragState
-	editingWidgets     bool
 	activeStage        panelWidgetID
 	settings           appSettings
 	updates            appUpdates
@@ -271,29 +269,6 @@ func (a *island) createTray() {
 	a.tray.OnClick(a.toggle)
 }
 
-func (a *island) toolsPreviewHeight() int {
-	height := a.todos.previewHeight()
-	if a.clipboard.Recording {
-		height = max(height, a.clipboard.previewHeight())
-	}
-	return height
-}
-
-func (a *island) overviewFooterHeight() int {
-	h := panelFooterHeight
-	if a.panelWidgetLayout().height > 0 {
-		h += panelFooterGap
-	}
-	if a.editingWidgets && len(a.hiddenWidgets()) > 0 {
-		h += widgetAddBarHeight + panelFooterGap
-	}
-	return h
-}
-
-func (a *island) overviewHeight() int {
-	return a.stageOverviewHeight()
-}
-
 func (a *island) panelHeight() int {
 	if a.todos.open {
 		return panelHeaderHeight + panelBodyBottomPadding + a.todos.detailHeight()
@@ -304,7 +279,7 @@ func (a *island) panelHeight() int {
 	if a.idle.weatherOpen {
 		return panelHeaderHeight + panelBodyBottomPadding + weatherDetailHeight
 	}
-	return a.overviewHeight()
+	return a.stageOverviewHeight()
 }
 
 func (a *island) setExpanded(expanded bool) {
@@ -314,8 +289,6 @@ func (a *island) setExpanded(expanded bool) {
 	a.expanded = expanded
 	if !expanded {
 		a.activeStage = ""
-		a.widgetDrag.cancel(a)
-		a.editingWidgets = false
 		a.todos.open = false
 		a.todos.draft, a.todos.leaving = nil, nil
 		a.clipboard.open, a.clipboard.confirmClear = false, false
@@ -432,7 +405,7 @@ func (a *island) applyWindowFrame(frame islandFrame, animated bool) {
 			if a.dock.side.isTop() {
 				width += 2 * notchEar
 			}
-			nativeBounds = a.windowBounds(max(width, bounds.Width), max(a.overviewHeight(), bounds.Height))
+			nativeBounds = a.windowBounds(max(width, bounds.Width), max(a.stageOverviewHeight(), bounds.Height))
 			a.canvas.bounds = nativeBounds
 			region = a.canvas.contentRect(bounds)
 		}

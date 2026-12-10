@@ -56,6 +56,15 @@ const (
 var waveFrameRates = []int{24, 30, 60, 90, 240, 0}
 var waveFrameRateLabels = []string{"24 FPS", "30 FPS", "60 FPS", "90 FPS", "240 FPS", "无上限"}
 
+// legacyPanelWidget preserves the old layout in settings for older versions.
+type legacyPanelWidget struct {
+	ID     string `json:"id"`
+	Size   string `json:"size,omitempty"`
+	Hidden bool   `json:"hidden,omitempty"`
+}
+
+type legacyPanelSettings [5]legacyPanelWidget
+
 type appSettings struct {
 	Theme                int                 `json:"theme,omitempty"`
 	Mode                 int                 `json:"waveColorMode"`
@@ -77,7 +86,7 @@ type appSettings struct {
 	WeatherCity          weatherCity         `json:"weatherCity,omitzero"`
 	WeatherSource        int                 `json:"weatherSource,omitempty"`
 	IdleItems            idleItemSettings    `json:"idleItems,omitzero"`
-	PanelWidgets         panelWidgetSettings `json:"panelWidgets,omitzero"`
+	LegacyPanelWidgets   legacyPanelSettings `json:"panelWidgets,omitzero"`
 	MediaCardStyle       int                 `json:"mediaCardStyle,omitempty"`
 	CompactMediaStyle    int                 `json:"compactMediaStyle,omitempty"`
 	HideInFullscreen     bool                `json:"hideInFullscreen"`
@@ -197,7 +206,6 @@ func loadSettings(path string) (appSettings, error) {
 		settings.WeatherSource = weatherSourceOpenMeteo
 	}
 	settings.IdleItems = settings.IdleItems.normalized()
-	settings.PanelWidgets = settings.PanelWidgets.normalized()
 	if settings.MediaCardStyle != mediaCardLargeCover {
 		settings.MediaCardStyle = mediaCardDefault
 	}

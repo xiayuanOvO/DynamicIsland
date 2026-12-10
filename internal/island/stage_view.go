@@ -1,17 +1,27 @@
 package island
 
 import (
+	"dynamicisland/internal/battery"
 	"fmt"
-	"math"
-	"strings"
 	"time"
 
-	"dynamicisland/internal/battery"
-	"dynamicisland/internal/nowplaying"
 	"github.com/egoist/mygo/ui"
 )
 
+type panelWidgetID string
+
 const (
+	widgetMedia     panelWidgetID = "media"
+	widgetTodo      panelWidgetID = "todo"
+	widgetClipboard panelWidgetID = "clipboard"
+	widgetTimer     panelWidgetID = "timer"
+)
+
+const (
+	panelCardPreviewEnd = 0.45
+	panelCardDetailEnd  = 0.9
+	panelCardInputStart = 0.85
+
 	stageMainHeight   = 156
 	stageFooterHeight = 34
 	stageRightWidth   = 204
@@ -207,544 +217,6 @@ func (a *island) stageBody(c *ui.Context, frame islandFrame) bool {
 	return showWave
 }
 
-func (a *island) stageMediaPanel(c *ui.Context, visible bool) bool {
-	m := &a.media
-	s := a.settings
-	track := m.track
-	source := track.Source
-	var control func(nowplaying.Action, float64)
-	var onOpen func()
-	if !a.widgetDrag.active() && !a.widgetDrag.suppressClick && !a.editingWidgets {
-		control = func(action nowplaying.Action, position float64) {
-			a.requestMedia(nowplaying.Command{Action: action, Source: source, Position: position})
-		}
-		if strings.TrimSpace(source) != "" {
-			onOpen = a.openMediaSource
-		}
-	}
-
-	position, duration := m.playbackProgress(c, visible && control != nil && a.expanded)
-	fraction := float32(0)
-	if duration > 0 {
-		fraction = float32(position / duration)
-	}
-	effect := s.WaveEffect
-	vinyl := s.CoverStyle == coverStyleVinyl
-
-	var bass float32
-	if effect == waveEffectPeak && track.Playing && !c.Preferences().ReduceMotion {
-		n := min(8, len(m.wave))
-		for i := range n {
-			bass += m.wave[i]
-		}
-		if n > 0 {
-			bass = min(1, bass/float32(n)*1.5)
-		}
-	}
-	if effect == waveEffectPeak {
-		m.updateWavePeaks(c, s.waveFrameInterval())
-	}
-	glowColor := s.waveColor(m.artworkColor, c.Theme().Dark)
-
-	panel := ui.Column(c.Key("media")).Fill().Padding(6, 4, 4).Justify(ui.SpaceBetween).Label("媒体卡片")
-	panel.Children(func() {
-		ui.Row(c.Key("track")).FillWidth().Height(76).Shrink(0).Gap(12).AlignItems(ui.Center).Children(func() {
-			renderCover := func() ui.Element {
-				if vinyl {
-					return a.stageVinylDisc(c, 74, track.Playing, onOpen)
-				}
-				return m.coverButton(c.Key("cover"), 70, onOpen)
-			}
-			if effect == waveEffectPeak {
-				coverWrap := ui.Box(c.Key("beat-cover-wrap")).Size(76, 76).Shrink(0).Center()
-				if bass > 0.02 {
-					haloAlpha := 0.16 + 0.34*bass
-					haloRad := 36 + 14*bass
-					coverWrap.Draw(func(p *ui.Painter, r ui.Rect) {
-						p.FillRadialGradient(r, ui.RadialGradient{
-							Center: ui.Point{X: 0.5, Y: 0.5},
-							Radius: haloRad,
-							Stops: []ui.GradientStop{
-								{Color: glowColor.Alpha(haloAlpha), At: 0},
-								{Color: ui.Transparent, At: 1},
-							},
-						}, 0)
-					})
-				}
-				coverWrap.Children(func() {
-					cover := renderCover()
-					if bass > 0.02 {
-						scale := 1 + 0.035*bass
-						cover.Scale(scale, scale)
-					}
-				})
-			} else {
-				renderCover()
-			}
-			ui.Column(c.Key("metadata")).Grow(1).MinWidth(0).Height(72).Justify(ui.SpaceBetween).Clip().Children(func() {
-				ui.Row(c.Key("title-row")).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-						ui.Text(c, track.Title).FillWidth().SingleLine().Ellipsis("…").
-							FontSize(14.5).FontWeight(700).TextColor(c.Theme().Text)
-						if track.Artist != "" {
-							ui.Text(c, track.Artist).FillWidth().SingleLine().Ellipsis("…").
-								FontSize(11.5).TextColor(c.Theme().TextMuted)
-						}
-					})
-					if visible && control != nil {
-						a.fullscreenButton(c)
-					}
-				})
-				ui.Box(c.Key("controls")).FillWidth().Height(32).Shrink(0).Children(func() {
-					volExpand := a.mediaVolumeExpandProgress(c, control != nil)
-					playOpacity := max(0, min(1, 1-volExpand*1.35))
-					ui.Row(c.Key("controls-row")).Fill().Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Row(c.Key("playback-controls")).Height(32).Gap(8).AlignItems(ui.Center).
-							Opacity(playOpacity).IgnoreInput(volExpand > 0.15).Children(func() {
-							if iconButton(c.Key("previous"), previousIcon, "上一首").Size(26, 26).Radius(13).
-								Disabled(!track.Previous || m.action != "").Clicked() && control != nil {
-								control(nowplaying.Previous, 0)
-							}
-							playBtn := mediaPlayButton(c, track.Playing, 30).
-								Disabled(!track.Toggle || m.action != "")
-							if bass > 0.02 {
-								playScale := 1 + 0.05*bass
-								playBtn.Scale(playScale, playScale)
-							}
-							if playBtn.Clicked() && control != nil {
-								control(nowplaying.Toggle, 0)
-							}
-							if iconButton(c.Key("next"), nextIcon, "下一首").Size(26, 26).Radius(13).
-								Disabled(!track.Next || m.action != "").Clicked() && control != nil {
-								control(nowplaying.Next, 0)
-							}
-						})
-						ui.Box(c).Grow(1)
-						a.mediaAudioOutputButton(c, control != nil)
-					})
-					a.mediaVolumeInline(c, control != nil, glowColor, volExpand)
-				})
-			})
-		})
-
-		ui.Column(c.Key("progress")).FillWidth().Gap(2).Children(func() {
-			var wave ui.Element
-			if control != nil && track.CanSeek() {
-				if !m.scrubbing {
-					m.scrub = position
-				}
-				wave = ui.SliderBase(c.Key("seek"), &m.scrub, 0, track.Duration).
-					Cursor(ui.CursorPointer).Label("播放进度").Disabled(m.action != "" || !a.expanded)
-				changed := wave.Changed()
-				button, pressed := wave.PressedButton()
-				held := pressed && button == 0
-				if m.scrubbing || changed {
-					position = m.scrub
-					if !held {
-						control(nowplaying.Seek, position)
-					}
-					m.scrubbing = held
-				}
-			} else {
-				wave = ui.Box(c.Key("waveform"))
-				m.scrubbing = false
-			}
-			waveH := float32(26)
-			if effect == waveEffectPeak {
-				waveH = 30
-			} else if effect == waveEffectFluid {
-				waveH = 32
-			}
-			phase := float64(c.Now().UnixNano()) / 1e9
-			if !track.Playing || c.Preferences().ReduceMotion {
-				phase = 0
-			} else if effect == waveEffectFluid && visible {
-				scheduleWaveFrame(c, s.waveFrameInterval())
-			}
-			wave.FillWidth().Height(waveH).Shrink(0).Draw(func(p *ui.Painter, r ui.Rect) {
-				color := s.waveColor(m.artworkColor, c.Theme().Dark)
-				switch effect {
-				case waveEffectPeak:
-					paintPeakSpectrum(p, r, m.wave[:], m.wavePeaks[:], fraction, color)
-				case waveEffectFluid:
-					paintFluidAuroraWave(p, r, m.wave[:], fraction, phase, color)
-				default:
-					paintMediaBars(p, r, m.wave[:], 1, fraction, color)
-				}
-			})
-			ui.Row(c.Key("times")).FillWidth().Height(14).Shrink(0).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, mediaTime(position)).FontSize(10).FontFeatures("tnum").TextColor(c.Theme().TextMuted)
-				ui.Box(c).Grow(1)
-				if duration > 0 {
-					ui.Text(c, mediaTime(duration)).FontSize(10).FontFeatures("tnum").TextColor(c.Theme().TextMuted)
-				}
-			})
-		})
-	})
-	return visible
-}
-
-func paintVinylSurface(p *ui.Painter, r ui.Rect) {
-	drawVinylSurface(p, r, false)
-}
-
-func drawVinylSurface(p *ui.Painter, r ui.Rect, nativeRings bool) {
-	cx, cy := r.X+r.W/2, r.Y+r.H/2
-	outerR := r.W / 2
-	p.FillRadialGradient(r, ui.RadialGradient{
-		Center: ui.Point{X: 0.35, Y: 0.28},
-		Radius: outerR * 1.1,
-		Stops: []ui.GradientStop{
-			{Color: ui.Hex("#2b2d36"), At: 0},
-			{Color: ui.Hex("#14151a"), At: 0.55},
-			{Color: ui.Hex("#0a0b0e"), At: 1},
-		},
-	}, outerR)
-	ring := func(radius, width, alpha float32) {
-		// Large path masks compete with glyphs in MyGo's atlas. A round
-		// border is a single GPU primitive, stroked inside its outer edge.
-		if nativeRings {
-			stroke := max(1, float32(math.Round(float64(width*p.Scale())))) / p.Scale()
-			r := radius + stroke/2
-			p.Stroke(ui.Rect{X: cx-r, Y: cy-r, W: 2*r, H: 2*r}, white.Alpha(alpha*width/stroke), r, stroke)
-			return
-		}
-		var path ui.Path
-		path.Circle(cx, cy, radius)
-		p.StrokePath(&path, width, white.Alpha(alpha))
-	}
-	for _, frac := range []float32{0.94, 0.85, 0.76} {
-		ring(outerR*frac, 0.75, 0.085)
-	}
-	ring(outerR-0.5, 1, 0.18)
-}
-
-func paintVinylPreview(c *ui.Context, m *islandMedia, size float32) {
-	disc := ui.Box(c.Key("cover")).Size(size, size).Shrink(0).Radius(size / 2).Clip().Center().Label("专辑封面")
-	disc.Draw(paintVinylSurface)
-	disc.Children(func() {
-		artSize := size * 0.64
-		art := ui.Box(c.Key("vinyl-art")).Size(artSize, artSize).Radius(artSize / 2).Clip().Center().IgnoreInput(true)
-		m.populateCover(c, art, artSize)
-		ui.Box(c.Key("vinyl-spindle")).Absolute().
-			Left((size-11)/2).Top((size-11)/2).Size(11, 11).Radius(5.5).Center().
-			Background(ui.Hex("#121318").Alpha(0.92)).Border(1.25, white.Alpha(0.55)).IgnoreInput(true).Children(func() {
-			ui.Box(c).Size(4, 4).Radius(2).Background(white.Alpha(0.25))
-		})
-	})
-}
-
-func (a *island) stageVinylDisc(c *ui.Context, size float32, playing bool, onOpen func()) ui.Element {
-	m := &a.media
-	now := c.Now()
-	if !c.Preferences().ReduceMotion && a.expanded {
-		dt := float32(now.Sub(m.vinylFrameAt).Seconds())
-		if m.vinylFrameAt.IsZero() || dt <= 0 || dt > 0.1 {
-			dt = 1.0 / 60.0
-		}
-		targetSpeed := float32(0)
-		if playing {
-			targetSpeed = 30
-		}
-		m.vinylSpeed += (targetSpeed - m.vinylSpeed) * min(1, 4.5*dt)
-		if !playing && math.Abs(float64(m.vinylSpeed)) < 0.15 {
-			m.vinylSpeed = 0
-		}
-		m.vinylAngle = float32(math.Mod(float64(m.vinylAngle+m.vinylSpeed*dt), 360))
-		m.vinylFrameAt = now
-		if m.vinylSpeed > 0.15 || playing {
-			c.AnimationFrame()
-		}
-	} else {
-		m.vinylFrameAt = time.Time{}
-	}
-
-	disc := ui.ButtonBase(c.Key("cover")).Size(size, size).Shrink(0).Radius(size / 2).Clip().Center().Label("专辑封面")
-	if onOpen != nil {
-		disc.Cursor(ui.CursorPointer)
-		if disc.Hovered() {
-			disc.Scale(1.04, 1.04)
-		}
-	}
-	disc.Draw(paintVinylSurface)
-	disc.Children(func() {
-		artSize := size * 0.64
-		spinner := ui.Box(c.Key("vinyl-spin")).Size(artSize, artSize).Radius(artSize / 2).Clip().Center().
-			Rotate(m.vinylAngle).IgnoreInput(true)
-		m.populateCover(c, spinner, artSize)
-		ui.Box(c.Key("vinyl-spindle")).Absolute().
-			Left((size-12)/2).Top((size-12)/2).Size(12, 12).Radius(6).Center().
-			Background(ui.Hex("#121318").Alpha(0.92)).Border(1.25, white.Alpha(0.55)).IgnoreInput(true).Children(func() {
-			ui.Box(c).Size(4, 4).Radius(2).Background(white.Alpha(0.25))
-		})
-	})
-	if onOpen != nil && disc.Clicked() {
-		onOpen()
-	}
-	return disc
-}
-
-func paintPeakSpectrum(p *ui.Painter, r ui.Rect, levels, peaks []float32, fraction float32, color ui.Color) {
-	defer measurePerformance().finish("绘制/峰值频谱")
-	n := len(levels)
-	if n == 0 || r.W <= 0 || r.H <= 0 {
-		return
-	}
-	step := r.W / float32(n)
-	barW := max(1.5, step-2)
-	remaining := p.Theme().Text.Alpha(0.16)
-	baseY := r.Y + r.H - 2
-	maxBarH := r.H - 6
-
-	for i := range n {
-		x := r.X + float32(i)*step + (step-barW)/2
-		played := (float32(i)+0.5)/float32(n) <= fraction
-		h := 3 + maxBarH*min(1, max(0, levels[i]))
-		rect := ui.Rect{X: x, Y: baseY - h, W: barW, H: h}
-		if played {
-			p.FillGradient(rect, ui.LinearGradient{
-				Angle: 0,
-				Stops: []ui.GradientStop{
-					{Color: color.Alpha(0.45), At: 0},
-					{Color: color.Alpha(0.95), At: 0.72},
-					{Color: white.Alpha(0.92), At: 1},
-				},
-			}, barW/2)
-		} else {
-			p.Fill(rect, remaining, barW/2)
-		}
-		if i < len(peaks) && peaks[i] > 0.04 {
-			peakH := 3 + maxBarH*min(1, max(0, peaks[i]))
-			dotY := max(r.Y, baseY-peakH-3)
-			dotColor := p.Theme().Text.Alpha(0.32)
-			if played {
-				dotColor = color.Alpha(0.95)
-			}
-			p.Fill(ui.Rect{X: x, Y: dotY, W: barW, H: 2}, dotColor, 1)
-		}
-	}
-
-	if fraction > 0 && fraction < 1 {
-		px := r.X + r.W*fraction
-		p.Fill(ui.Rect{X: px - 3, Y: r.Y + 2, W: 6, H: r.H - 4}, color.Alpha(0.28), 3)
-		p.Fill(ui.Rect{X: px - 1, Y: r.Y + 1, W: 2, H: r.H - 2}, white.Alpha(0.92), 1)
-	}
-}
-
-func (m *islandMedia) updateWavePeaks(c *ui.Context, interval time.Duration) {
-	now := c.Now()
-	elapsed := now.Sub(m.peakFrameAt)
-	if !m.peakFrameAt.IsZero() && elapsed < interval {
-		if m.wavePeaks != m.wave {
-			c.After(interval - elapsed)
-		}
-		return
-	}
-	if m.peakFrameAt.IsZero() || elapsed > 100*time.Millisecond {
-		elapsed = time.Second / 60
-	}
-	dt := float32(elapsed.Seconds())
-	m.peakFrameAt = now
-	for i := range m.wave {
-		if m.wave[i] >= m.wavePeaks[i] {
-			m.wavePeaks[i] = m.wave[i]
-		} else {
-			m.wavePeaks[i] = max(m.wave[i], m.wavePeaks[i]-0.58*dt)
-		}
-	}
-	if m.wavePeaks != m.wave {
-		scheduleWaveFrame(c, interval)
-	}
-}
-
-func paintCompactBlurredPeakSpectrum(p *ui.Painter, r ui.Rect, levels, peaks []float32, fraction float32, color ui.Color) {
-	defer measurePerformance().finish("绘制/歌词律动")
-	const bandsPerBar = 2
-	n := len(levels) / bandsPerBar
-	if n == 0 || r.W <= 0 || r.H <= 0 {
-		return
-	}
-	dark := p.Theme().Dark
-	step := r.W / float32(n)
-	barW := max(2.0, step-2.2)
-	baseY := r.Y + r.H - 1
-	maxBarH := r.H - 5
-
-	playedAlphaScale := float32(0.30)
-	unplayedAlphaScale := float32(0.14)
-	glowAlphaScale := float32(0.24)
-	if dark {
-		playedAlphaScale = 0.36
-		unplayedAlphaScale = 0.16
-		glowAlphaScale = 0.30
-	}
-
-	for i := range n {
-		var level, peak float32
-		baseIdx := i * bandsPerBar
-		for j := range bandsPerBar {
-			if baseIdx+j < len(levels) && levels[baseIdx+j] > level {
-				level = levels[baseIdx+j]
-			}
-			if baseIdx+j < len(peaks) && peaks[baseIdx+j] > peak {
-				peak = peaks[baseIdx+j]
-			}
-		}
-
-		// Fade smoothly in from the left so the spectrum settles naturally in the bottom-right corner.
-		pos := (float32(i) + 0.5) / float32(n)
-		edgeFade := float32(1)
-		if pos < 0.38 {
-			t := pos / 0.38
-			edgeFade = 0.14 + 0.86*t*t
-		} else if pos > 0.90 {
-			t := (1 - pos) / 0.10
-			edgeFade = 0.65 + 0.35*t
-		}
-
-		x := r.X + float32(i)*step + (step-barW)/2
-		played := fraction <= 0 || pos <= fraction
-		h := 2.5 + maxBarH*min(1, max(0, level))
-		rect := ui.Rect{X: x, Y: baseY - h, W: barW, H: h}
-
-		if played {
-			p.Shadow(rect, barW/2, 0, 0, 6.5, 0.8, color.Alpha(glowAlphaScale*edgeFade))
-			p.FillGradient(rect, ui.LinearGradient{
-				Angle: 0,
-				Stops: []ui.GradientStop{
-					{Color: color.Alpha(playedAlphaScale * 0.45 * edgeFade), At: 0},
-					{Color: color.Alpha(playedAlphaScale * edgeFade), At: 0.72},
-					{Color: white.Alpha(playedAlphaScale * 0.95 * edgeFade), At: 1},
-				},
-			}, barW/2)
-		} else {
-			muted := p.Theme().Text.Alpha(unplayedAlphaScale * edgeFade)
-			p.Shadow(rect, barW/2, 0, 0, 5.0, 0.4, p.Theme().Text.Alpha(unplayedAlphaScale*0.75*edgeFade))
-			p.Fill(rect, muted, barW/2)
-		}
-
-		if peak > 0.04 {
-			peakH := 2.5 + maxBarH*min(1, max(0, peak))
-			dotY := max(r.Y+1, baseY-peakH-2.5)
-			dotRect := ui.Rect{X: x, Y: dotY, W: barW, H: 1.8}
-			dotColor := p.Theme().Text.Alpha(unplayedAlphaScale * 1.45 * edgeFade)
-			if played {
-				dotColor = color.Alpha(playedAlphaScale * 1.15 * edgeFade)
-			}
-			p.Shadow(dotRect, 0.9, 0, 0, 4.0, 0.4, dotColor.Alpha(0.75*float32(dotColor.A)/255))
-			p.Fill(dotRect, dotColor, 0.9)
-		}
-	}
-
-	if fraction > 0.06 && fraction < 0.96 {
-		px := r.X + r.W*fraction
-		edgeFade := float32(1)
-		if fraction < 0.38 {
-			t := fraction / 0.38
-			edgeFade = 0.25 + 0.75*t*t
-		}
-		cursor := ui.Rect{X: px - 0.75, Y: r.Y + 2, W: 1.5, H: r.H - 3}
-		p.Shadow(cursor, 0.75, 0, 0, 5.5, 0.8, color.Alpha(glowAlphaScale*1.1*edgeFade))
-		p.Fill(cursor, white.Alpha(0.45*edgeFade), 0.75)
-	}
-}
-
-func paintFluidAuroraWave(p *ui.Painter, r ui.Rect, levels []float32, fraction float32, phase float64, color ui.Color) {
-	defer measurePerformance().finish("绘制/流体频谱")
-	if r.W <= 0 || r.H <= 0 {
-		return
-	}
-	midY := r.Y + r.H/2
-	maxAmp := r.H * 0.44
-	const samples = 44
-
-	sampleEnergy := func(u float64, offset int) float64 {
-		if len(levels) == 0 {
-			return 0.12
-		}
-		idx := int(u*float64(len(levels)-1)) + offset
-		if idx < 0 {
-			idx = 0
-		}
-		if idx >= len(levels) {
-			idx = len(levels) - 1
-		}
-		return float64(levels[idx])
-	}
-
-	buildRibbon := func(freq, speed, phaseShift, ampScale float64, bandOffset int) (stroke, fill ui.Path) {
-		pts := make([]ui.Point, samples+1)
-		for i := range samples + 1 {
-			u := float64(i) / float64(samples)
-			env := math.Sin(math.Pi * u)
-			energy := 0.14 + 0.86*sampleEnergy(u, bandOffset)
-			y := float64(midY) + math.Sin(u*math.Pi*freq-phase*speed+phaseShift)*float64(maxAmp)*ampScale*env*energy
-			pts[i] = ui.Point{X: r.X + float32(u)*r.W, Y: float32(y)}
-		}
-		stroke.MoveTo(pts[0].X, pts[0].Y)
-		fill.MoveTo(pts[0].X, midY)
-		fill.LineTo(pts[0].X, pts[0].Y)
-		for i := 1; i < len(pts); i++ {
-			mx := (pts[i-1].X + pts[i].X) / 2
-			my := (pts[i-1].Y + pts[i].Y) / 2
-			stroke.QuadTo(pts[i-1].X, pts[i-1].Y, mx, my)
-			fill.QuadTo(pts[i-1].X, pts[i-1].Y, mx, my)
-		}
-		last := pts[len(pts)-1]
-		stroke.LineTo(last.X, last.Y)
-		fill.LineTo(last.X, last.Y)
-		fill.LineTo(last.X, midY)
-		fill.Close()
-		return stroke, fill
-	}
-
-	p.Fill(ui.Rect{X: r.X, Y: midY - 0.5, W: r.W, H: 1}, p.Theme().Text.Alpha(0.10), 0.5)
-
-	backStroke, backFill := buildRibbon(4.5, 2.4, 1.3, 0.82, 4)
-	frontStroke, frontFill := buildRibbon(6.0, 3.6, 0.0, 1.0, 0)
-
-	p.FillPath(&backFill, p.Theme().Text.Alpha(0.06))
-	p.StrokePath(&backStroke, 1.1, p.Theme().Text.Alpha(0.18))
-	p.FillPath(&frontFill, p.Theme().Text.Alpha(0.09))
-	p.StrokePath(&frontStroke, 1.5, p.Theme().Text.Alpha(0.28))
-
-	playedW := r.W * min(1, max(0, fraction))
-	if playedW > 0.5 {
-		p.Clip(ui.Rect{X: r.X, Y: r.Y, W: playedW, H: r.H}, 0, func() {
-			p.FillPathGradient(&backFill, ui.LinearGradient{
-				Angle: 180,
-				Stops: []ui.GradientStop{
-					{Color: color.Alpha(0.32), At: 0},
-					{Color: color.Alpha(0.06), At: 1},
-				},
-			})
-			p.StrokePath(&backStroke, 1.25, color.Alpha(0.55))
-
-			p.FillPathGradient(&frontFill, ui.LinearGradient{
-				Angle: 180,
-				Stops: []ui.GradientStop{
-					{Color: color.Alpha(0.48), At: 0},
-					{Color: color.Alpha(0.10), At: 1},
-				},
-			})
-			p.StrokePathGradient(&frontStroke, 1.85, ui.LinearGradient{
-				Angle: 90,
-				Stops: []ui.GradientStop{
-					{Color: color.Alpha(0.85), At: 0},
-					{Color: white.Alpha(0.92), At: 0.78},
-					{Color: color, At: 1},
-				},
-			})
-		})
-	}
-
-	if fraction > 0 && fraction < 1 {
-		px := r.X + playedW
-		p.Fill(ui.Rect{X: px - 4, Y: midY - 4, W: 8, H: 8}, color.Alpha(0.35), 4)
-		p.Fill(ui.Rect{X: px - 2, Y: midY - 2, W: 4, H: 4}, white.Alpha(0.95), 2)
-	}
-}
-
 func (a *island) stageTodoPanel(c *ui.Context) {
 	colors := colorsFor(c.Theme().Dark)
 	card := ui.ButtonBase(c.Key("todo-card")).Column().Fill().Padding(6, 6, 4).Gap(6).
@@ -849,10 +321,7 @@ func (a *island) stageClipboardPanel(c *ui.Context) {
 			return
 		}
 		ui.Scroll(c.Key("clipboard-preview-list")).FillWidth().Grow(1).MinHeight(0).Children(func() {
-			for i, entry := range history.preview {
-				if i >= clipboardPreviewRows {
-					break
-				}
+			for _, entry := range history.preview {
 				text := entry.Preview
 				if entry.Width != 0 && text == "" {
 					text = "图片"
@@ -980,7 +449,7 @@ func stageRightBatteryGauge(c *ui.Context, reading battery.Reading) {
 	item.Children(func() {
 		ui.Box(c).Size(ringSize, ringSize).Shrink(0).Center().AccessHidden(true).
 			Draw(func(p *ui.Painter, r ui.Rect) {
-				drawBatteryRing(p, r, radius, stroke, reading.Percent, known, color, text, false)
+				drawBatteryRing(p, r, radius, stroke, reading.Percent, color, text)
 			}).Children(func() {
 			ui.Icon(c, batteryDeviceIcon(reading)).Size(iconSize, iconSize).TextColor(text).IgnoreInput(true)
 			if reading.Charging {
@@ -1011,46 +480,46 @@ func (a *island) stageIconRail(c *ui.Context) {
 
 	ui.Row(c.Key("overview-footer")).Fill().Justify(ui.Center).AlignItems(ui.Center).Gap(8).
 		Children(func() {
-		for _, item := range stages {
-			if !a.stageAvailable(item.id) {
-				continue
-			}
-			isActive := active == item.id
-			btn := ui.ButtonBase(c.Key("stage-icon-"+string(item.id))).Size(34, 24).Shrink(0).
-				Radius(7).Center().Cursor(ui.CursorPointer).Label(item.label)
-			if isActive {
-				btn.Background(c.Theme().Accent.Alpha(0.14)).TextColor(c.Theme().Accent)
-			} else {
-				btn.TextColor(c.Theme().TextMuted)
-				if btn.Hovered() {
-					btn.Background(colors.cardHover).TextColor(c.Theme().Text)
+			for _, item := range stages {
+				if !a.stageAvailable(item.id) {
+					continue
+				}
+				isActive := active == item.id
+				btn := ui.ButtonBase(c.Key("stage-icon-"+string(item.id))).Size(34, 24).Shrink(0).
+					Radius(7).Center().Cursor(ui.CursorPointer).Label(item.label)
+				if isActive {
+					btn.Background(c.Theme().Accent.Alpha(0.14)).TextColor(c.Theme().Accent)
+				} else {
+					btn.TextColor(c.Theme().TextMuted)
+					if btn.Hovered() {
+						btn.Background(colors.cardHover).TextColor(c.Theme().Text)
+					}
+				}
+				btn.Children(func() {
+					ui.Icon(c, item.icon).Size(14, 14)
+					if item.id == widgetTimer && a.timer.active() && !isActive {
+						ui.Box(c.Key("stage-timer-dot")).Absolute().Top(4).Right(5).Size(5, 5).Radius(2.5).
+							Background(c.Theme().Accent).IgnoreInput(true)
+					}
+				})
+				if btn.Clicked() {
+					a.activeStage = item.id
+					a.extendHoverGrace()
 				}
 			}
-			btn.Children(func() {
-				ui.Icon(c, item.icon).Size(14, 14)
-				if item.id == widgetTimer && a.timer.active() && !isActive {
-					ui.Box(c.Key("stage-timer-dot")).Absolute().Top(4).Right(5).Size(5, 5).Radius(2.5).
-						Background(c.Theme().Accent).IgnoreInput(true)
-				}
+
+			ui.Box(c).Size(1, 12).Shrink(0).Margin(0, 2).Background(colors.hairline)
+
+			settingsBtn := ui.ButtonBase(c.Key("open-settings")).Size(28, 24).Shrink(0).
+				Radius(7).Center().TextColor(c.Theme().TextMuted).Cursor(ui.CursorPointer).Label("设置")
+			if settingsBtn.Hovered() {
+				settingsBtn.Background(colors.cardHover).TextColor(c.Theme().Text)
+			}
+			settingsBtn.Children(func() {
+				ui.Icon(c, settingsIcon).Size(14, 14)
 			})
-			if btn.Clicked() {
-				a.activeStage = item.id
-				a.extendHoverGrace()
+			if settingsBtn.Clicked() {
+				a.openSettings()
 			}
-		}
-
-		ui.Box(c).Size(1, 12).Shrink(0).Margin(0, 2).Background(colors.hairline)
-
-		settingsBtn := ui.ButtonBase(c.Key("open-settings")).Size(28, 24).Shrink(0).
-			Radius(7).Center().TextColor(c.Theme().TextMuted).Cursor(ui.CursorPointer).Label("设置")
-		if settingsBtn.Hovered() {
-			settingsBtn.Background(colors.cardHover).TextColor(c.Theme().Text)
-		}
-		settingsBtn.Children(func() {
-			ui.Icon(c, settingsIcon).Size(14, 14)
 		})
-		if settingsBtn.Clicked() {
-			a.openSettings()
-		}
-	})
 }

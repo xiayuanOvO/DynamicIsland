@@ -19,20 +19,18 @@ import (
 
 func TestWaveVisibilityFollowsRenderedMedia(t *testing.T) {
 	for _, tc := range []struct {
-		name       string
-		lyrics     bool
-		dock       dockSide
-		expanded   bool
-		size       widgetSize
-		largeCover bool
-		hideMedia  bool
-		detail     bool
-		wantWave   bool
+		name      string
+		lyrics    bool
+		dock      dockSide
+		expanded  bool
+		hideMedia bool
+		detail    bool
+		wantWave  bool
 	}{
 		{name: "wave capsule", wantWave: true},
 		{name: "lyrics capsule", lyrics: true},
 		{name: "lyrics setting with side dock", lyrics: true, dock: dockRight, wantWave: true},
-		{name: "default medium media card", expanded: true, lyrics: true, wantWave: true},
+		{name: "media stage", expanded: true, lyrics: true, wantWave: true},
 		{name: "todo stage hides media wave", expanded: true, hideMedia: true},
 		{name: "todo detail covers media widget", expanded: true, detail: true},
 	} {
@@ -47,15 +45,12 @@ func TestWaveVisibilityFollowsRenderedMedia(t *testing.T) {
 			if tc.lyrics {
 				a.settings.CompactMediaStyle = compactMediaLyric
 			}
-			if tc.largeCover {
-				a.settings.MediaCardStyle = mediaCardLargeCover
-			}
 			frame := a.targetFrame()
 			var showWave bool
 			ui.NewTester(func(c *ui.Context) {
 				showWave = a.header(c, frame.open)
 				if a.expanded {
-					bodyWave := a.body(c, frame)
+					bodyWave := a.stageBody(c, frame)
 					showWave = showWave || bodyWave
 				}
 			}, int(frame.width), int(frame.height))
@@ -258,7 +253,7 @@ func TestArtworkCacheEvictsOldestCover(t *testing.T) {
 	}
 }
 
-func TestMediaCardShowsProgressWithCatalogDuration(t *testing.T) {
+func TestMediaCardPreviewShowsProgressWithCatalogDuration(t *testing.T) {
 	for _, style := range []struct {
 		name string
 		kind int
@@ -273,9 +268,7 @@ func TestMediaCardShowsProgressWithCatalogDuration(t *testing.T) {
 				catalogDuration: 120,
 			}
 			view := ui.NewTester(func(c *ui.Context) {
-				settings.renderMediaCard(c, &media, true, func(action nowplaying.Action, position float64) {
-					t.Errorf("unexpected control: %s at %v", action, position)
-				})
+				settings.renderMediaCardPreview(c, &media)
 			}, 360, settings.cardHeight())
 			media.track.Sampled = view.Now().Add(-30 * time.Second)
 			view.Frame()
@@ -330,46 +323,26 @@ func TestDecodeArtworkDownscalesLargeImage(t *testing.T) {
 	}
 }
 
-func TestMediaCoverClickActivatesSourceApp(t *testing.T) {
-	if missing := mediaIcon.Unsupported(); len(missing) != 0 {
-		t.Fatalf("mediaIcon has unsupported SVG features: %v", missing)
-	}
-	for _, tc := range []struct {
+func TestStageMediaCoverClickActivatesSourceApp(t *testing.T) {
+	for _, cover := range []struct {
 		name  string
-		size  widgetSize
 		style int
 	}{
-		{"small", widgetSizeSmall, 0},
-		{"medium-wave", widgetSizeMedium, 0},
-		{"medium-large-cover", widgetSizeMedium, mediaCardLargeCover},
-		{"large", widgetSizeLarge, 0},
+		{"square", coverStyleSquare},
+		{"vinyl", coverStyleVinyl},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(cover.name, func(t *testing.T) {
+			a := island{expanded: true, settings: appSettings{CoverStyle: cover.style}}
+			a.media.track = nowplaying.Track{Source: "com.apple.Music", Title: "晴天"}
 			called := make(chan string, 1)
-			a := &island{
-				expanded: true,
-				settings: appSettings{MediaCardStyle: tc.style},
-			}
-			a.media.track = nowplaying.Track{
-				Source:   "com.apple.Music",
-				Title:    "晴天",
-				Artist:   "周杰伦",
-				Duration: 269,
-				Playing:  true,
-				Toggle:   true,
-			}
 			a.media.activateSource = func(_ context.Context, source string) error {
 				called <- source
 				return nil
 			}
-			a.shownFrame = a.targetFrame()
-
-			cols, rows := widgetGridSpan(tc.size)
-			w, h := widgetColSpanPx(cols), widgetRowSpanPx(rows)
+			frame := a.targetFrame()
 			view := ui.NewTester(func(c *ui.Context) {
-				a.mediaWidget(c, tc.size, w, h)
-			}, int(w)+20, int(h)+20)
-
+				a.stageBody(c, frame)
+			}, panelWidth, stageMainHeight+stageFooterHeight)
 			if err := view.Click("专辑封面"); err != nil {
 				t.Fatal(err)
 			}
@@ -379,25 +352,10 @@ func TestMediaCoverClickActivatesSourceApp(t *testing.T) {
 					t.Fatalf("activated source = %q, want com.apple.Music", got)
 				}
 			case <-time.After(time.Second):
-				t.Fatal("clicking cover did not activate source app")
+				t.Fatal("clicking the stage cover did not activate the source app")
 			}
 			if a.expanded {
-				t.Fatal("clicking cover should collapse the island")
-			}
-
-			// Edit mode should not trigger source activation on cover click.
-			a.expanded = true
-			a.editingWidgets = true
-			view.Frame()
-			rect, ok := view.Find("专辑封面")
-			if !ok {
-				t.Fatal("missing cover in edit mode")
-			}
-			view.ClickAt(rect.X+rect.W/2, rect.Y+rect.H/2)
-			select {
-			case got := <-called:
-				t.Fatalf("cover click in edit mode should not activate %q", got)
-			case <-time.After(50 * time.Millisecond):
+				t.Fatal("clicking the stage cover should collapse the island")
 			}
 		})
 	}

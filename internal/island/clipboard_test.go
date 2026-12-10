@@ -312,6 +312,25 @@ func sampleClipboardPNG(t *testing.T) []byte {
 	return output.Bytes()
 }
 
+func TestClipboardStageShowsThreeRecentEntries(t *testing.T) {
+	a := newTestClipboard(t, true, "最新一条", "第二条记录", "第三条记录", "第四条不预览")
+	a.expanded = true
+	view := ui.NewTester(func(c *ui.Context) {
+		a.stageBody(c, a.targetFrame())
+	}, panelWidth, a.stageOverviewHeight())
+	if err := view.Click("剪贴板"); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"最新一条", "第二条记录", "第三条记录"} {
+		if !view.HasText(want) {
+			t.Fatalf("clipboard stage missing %q: %v", want, view.Texts())
+		}
+	}
+	if view.HasText("第四条不预览") {
+		t.Fatalf("clipboard stage should only show three records: %v", view.Texts())
+	}
+}
+
 func TestClipboardPanelDeletesAndClearsSavedHistory(t *testing.T) {
 	a := newTestClipboard(t, true, "样本文字 1", "样本文字 2")
 	a.expanded = true
@@ -319,7 +338,7 @@ func TestClipboardPanelDeletesAndClearsSavedHistory(t *testing.T) {
 		t.Fatal(a.clipboard.problem)
 	}
 	view := ui.NewTester(func(c *ui.Context) {
-		a.body(c, a.targetFrame())
+		a.stageBody(c, a.targetFrame())
 		a.shortcuts(c)
 	}, panelWidth, clipboardPanelHeight+20)
 	if err := view.Click("剪贴板"); err != nil {
@@ -382,7 +401,7 @@ func TestClipboardShortcutSelectsWhilePanelExpands(t *testing.T) {
 	frame := a.targetFrame()
 	view := ui.NewTester(func(c *ui.Context) {
 		if a.expanded {
-			a.body(c, frame)
+			a.stageBody(c, frame)
 		}
 		a.shortcuts(c)
 	}, panelWidth, clipboardPanelHeight+20)

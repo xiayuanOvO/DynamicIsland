@@ -10,8 +10,6 @@ import (
 
 var grain = frostGrain()
 
-const widgetCardRadius = 0
-
 func islandCornerRadius(height float32) float32 {
 	return min(windowRadius, height/2)
 }
