@@ -1079,6 +1079,42 @@ func TestPlayerTranslations(t *testing.T) {
 	}
 }
 
+func TestPlayerLyricSeekKeepsFirstWord(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		offset, first, want float64
+		manual              bool
+	}{
+		{"auto delay", -0.64, 83, 83, false},
+		{"manual delay", -0.68, 83, 83, true},
+		{"early first word", -0.64, 82.9, 82.9, false},
+		{"advance", 0.5, 83, 82.5, false},
+		{"large manual correction", -4, 83, 86.2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, a := testPlayer(t)
+			playerVerse(a)
+			song := songForTrack(a.media.track)
+			entry := a.lyrics.cache[song]
+			entry.lines[5].Words = []lyrics.Word{{Text: "远处的", Start: tc.first, End: 83.64}, {Text: "船慢慢离开", Start: 83.64, End: 85}}
+			if tc.manual {
+				a.lyrics.offsets = map[string]float64{lyricOffsetKey(song): tc.offset}
+			} else {
+				entry.autoOffset = tc.offset
+			}
+			a.lyrics.cache[song] = entry
+			a.media.action = nowplaying.Toggle
+			v := ui.NewTesterWith(func(c *ui.Context) { p.view(c, a) }, 1100, 720, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+			if err := v.Click(entry.lines[5].Text); err != nil {
+				t.Fatal(err)
+			}
+			if got := a.media.pending; got.Action != nowplaying.Seek || math.Abs(got.Position-tc.want) > 0.001 || a.lyricOffset(song) != tc.offset {
+				t.Fatalf("seek = %+v, want %.3f with unchanged offset %.3f", got, tc.want, tc.offset)
+			}
+		})
+	}
+}
+
 func TestPlayerLyricSeekingAndWheel(t *testing.T) {
 	p, a := testPlayer(t)
 	playerVerse(a)

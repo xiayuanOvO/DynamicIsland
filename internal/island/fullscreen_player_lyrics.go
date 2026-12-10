@@ -242,7 +242,15 @@ func (p *fullscreenPlayer) scrollingLyrics(c *ui.Context, a *island, l playerLyr
 					scroll.seeking = true
 					scroll.until = c.Now().Add(browseTimeout)
 					c.Invalidate()
-					position := max(0, min(track.Duration, line.At-l.offset))
+					// A display delay can otherwise skip the first syllables.
+					// Limit pre-roll so large manual corrections still reach the verse.
+					start := line.At
+					if len(line.Words) > 0 {
+						start = min(start, line.Words[0].Start)
+					}
+					const maxPreRoll = 0.8
+					seekOffset := l.offset + min(maxPreRoll, max(0, -l.offset))
+					position := max(0, min(track.Duration, start-seekOffset))
 					a.media.scrub = position
 					a.requestMedia(nowplaying.Command{Action: nowplaying.Seek, Source: track.Source, Position: position})
 				}
