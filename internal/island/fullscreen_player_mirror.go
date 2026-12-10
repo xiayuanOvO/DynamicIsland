@@ -1,13 +1,11 @@
 package island
 
 import (
-	"time"
-
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/shader"
 )
 
-var waterMirror = lyricShader("mirror")
+var waterMirror = lyricProgram("mirror", "Phase", "FontSize")
 
 func (p *fullscreenPlayer) mirrorLayout(c *ui.Context, a *island, w, h float32) ui.Point {
 	l := a.playerLyrics(c)
@@ -16,17 +14,15 @@ func (p *fullscreenPlayer) mirrorLayout(c *ui.Context, a *island, w, h float32) 
 	size := min(width*0.078, h*0.083, 100)
 	horizon := min(h*0.50, max(h*0.38, (h-98)*0.59))
 	depth := min(horizon*0.85, size*4.2)
-	phase := float32(0)
-	if !c.Preferences().ReduceMotion {
-		track := a.media.track
-		phase = float32(track.Elapsed(c.Now()))
-		if track.Playing && track.Rate > 0 {
-			c.After(time.Second / 30)
-		}
-	}
+	track, reduce := a.media.track, c.Preferences().ReduceMotion
 	// Mirror the composed layer so wrapping, translations and word highlights stay in sync.
 	lake := ui.Box(c.Key("lake")).Absolute().Left((w-width)/2).Top(horizon-depth).Size(width, depth*2)
-	lake.Effect(waterMirror().Effect(shader.Options{Uniforms: map[string]any{"Phase": phase, "FontSize": size}}))
+	s := waterMirror()
+	v := s.values(lake).Float(s.uniforms["FontSize"], size)
+	lake.Effect(&animatedPlayerEffect{paint: func(p *ui.Painter) shader.Effect {
+		phase := float32(playerPaintPhase(p, track, reduce))
+		return s.Effect(shader.Options{Values: v.Float(s.uniforms["Phase"], phase)})
+	}})
 	lake.Children(func() {
 		ui.Column(c.Key("shore")).Absolute().Bottom(depth + size*0.14).Width(width).AlignItems(ui.Center).Children(func() {
 			if !ok || line.Text == "" {

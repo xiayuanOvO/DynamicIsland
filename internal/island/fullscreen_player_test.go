@@ -179,6 +179,72 @@ func TestPlayerAnimationLifecycle(t *testing.T) {
 	}
 }
 
+func TestPlayerKeepsPreviewWhenOccluded(t *testing.T) {
+	p, a := testPlayer(t)
+	p.layout = playerLayoutIndex("center")
+	now := time.Now()
+	a.media.track.Playing, a.media.track.Rate, a.media.track.Sampled = true, 1, now
+	v := ui.NewTesterWith(func(c *ui.Context) { p.view(c, a) }, 320, 240, ui.TesterOptions{Now: now})
+	background := v.Image().RGBAAt(8, 8)
+	v.SetWindowHidden(true)
+	if got := v.Image().RGBAAt(8, 8); got != background {
+		t.Fatalf("hidden frame lost the player's background: got %v, want %v", got, background)
+	}
+	if !v.HasText(a.media.track.Title) {
+		t.Fatal("hidden frame lost the track title")
+	}
+	clock := p.clock
+	v.Advance(time.Second)
+	if p.clock != clock || p.capture != nil {
+		t.Fatal("hidden player kept animating")
+	}
+	v.SetWindowHidden(false)
+	if p.scene.canvas == nil || !v.HasText(a.media.track.Title) {
+		t.Fatal("player failed to restore the visible frame")
+	}
+}
+
+func TestPlayerBackgroundFocusInvalidation(t *testing.T) {
+	for _, tc := range []struct {
+		effect    string
+		usesFocus bool
+	}{
+		{"artwork", false}, {"mist", false}, {"embers", false}, {"metal", true},
+	} {
+		t.Run(tc.effect, func(t *testing.T) {
+			var scene playerScene
+			frame := playerFrame{effect: playerEffectIndex(tc.effect), center: ui.Point{X: 0.2, Y: 0.4}}
+			v := ui.NewTester(func(c *ui.Context) {
+				ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) { scene.draw(p, r, frame, 1, time.Second) })
+			}, 160, 90)
+			firstPaint, values := scene.rendered, scene.uniforms
+			v.Advance(40 * time.Millisecond)
+			frame.center = ui.Point{X: 0.5, Y: 0.6}
+			v.Frame()
+			if redrew := scene.rendered.After(firstPaint); redrew != tc.usesFocus {
+				t.Fatalf("focus change redrew background: %v, want %v", redrew, tc.usesFocus)
+			}
+			v.Advance(time.Second)
+			v.Frame()
+			if !scene.rendered.Equal(v.Now()) || scene.uniforms != values {
+				t.Fatal("scheduled background update did not reuse its uniform values")
+			}
+		})
+	}
+}
+
+func TestPlayerBackgroundUniformsDoNotAllocate(t *testing.T) {
+	program := playerEffects[playerEffectIndex("artwork")].program()
+	values := program.NewValues()
+	frame := playerFrame{palette: [3]ui.Color{ink, ui.Hex("#cf701f"), white}}
+	if allocs := testing.AllocsPerRun(100, func() {
+		frame.clock += 0.01
+		frame.setUniforms(program, values, 0)
+	}); allocs != 0 {
+		t.Fatalf("background uniforms allocated %g times per frame", allocs)
+	}
+}
+
 func TestPlayerEntry(t *testing.T) {
 	_, a := testPlayer(t)
 	v := ui.NewTester(func(c *ui.Context) { a.stageMediaPanel(c, true) }, 420, 160)
@@ -1040,6 +1106,39 @@ func TestPlayerLayoutMotion(t *testing.T) {
 	}
 }
 
+func TestPlayerLayoutPaintsWithoutRebuilding(t *testing.T) {
+	for _, id := range []string{"orbit", "panorama", "poster", "mirror", "focus"} {
+		t.Run(id, func(t *testing.T) {
+			p, a := testPlayer(t)
+			p.opacity = 0
+			p.layout = playerLayoutIndex(id)
+			song := songForTrack(a.media.track)
+			a.lyrics.cache[song] = lyricCacheEntry{lines: lyrics.Lines{
+				{At: 10, Text: "海风吹过"}, {At: 15.6, Text: "潮起潮落"},
+			}}
+			now := time.Now()
+			a.media.track.Position, a.media.track.Sampled = 15, now
+			a.media.track.Playing, a.media.track.Rate = true, 1
+			builds := 0
+			v := ui.NewTesterWith(func(c *ui.Context) {
+				builds++
+				ui.Box(c).Fill().Background(ink).Children(func() {
+					playerLayouts[p.layout].render(p, c, a, 360, 240)
+				})
+			}, 360, 240, ui.TesterOptions{Now: now})
+			before, initialBuilds := bytes.Clone(v.Image().Pix), builds
+			v.Advance(200 * time.Millisecond)
+			if bytes.Equal(before, v.Image().Pix) || builds != initialBuilds {
+				t.Fatalf("steady playback should animate with no view rebuilds, got %d builds", builds-initialBuilds)
+			}
+			v.Advance(450 * time.Millisecond)
+			if !v.HasText("潮起潮落") {
+				t.Fatal("view did not update at the lyric boundary")
+			}
+		})
+	}
+}
+
 func TestPlayerTranslations(t *testing.T) {
 	for i, layout := range playerLayouts {
 		t.Run(layout.id, func(t *testing.T) {
@@ -1633,6 +1732,50 @@ func TestPlayerFocusTransition(t *testing.T) {
 	v.Frame()
 	if !v.HasText(track.Title) || !v.HasText(track.Artist) {
 		t.Fatal("missing track before first line")
+	}
+}
+
+func TestPlayerFocusTimedLyricsDoNotScheduleUnusedWave(t *testing.T) {
+	p, a := testPlayer(t)
+	p.opacity = 0
+	a.settings.PlayerWordEffect = wordSilk
+	now := time.Now()
+	a.media.track.Position, a.media.track.Sampled = 83, now
+	a.media.track.Playing, a.media.track.Rate = true, 1
+	builds := 0
+	v := ui.NewTesterWith(func(c *ui.Context) {
+		builds++
+		p.focusLayout(c, a, 360, 240)
+	}, 360, 240, ui.TesterOptions{Now: now})
+	initialBuilds := builds
+	v.Advance(time.Second)
+	if v.FramePending() || builds != initialBuilds {
+		t.Fatalf("settled timed lyrics caused %d builds, pending=%v", builds-initialBuilds, v.FramePending())
+	}
+}
+
+func TestPlayerFocusWakesForExitBlur(t *testing.T) {
+	p, a := testPlayer(t)
+	p.opacity = 0
+	now := time.Now()
+	a.media.track.Position, a.media.track.Sampled = 15, now
+	a.media.track.Playing, a.media.track.Rate = true, 1
+	a.lyrics.cache[songForTrack(a.media.track)] = lyricCacheEntry{lines: lyrics.Lines{
+		{At: 10, Text: "海风吹过"}, {At: 16, Text: "潮起潮落"},
+	}}
+	builds := 0
+	v := ui.NewTesterWith(func(c *ui.Context) {
+		builds++
+		p.focusLayout(c, a, 360, 240)
+	}, 360, 240, ui.TesterOptions{Now: now})
+	initialBuilds := builds
+	v.Advance(800 * time.Millisecond)
+	if builds != initialBuilds {
+		t.Fatal("rebuilt before the exit transition")
+	}
+	v.Advance(150 * time.Millisecond)
+	if builds < initialBuilds+3 || !v.HasText("海风吹过") {
+		t.Fatal("exit transition did not animate before the lyric changed")
 	}
 }
 

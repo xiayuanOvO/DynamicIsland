@@ -13,14 +13,44 @@ import (
 //go:embed shaders/*.kage
 var playerSources embed.FS
 
+type playerProgram struct {
+	*shader.Shader
+	uniforms map[string]shader.Uniform
+}
+
+func bindPlayerProgram(s *shader.Shader, names ...string) *playerProgram {
+	p := &playerProgram{Shader: s, uniforms: make(map[string]shader.Uniform, len(names))}
+	for _, name := range names {
+		p.uniforms[name] = s.Uniform(name)
+	}
+	return p
+}
+
+// An element owns its uniform values so multiple words can use the same shader.
+func (s *playerProgram) values(el ui.Element) *shader.Values {
+	return *ui.Local(el, s, s.NewValues)
+}
+
+// The layer stays laid out while its shader follows the paint clock.
+type animatedPlayerEffect struct {
+	margin ui.Point
+	paint  func(*ui.Painter) shader.Effect
+}
+
+func (e *animatedPlayerEffect) EffectMargin() ui.Point { return e.margin }
+
+func (e *animatedPlayerEffect) PaintEffect(p *ui.Painter, box ui.Rect, content *ui.Bitmap, inset ui.Point) {
+	e.paint(p).PaintEffect(p, box, content, inset)
+}
+
 // Each effect supplies scene(position, time, energy, primary, secondary, tertiary).
 type playerEffect struct {
 	id, name string
-	program  func() *shader.Shader
+	program  func() *playerProgram
 }
 
 func newPlayerEffect(id, name string) playerEffect {
-	return playerEffect{id, name, sync.OnceValue(func() *shader.Shader {
+	return playerEffect{id, name, sync.OnceValue(func() *playerProgram {
 		common, err := playerSources.ReadFile("shaders/player.kage")
 		if err != nil {
 			panic(err)
@@ -29,7 +59,8 @@ func newPlayerEffect(id, name string) playerEffect {
 		if err != nil {
 			panic(err)
 		}
-		return shader.MustCompile(string(common) + "\n" + string(scene))
+		s := shader.MustCompile(string(common) + "\n" + string(scene))
+		return bindPlayerProgram(s, "Shade", "Clock", "Focus", "Energy", "Primary", "Secondary", "Tertiary")
 	})}
 }
 
@@ -96,9 +127,17 @@ type playerFrame struct {
 	palette [3]ui.Color
 }
 
+func (f playerFrame) setUniforms(program *playerProgram, values *shader.Values, shade float32) {
+	e, u := f.energy, program.uniforms
+	values.Float(u["Shade"], shade).Float(u["Clock"], f.clock).
+		Vec2(u["Focus"], f.center.X, f.center.Y).Vec4(u["Energy"], e.swell, e.mid, e.high, e.pulse).
+		Color(u["Primary"], f.palette[0]).Color(u["Secondary"], f.palette[1]).Color(u["Tertiary"], f.palette[2])
+}
+
 type playerScene struct {
 	frame              playerFrame
 	canvas, previous   *ui.Canvas
+	uniforms           *shader.Values
 	accelerated        bool
 	switched, rendered time.Time
 	fade               float32
@@ -132,7 +171,7 @@ func (p *fullscreenPlayer) drawBackground(painter *ui.Painter, r ui.Rect, frame 
 	p.lastPaint = now
 	var bars audiolevel.Bars
 	if p.capture != nil {
-		bars, _ = p.capture.Levels(audiolevel.Bars{})
+		bars = p.capture.Snapshot()
 	}
 	if playerLayouts[p.layout].id == "orbit" && playing {
 		p.orbitBars.Update(bars, dt)
@@ -190,11 +229,17 @@ func (p *fullscreenPlayer) drawBackground(painter *ui.Painter, r ui.Rect, frame 
 }
 
 func (s *playerScene) draw(p *ui.Painter, r ui.Rect, frame playerFrame, fade float32, interval time.Duration) {
-	defer measurePerformance().finish("绘制/全屏音乐/" + playerEffects[frame.effect].name)
-	limit := float32(1280)
-	// The diffuse mist has no sharp detail and is upscaled under the full-resolution artwork.
-	if id := playerEffects[frame.effect].id; id == "mist" || id == "embers" {
-		limit = 720
+	effect := playerEffects[frame.effect]
+	limit, shade := float32(1280), float32(1)
+	switch effect.id {
+	case "artwork":
+		limit, shade = 640, 0
+	case "mist", "embers":
+		limit, shade = 720, 0
+	}
+	if shade == 0 {
+		// These scenes use window coordinates. Layout movement leaves their pixels unchanged.
+		frame.center = ui.Point{X: 0.5, Y: 0.5}
 	}
 	s.accelerated = p.Accelerated()
 	if !s.accelerated {
@@ -218,22 +263,19 @@ func (s *playerScene) draw(p *ui.Painter, r ui.Rect, frame playerFrame, fade flo
 	}
 	// Reuse the idle frame while controls fade or the lyrics advance.
 	if s.canvas == nil || s.frame.center != frame.center || p.Now().Sub(s.rendered) >= interval {
+		defer measurePerformance().finish("绘制/全屏音乐/" + effect.name)
 		s.rendered = p.Now()
 		if s.canvas == nil {
 			s.canvas = ui.NewCanvas(w, h)
 		}
+		program := effect.program()
+		if s.uniforms == nil || s.frame.effect != frame.effect {
+			s.uniforms = program.NewValues()
+		}
 		s.frame = frame
+		frame.setUniforms(program, s.uniforms, shade)
 		s.canvas.Draw(p, func(cp *ui.Painter) {
-			e := frame.energy
-			effect := playerEffects[frame.effect]
-			shade := float32(1)
-			if effect.id == "artwork" || effect.id == "mist" || effect.id == "embers" {
-				shade = 0
-			}
-			effect.program().Draw(cp, ui.Rect{W: float32(w), H: float32(h)}, shader.Options{Uniforms: map[string]any{
-				"Shade": shade, "Clock": frame.clock, "Focus": [2]float32{frame.center.X, frame.center.Y}, "Energy": [4]float32{e.swell, e.mid, e.high, e.pulse},
-				"Primary": frame.palette[0], "Secondary": frame.palette[1], "Tertiary": frame.palette[2],
-			}})
+			program.Draw(cp, ui.Rect{W: float32(w), H: float32(h)}, shader.Options{Values: s.uniforms})
 		})
 	}
 	s.fade = fade

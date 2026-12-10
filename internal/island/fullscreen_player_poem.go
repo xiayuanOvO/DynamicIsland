@@ -78,7 +78,7 @@ const (
 	poemFold
 )
 
-var poemImpression = lyricShader("poem")
+var poemImpression = lyricProgram("poem", "Progress", "Mode", "Leaving")
 
 // Process only the text currently entering or leaving, never the full window.
 func (motion poemTransition) impression(el ui.Element, t float32, leaving bool) {
@@ -93,9 +93,9 @@ func (motion poemTransition) impression(el ui.Element, t float32, leaving bool) 
 	if leaving {
 		direction = 1
 	}
-	el.Effect(poemImpression().Effect(shader.Options{Uniforms: map[string]any{
-		"Progress": t, "Mode": float32(motion - poemInk), "Leaving": direction,
-	}}))
+	s := poemImpression()
+	v := s.values(el).Float(s.uniforms["Progress"], t).Float(s.uniforms["Mode"], float32(motion-poemInk)).Float(s.uniforms["Leaving"], direction)
+	el.Effect(s.Effect(shader.Options{Values: v}))
 }
 
 // Shuffle disjoint sets of four. Even across a boundary, a composition has
@@ -399,7 +399,7 @@ func (p *fullscreenPlayer) poemLayout(c *ui.Context, a *island, w, h float32) ui
 			if p.scene.accelerated && p.opacity > 0 && p.opacity < 1 {
 				fontSize = sizeAt(h)
 				if size != fontSize {
-					resize = lyricScaleEffect(size/fontSize, 0.5)
+					resize = lyricScaleEffect(root, size/fontSize, 0.5)
 				}
 			}
 		}

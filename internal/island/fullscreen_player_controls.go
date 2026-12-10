@@ -28,7 +28,7 @@ func playerPopup(panel ui.Element) ui.Element {
 }
 
 func (p *fullscreenPlayer) transport(c *ui.Context, a *island, width float32, inline bool) {
-	if p.opacity <= 0 {
+	if p.opacity <= 0 || c.WindowHidden() {
 		return
 	}
 	m := &a.media

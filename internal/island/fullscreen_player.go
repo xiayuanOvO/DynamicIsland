@@ -105,14 +105,16 @@ func (p *fullscreenPlayer) selectEffect(a *island, index int, now time.Time) {
 
 func (p *fullscreenPlayer) view(c *ui.Context, a *island) {
 	defer measurePerformance().finish("构建/全屏音乐")
-	if c.WindowHidden() {
+	hidden := c.WindowHidden()
+	var preview playerScene
+	if hidden {
+		// MyGo draws once on occlusion. Mission Control shows that frame.
+		preview = p.scene
 		p.menuOpen, p.volumeOpen = false, false
 		a.audioOut.volumeDragging = false
-		p.stopCapture()
 		p.lastFrame = time.Time{}
 		p.lastPaint = time.Time{}
 		p.scene = playerScene{}
-		return
 	}
 	c.SetTheme(islandThemes[themeDark])
 	now := c.Now()
@@ -120,78 +122,81 @@ func (p *fullscreenPlayer) view(c *ui.Context, a *island) {
 	reduce := c.Preferences().ReduceMotion
 	track := a.media.track
 	root := ui.Box(c.Key("player")).Fill().Background(ui.Hex("#080a12"))
-	x, y, over := root.PointerPosition()
-	if p.lastFrame.IsZero() || (over && p.pointer != (ui.Point{X: x, Y: y})) || a.media.scrubbing || p.menuOpen || p.volumeOpen {
-		p.lastInput = now
-		p.pointer = ui.Point{X: x, Y: y}
-	}
-	root.ObserveInput(func(ev ui.InputEvent) {
-		if ev.Kind == ui.InputPointerDown || ev.Kind == ui.InputKeyDown {
-			p.lastInput = ev.Time
+	if !hidden {
+		x, y, over := root.PointerPosition()
+		if p.lastFrame.IsZero() || (over && p.pointer != (ui.Point{X: x, Y: y})) || a.media.scrubbing || p.menuOpen || p.volumeOpen {
+			p.lastInput = now
+			p.pointer = ui.Point{X: x, Y: y}
 		}
-	}).HandleInput(func(ev ui.InputEvent) bool {
-		if ev.Kind != ui.InputScroll || ev.Momentum || ev.DY == 0 {
-			return false
-		}
-		if p.menuOpen || p.volumeOpen || p.lyricArea.Contains(ev.X, ev.Y) {
-			return false
-		}
-		if ev.Time.Sub(p.lastWheel) >= 320*time.Millisecond {
-			delta := 1
-			if ev.DY < 0 {
-				delta = -1
+		root.ObserveInput(func(ev ui.InputEvent) {
+			if ev.Kind == ui.InputPointerDown || ev.Kind == ui.InputKeyDown {
+				p.lastInput = ev.Time
 			}
-			p.selectEffect(a, p.effect+delta, ev.Time)
-			p.lastWheel = ev.Time
+		}).HandleInput(func(ev ui.InputEvent) bool {
+			if ev.Kind != ui.InputScroll || ev.Momentum || ev.DY == 0 {
+				return false
+			}
+			if p.menuOpen || p.volumeOpen || p.lyricArea.Contains(ev.X, ev.Y) {
+				return false
+			}
+			if ev.Time.Sub(p.lastWheel) >= 320*time.Millisecond {
+				delta := 1
+				if ev.DY < 0 {
+					delta = -1
+				}
+				p.selectEffect(a, p.effect+delta, ev.Time)
+				p.lastWheel = ev.Time
+			}
+			return true
+		})
+		if c.Shortcut(0, ui.KeyEscape) {
+			p.close()
+			return
 		}
-		return true
-	})
-	if c.Shortcut(0, ui.KeyEscape) {
-		p.close()
-		return
+		left, backTab := c.Shortcut(0, ui.KeyLeft), c.Shortcut(ui.Shift, ui.KeyTab)
+		right, tab := c.Shortcut(0, ui.KeyRight), c.Shortcut(0, ui.KeyTab)
+		if left || backTab {
+			p.selectEffect(a, p.effect-1, now)
+		}
+		if right || tab {
+			p.selectEffect(a, p.effect+1, now)
+		}
+		if c.Shortcut(ui.Shift, ui.KeyLeft) && track.Previous {
+			p.lastInput = now
+			a.requestMedia(nowplaying.Command{Action: nowplaying.Previous, Source: track.Source})
+		}
+		if c.Shortcut(ui.Shift, ui.KeyRight) && track.Next {
+			p.lastInput = now
+			a.requestMedia(nowplaying.Command{Action: nowplaying.Next, Source: track.Source})
+		}
+		if c.Shortcut(0, ui.KeySpace) && track.Toggle {
+			p.lastInput = now
+			a.requestMedia(nowplaying.Command{Action: nowplaying.Toggle, Source: track.Source})
+		}
+		if !p.menuOpen && !p.volumeOpen && c.Shortcut(0, ui.KeyL) {
+			p.selectLayout(a, (p.layout+1)%len(playerLayouts), now)
+		}
+		dt := min(now.Sub(p.lastFrame), 200*time.Millisecond)
+		p.lastFrame = now
+		remaining := 4*time.Second - now.Sub(p.lastInput)
+		step := float32(min(dt, 40*time.Millisecond).Seconds()) / 0.22
+		if reduce {
+			step = 1
+		}
+		if remaining > 0 {
+			p.opacity = min(1, p.opacity+step)
+			c.After(remaining)
+		} else {
+			p.opacity = max(0, p.opacity-step)
+		}
+		if (remaining <= 0 && p.opacity > 0) || (remaining > 0 && p.opacity < 1) {
+			c.After(time.Second / 30)
+		}
 	}
-	left, backTab := c.Shortcut(0, ui.KeyLeft), c.Shortcut(ui.Shift, ui.KeyTab)
-	right, tab := c.Shortcut(0, ui.KeyRight), c.Shortcut(0, ui.KeyTab)
-	if left || backTab {
-		p.selectEffect(a, p.effect-1, now)
-	}
-	if right || tab {
-		p.selectEffect(a, p.effect+1, now)
-	}
-	if c.Shortcut(ui.Shift, ui.KeyLeft) && track.Previous {
-		p.lastInput = now
-		a.requestMedia(nowplaying.Command{Action: nowplaying.Previous, Source: track.Source})
-	}
-	if c.Shortcut(ui.Shift, ui.KeyRight) && track.Next {
-		p.lastInput = now
-		a.requestMedia(nowplaying.Command{Action: nowplaying.Next, Source: track.Source})
-	}
-	if c.Shortcut(0, ui.KeySpace) && track.Toggle {
-		p.lastInput = now
-		a.requestMedia(nowplaying.Command{Action: nowplaying.Toggle, Source: track.Source})
-	}
-	if !p.menuOpen && !p.volumeOpen && c.Shortcut(0, ui.KeyL) {
-		p.selectLayout(a, (p.layout+1)%len(playerLayouts), now)
-	}
-	dt := min(now.Sub(p.lastFrame), 200*time.Millisecond)
-	p.lastFrame = now
-	remaining := 4*time.Second - now.Sub(p.lastInput)
-	step := float32(min(dt, 40*time.Millisecond).Seconds()) / 0.22
-	if reduce {
-		step = 1
-	}
-	if remaining > 0 {
-		p.opacity = min(1, p.opacity+step)
-		c.After(remaining)
-	} else {
-		p.opacity = max(0, p.opacity-step)
-	}
-	if (remaining <= 0 && p.opacity > 0) || (remaining > 0 && p.opacity < 1) {
-		c.After(time.Second / 30)
-	}
-	if track.Playing && !reduce && p.win != nil {
+	if track.Playing && !reduce && !hidden && p.win != nil {
 		if p.capture == nil {
-			p.capture = audiolevel.Start(p.win.Invalidate)
+			// The background already samples the spectrum on its paint clock.
+			p.capture = audiolevel.Start(nil)
 		}
 	} else {
 		p.stopCapture()
@@ -202,7 +207,9 @@ func (p *fullscreenPlayer) view(c *ui.Context, a *island) {
 		p.orbitBars = audiolevel.Bars{}
 		p.lastPaint = time.Time{}
 	}
-	p.updateArtwork(&a.media)
+	if !hidden {
+		p.updateArtwork(&a.media)
+	}
 	p.lyricArea = ui.Rect{}
 	frame := playerFrame{effect: p.effect}
 	mist := playerEffects[p.effect].id == "mist"
@@ -222,19 +229,26 @@ func (p *fullscreenPlayer) view(c *ui.Context, a *island) {
 	}
 	root.Children(func() {
 		bg := ui.Box(c.Key("background")).Fill().Draw(func(painter *ui.Painter, r ui.Rect) {
-			if reduce && playerEffects[frame.effect].id == "embers" {
+			static := reduce || hidden
+			switch {
+			case hidden && preview.canvas != nil:
+				preview.composite(painter, r)
+				if playerEffects[preview.frame.effect].id == "embers" {
+					paintEmbers(painter, r, p.emberClock)
+				}
+			case static && playerEffects[frame.effect].id == "embers":
 				painter.FillGradient(r, ui.LinearGradient{From: ui.Hex("#050303"), To: ui.Hex("#42180e"), Angle: 180}, 0)
 				paintEmbers(painter, r, 0)
-			} else if reduce && mist {
+			case static && mist:
 				from, to := ui.Hex("#353454"), ui.Hex("#736c9e")
 				if frame.palette[0].A != 0 {
 					from = frame.palette[0].Mix(ui.RGB(0, 0, 0), 0.48)
 					to = frame.palette[1].Mix(frame.palette[2], 0.35)
 				}
 				painter.FillGradient(r, ui.LinearGradient{From: from, To: to, Angle: 155}, 0)
-			} else if reduce {
+			case static:
 				painter.FillGradient(r, ui.LinearGradient{From: ink.Mix(frame.palette[frame.effect%3], 0.44), To: ink.Mix(frame.palette[(frame.effect+1)%3], 0.10), Angle: 145 + float32(frame.effect)*24}, 0)
-			} else {
+			default:
 				p.drawBackground(painter, r, frame, track.Playing)
 			}
 		})
@@ -247,12 +261,12 @@ func (p *fullscreenPlayer) view(c *ui.Context, a *island) {
 				bg.Children(func() { ui.Image(c, art).Fill().Fit(ui.Cover).Opacity(0.085) })
 			}
 		}
-		if bg.DoubleClicked() {
+		if !hidden && bg.DoubleClicked() {
 			p.close()
 			return
 		}
 		frame.center = playerLayouts[p.layout].render(p, c, a, w, h)
-		if p.opacity > 0 && playerButton(c.Key("close"), playerCloseIcon, "退出全屏").Absolute().Top(18).Right(22).Opacity(p.opacity).Clicked() {
+		if !hidden && p.opacity > 0 && playerButton(c.Key("close"), playerCloseIcon, "退出全屏").Absolute().Top(18).Right(22).Opacity(p.opacity).Clicked() {
 			p.close()
 		}
 	})

@@ -9,8 +9,8 @@ import (
 )
 
 var (
-	playerWordShader = lyricShader("words")
-	sustainShader    = lyricShader("sustain")
+	playerWordShader = lyricProgram("words", "Front", "Strength", "Mode")
+	sustainShader    = lyricProgram("sustain", "Growth", "Lift", "OriginX")
 )
 
 func lyricShader(name string) func() *shader.Shader {
@@ -23,12 +23,19 @@ func lyricShader(name string) func() *shader.Shader {
 	})
 }
 
+func lyricProgram(name string, uniforms ...string) func() *playerProgram {
+	load := lyricShader(name)
+	return sync.OnceValue(func() *playerProgram { return bindPlayerProgram(load(), uniforms...) })
+}
+
 // MyGo rasterizes transformed text and shadows at the displayed size. During
 // a handoff, resample a fixed glyph layer instead. Keep native text at rest.
-func lyricScaleEffect(scale, origin float32) ui.Effect {
+func lyricScaleEffect(el ui.Element, scale, origin float32) ui.Effect {
 	growth := scale - 1
-	return sustainShader().Effect(shader.Options{
-		Uniforms:        map[string]any{"Growth": [2]float32{growth, growth}, "OriginX": origin},
+	s := sustainShader()
+	v := s.values(el).Vec2(s.uniforms["Growth"], growth, growth).Float(s.uniforms["OriginX"], origin).Float(s.uniforms["Lift"], 0)
+	return s.Effect(shader.Options{
+		Values:          v,
 		MaxSampleOffset: ui.Point{X: 10, Y: 10}, // Include the text shadow.
 	})
 }
@@ -37,7 +44,7 @@ func (p *fullscreenPlayer) scaleLyricRow(c *ui.Context, row ui.Element, scale, o
 	if p.scene.accelerated && !c.Preferences().ReduceMotion {
 		sustainShader() // Compile before the first handoff.
 		if moving && scale != 1 {
-			row.Effect(lyricScaleEffect(scale, origin))
+			row.Effect(lyricScaleEffect(row, scale, origin))
 			return
 		}
 	}
@@ -107,12 +114,11 @@ func renderPlayerWordEffect(c *ui.Context, row cachedWordRow, l playerLyricState
 	case wordPrism:
 		mode = 2
 	}
-	ui.Text(c.Key("ink"), row.text).Absolute().Left(left).Top(y).Width(row.lineW + 1).Height(h).
-		SingleLine().NoWrap().TextColor(color).AccessHidden(true).
-		Effect(playerWordShader().Effect(shader.Options{
-			Uniforms:        map[string]any{"Front": front, "Strength": strength, "Mode": mode},
-			MaxSampleOffset: ui.Point{X: h * 0.13, Y: h * 0.21},
-		}))
+	ink := ui.Text(c.Key("ink"), row.text).Absolute().Left(left).Top(y).Width(row.lineW + 1).Height(h).
+		SingleLine().NoWrap().TextColor(color).AccessHidden(true)
+	s := playerWordShader()
+	v := s.values(ink).Float(s.uniforms["Front"], front).Float(s.uniforms["Strength"], strength).Float(s.uniforms["Mode"], mode)
+	ink.Effect(s.Effect(shader.Options{Values: v, MaxSampleOffset: ui.Point{X: h * 0.13, Y: h * 0.21}}))
 }
 
 const (
@@ -169,10 +175,10 @@ func renderSustainedWords(c *ui.Context, row cachedWordRow, pos float64, left, y
 		// Scaling live text changes the rasterized font size in discrete steps.
 		// Resample the fixed-size glyph only while it is growing or settling.
 		if swell > 0 {
-			word.Effect(sustainShader().Effect(shader.Options{
-				Uniforms:        map[string]any{"Growth": [2]float32{growth / w, sustainScale * swell}, "Lift": h * 0.065 * swell},
-				MaxSampleOffset: ui.Point{X: h * 0.42, Y: h * 0.42},
-			}))
+			s := sustainShader()
+			v := s.values(word).Vec2(s.uniforms["Growth"], growth/w, sustainScale*swell).
+				Float(s.uniforms["Lift"], h*0.065*swell).Float(s.uniforms["OriginX"], 0)
+			word.Effect(s.Effect(shader.Options{Values: v, MaxSampleOffset: ui.Point{X: h * 0.42, Y: h * 0.42}}))
 		}
 		word.Children(func() {
 			alpha := float32(0.43) + 0.26*glow

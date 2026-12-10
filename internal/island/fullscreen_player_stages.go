@@ -2,8 +2,8 @@ package island
 
 import (
 	"math"
-	"time"
 
+	"dynamicisland/internal/nowplaying"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -22,24 +22,25 @@ func (p *fullscreenPlayer) stageCaption(c *ui.Context, a *island, l playerLyricS
 	p.transport(c, a, min(w-40, 560), false)
 }
 
-func stagePhase(c *ui.Context, a *island) float64 {
-	if c.Preferences().ReduceMotion {
+func playerPaintPhase(p *ui.Painter, track nowplaying.Track, reduce bool) float64 {
+	if reduce {
 		return 0
 	}
-	track := a.media.track
-	if track.Playing && track.Rate > 0 {
-		c.After(time.Second / 30)
+	pos := track.Elapsed(p.Now())
+	if track.Playing && track.Rate > 0 && (track.Duration <= 0 || pos < track.Duration) {
+		p.AnimationFrameRate(30)
 	}
-	return track.Elapsed(c.Now())
+	return pos
 }
 
 func (p *fullscreenPlayer) orbitLayout(c *ui.Context, a *island, w, h float32) ui.Point {
-	phase := stagePhase(c, a)
+	track, reduce := a.media.track, c.Preferences().ReduceMotion
 	stage := max(1, h-110)
 	d := min(stage*0.64, w*0.84)
 	cy := stage * 0.37
 	tones := rimGlowPalette(a.media.artworkColor, true)
 	ui.Box(c.Key("halo")).Absolute().Left((w-d)/2).Top(cy-d/2).Size(d, d).Draw(func(g *ui.Painter, r ui.Rect) {
+		phase := playerPaintPhase(g, track, reduce)
 		x, y := r.X+r.W/2, r.Y+r.H/2
 		const ticks = 160
 		// Mirror the bands across the vertical axis so both ends meet without a seam.
@@ -69,7 +70,7 @@ func (p *fullscreenPlayer) orbitLayout(c *ui.Context, a *island, w, h float32) u
 }
 
 func (p *fullscreenPlayer) panoramaLayout(c *ui.Context, a *island, w, h float32) ui.Point {
-	phase := stagePhase(c, a)
+	track, reduce := a.media.track, c.Preferences().ReduceMotion
 	stage := max(1, h-110)
 	width := min(w*0.83, stage*1.72)
 	height := width * 0.345
@@ -80,32 +81,35 @@ func (p *fullscreenPlayer) panoramaLayout(c *ui.Context, a *island, w, h float32
 	}
 	tones := rimGlowPalette(a.media.artworkColor, true)
 	// The three apertures share one image plane, including the gaps between panels.
-	ui.Box(c.Key("screen")).Absolute().Left((w-width)/2).Top(cy-height/2).Size(width, height).Label("专辑封面").Children(func() {
+	screen := ui.Box(c.Key("screen")).Absolute().Left((w-width)/2).Top(cy-height/2).Size(width, height).Label("专辑封面")
+	screen.Draw(func(g *ui.Painter, r ui.Rect) {
+		phase := playerPaintPhase(g, track, reduce)
+		sway := float32(math.Sin(phase * 0.9))
+		offset := float32(math.Sin(phase*0.22)) * height * 0.15
+		plane := ui.Rect{X: r.X, Y: r.Y - height*0.15 + offset, W: width, H: height * 1.3}
 		for i := -1; i <= 1; i++ {
 			side := float32(i)
 			pw, ph := width*0.42, height
 			if i != 0 {
 				pw = width * 0.28
-				ph *= 0.76 + side*0.08*float32(math.Sin(phase*0.9))
+				ph *= 0.76 + side*0.08*sway
 			}
-			x, y := (width-pw)/2+side*width*0.36, (height-ph)/2
-			panel := ui.Box(c.Key(i)).Absolute().Left(x).Top(y).Size(pw, ph).Radius(5)
+			panel := ui.Rect{X: r.X + (width-pw)/2 + side*width*0.36, Y: r.Y + (height-ph)/2, W: pw, H: ph}
 			if art == nil {
-				if i == 0 {
-					a.media.populateCover(c, panel.Clip(), ph)
-				} else {
-					panel.Gradient(tones[0], tones[2], 90+side*65).Opacity(0.48)
+				if i != 0 {
+					g.FillGradient(panel, ui.LinearGradient{From: tones[0].Alpha(0.48), To: tones[2].Alpha(0.48), Angle: 90 + side*65}, 5)
 				}
 				continue
 			}
-			panel.Draw(func(g *ui.Painter, r ui.Rect) {
-				offset := float32(math.Sin(phase*0.22)) * height * 0.15
-				g.Clip(r, 5, func() {
-					g.Image(art, ui.Rect{X: r.X - x, Y: r.Y - y - height*0.15 + offset, W: width, H: height * 1.3}, ui.Cover)
-				})
-			})
+			g.Clip(panel, 5, func() { g.Image(art, plane, ui.Cover) })
 		}
 	})
+	if art == nil {
+		screen.Children(func() {
+			panel := ui.Box(c.Key("center")).Absolute().Left(width*0.29).Top(0).Size(width*0.42, height).Radius(5).Clip()
+			a.media.populateCover(c, panel, height)
+		})
+	}
 	p.stageCaption(c, a, a.playerLyrics(c), w, h, cy+height*0.61)
 	return ui.Point{X: 0.5, Y: cy / h}
 }
