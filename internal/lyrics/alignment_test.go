@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"strings"
 	"testing"
 )
 
@@ -43,6 +44,15 @@ func TestAlignmentRequiresConsistentOnsets(t *testing.T) {
 					}
 				}
 				if offset, done := a.Observe(pos, rise); done {
+					state := "insufficient-"
+					if tc.name == "already aligned" {
+						state = "aligned"
+					} else if tc.want != 0 {
+						state = "correction"
+					}
+					if report := a.String(); !strings.Contains(report, "state="+state) || strings.Contains(report, lines[0].Text) {
+						t.Fatalf("unexpected diagnostic: %s", report)
+					}
 					if pos < lines[minPhrases-1].At || math.Abs(offset-tc.want) > 0.041 {
 						t.Fatalf("at %.3f got %.3f, want %.3f", pos, offset, tc.want)
 					}
@@ -71,7 +81,7 @@ func TestAlignmentSeekDiscardsEvidence(t *testing.T) {
 		t.Fatalf("got %d observations before seek", a.count)
 	}
 	a.Observe(21, 0)
-	if a.count != 0 {
+	if a.count != 0 || a.resets != 1 || a.reason != "sampling" {
 		t.Fatal("seek kept old evidence")
 	}
 }

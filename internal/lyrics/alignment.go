@@ -1,6 +1,7 @@
 package lyrics
 
 import (
+	"fmt"
 	"math"
 	"slices"
 	"sort"
@@ -68,17 +69,29 @@ type onsetWindow [2*alignRadius + 1]float64
 // Only keep onset strengths. With anchors at least 120 ms apart, at most
 // 14 windows overlap within the 1.6 s search interval.
 type Alignment struct {
-	anchors    []float64
-	refs       []float64
-	consensus  float64
-	words      bool
-	next       int
-	last       float64
-	windows    [16]onsetWindow
-	votes      [64]onsetWindow
-	count      int
-	pendingAt  int
-	pendingBin int
+	anchors                     []float64
+	refs                        []float64
+	consensus                   float64
+	words                       bool
+	next                        int
+	last                        float64
+	windows                     [16]onsetWindow
+	votes                       [64]onsetWindow
+	count                       int
+	pendingAt                   int
+	pendingBin                  int
+	reason                      string
+	candidate, contrast, margin float64
+	resets                      int
+}
+
+// String reports aggregate evidence only, without lyrics or audio samples.
+func (a *Alignment) String() string {
+	mode := "phrase"
+	if a.words {
+		mode = "word"
+	}
+	return fmt.Sprintf("state=%s mode=%s anchors=%d resets=%d candidate=%.0fms contrast=%.3f margin=%.3f", a.reason, mode, a.count, a.resets, a.candidate*1000, a.contrast, a.margin)
 }
 
 func NewAlignment(lines Lines) *Alignment {
@@ -128,6 +141,11 @@ func NewAlignment(lines Lines) *Alignment {
 // Observe takes raw player seconds. A positive playback offset advances lyrics.
 func (a *Alignment) Observe(position, strength float64) (float64, bool) {
 	if a.last == 0 || position <= a.last || position-a.last > 0.16 {
+		if a.last != 0 {
+			a.resets++
+		}
+		a.reason = "sampling"
+		a.candidate, a.contrast, a.margin = 0, 0, 0
 		a.next = sort.SearchFloat64s(a.anchors, position+maxAlignment)
 		a.count = 0
 		a.pendingAt = 0
@@ -156,7 +174,11 @@ func (a *Alignment) Observe(position, strength float64) (float64, bool) {
 			return offset, true
 		}
 	}
-	return 0, a.next == len(a.anchors)
+	if a.next == len(a.anchors) {
+		a.reason = "insufficient-" + a.reason
+		return 0, true
+	}
+	return 0, false
 }
 
 func (a *Alignment) vote(window onsetWindow, ref float64) (float64, bool) {
@@ -209,6 +231,10 @@ func (a *Alignment) vote(window onsetWindow, ref float64) (float64, bool) {
 			rival = max(rival, score)
 		}
 	}
+	a.candidate = float64(alignRadius-winner) * alignStep
+	a.contrast = (scores[winner] - mean) / float64(n)
+	a.margin = (scores[winner] - rival) / float64(n)
+	a.reason = "weak-or-ambiguous"
 	if a.words {
 		contrast := scores[winner] - mean
 		lag := float64(winner-alignRadius) * alignStep
@@ -222,6 +248,7 @@ func (a *Alignment) vote(window onsetWindow, ref float64) (float64, bool) {
 		if contrast < minContrast*float64(n) || scores[winner]-rival < 0.30*contrast {
 			return 0, false
 		}
+		a.reason = "sections-disagree"
 		for _, half := range halves {
 			if corroborated {
 				var baseline float64
@@ -238,6 +265,7 @@ func (a *Alignment) vote(window onsetWindow, ref float64) (float64, bool) {
 		// Without independent timing, verify a moderate peak on fresh
 		// words. Adjacent sliding windows share nearly all their samples.
 		if !corroborated && contrast < 0.25*float64(n) {
+			a.reason = "awaiting-confirmation"
 			if a.pendingAt == 0 || a.count-a.pendingAt > limit {
 				a.pendingAt, a.pendingBin = a.count, winner
 				return 0, false
@@ -249,8 +277,10 @@ func (a *Alignment) vote(window onsetWindow, ref float64) (float64, bool) {
 	} else if scores[winner] < 0.68*float64(n) || scores[winner]-rival < 0.22*float64(n) {
 		return 0, false
 	}
-	offset := float64(alignRadius-winner) * alignStep
+	a.reason = "correction"
+	offset := a.candidate
 	if math.Abs(offset) < 0.08 {
+		a.reason = "aligned"
 		offset = 0
 	}
 	return offset, true

@@ -16,6 +16,7 @@ type lyricAlignment struct {
 	estimator  *lyrics.Alignment
 	since      time.Time
 	lastUpdate time.Time
+	lastReport time.Time
 	offset     float64
 }
 
@@ -33,6 +34,11 @@ func (a *island) alignLyrics(c *ui.Context, song lyrics.Song, entry lyricCacheEn
 		*s = lyricAlignment{song: song, first: &entry.lines[0], since: now, offset: entry.autoOffset}
 		if entry.autoOffset == 0 && !track.EstimatedPosition {
 			s.estimator = lyrics.NewAlignment(entry.lines)
+			if s.estimator == nil {
+				log.Print("lyric sync: insufficient timeline")
+			}
+		} else if entry.autoOffset != 0 {
+			log.Printf("lyric sync: cached offset=%.0fms", entry.autoOffset*1000)
 		}
 	}
 	if !track.Playing || track.Rate != 1 || track.EstimatedPosition || a.media.scrubbing {
@@ -46,6 +52,7 @@ func (a *island) alignLyrics(c *ui.Context, song lyrics.Song, entry lyricCacheEn
 		s.offset += max(-step, min(step, entry.autoOffset-s.offset))
 		if math.Abs(s.offset-entry.autoOffset) < 0.001 {
 			s.offset = entry.autoOffset
+			log.Printf("lyric sync: applied offset=%.0fms", s.offset*1000)
 		} else {
 			c.After(32 * time.Millisecond)
 		}
@@ -73,6 +80,7 @@ func (a *island) alignLyrics(c *ui.Context, song lyrics.Song, entry lyricCacheEn
 		select {
 		case sample, ok := <-capture.Onsets():
 			if !ok {
+				log.Print("lyric sync: capture stopped")
 				s.estimator = nil
 				return
 			}
@@ -81,6 +89,10 @@ func (a *island) alignLyrics(c *ui.Context, song lyrics.Song, entry lyricCacheEn
 			}
 			// Project the sample onto the raw player timeline, before any offset.
 			offset, done := s.estimator.Observe(pos-now.Sub(sample.At).Seconds(), sample.Strength)
+			if done || now.Sub(s.lastReport) >= 15*time.Second {
+				log.Printf("lyric sync: position=%.1fs %s", pos, s.estimator)
+				s.lastReport = now
+			}
 			if !done {
 				continue
 			}
