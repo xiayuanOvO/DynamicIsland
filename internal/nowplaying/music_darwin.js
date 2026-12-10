@@ -1,6 +1,7 @@
 function run(args) {
-    const music = Application("com.apple.Music");
-    const action = args[0];
+    const spotify = args[0] === "spotify-state";
+    const music = Application(spotify ? "com.spotify.client" : "com.apple.Music");
+    const action = spotify ? null : args[0];
     if (!music.running()) {
         if (action) throw new Error("Music has quit");
         return null;
@@ -18,11 +19,11 @@ function run(args) {
 
     const track = music.currentTrack;
     return JSON.stringify({
-        id: track.persistentID(),
+        id: spotify ? undefined : track.persistentID(),
         title: track.name(),
         artist: track.artist(),
         album: track.album(),
-        duration: track.duration(),
+        duration: spotify ? undefined : track.duration(),
         position: music.playerPosition(),
         sampled: new Date().toISOString(),
         playing: state === "playing"

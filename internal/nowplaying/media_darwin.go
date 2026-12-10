@@ -38,8 +38,13 @@ var (
 	musicBundleCF objc.ID
 
 	// isMusicRunning is a variable so tests can stub NSWorkspace checks.
-	isMusicRunning = isAppleMusicRunning
-	readMusicState = func(ctx context.Context) ([]byte, error) { return runMusicScript(ctx) }
+	isMusicRunning  = isAppleMusicRunning
+	readPlayerState = func(ctx context.Context, source string) ([]byte, error) {
+		if source == "com.spotify.client" {
+			return runMusicScript(ctx, "spotify-state")
+		}
+		return runMusicScript(ctx)
+	}
 
 	// Watchdog intervals for detecting silent/stale MediaRemote streams (overridable in tests).
 	staleCheckInterval    = 5 * time.Second
@@ -125,37 +130,42 @@ func Read(ctx context.Context, adapter string, withArtwork bool) (Track, error) 
 
 func resolveDarwinTrack(ctx context.Context, track Track, hasTimeline bool) Track {
 	isMusic := track.Source == "com.apple.Music"
-	if track.Source == "com.spotify.client" && track.Title != "" && len(track.Artwork) == 0 {
+	isSpotify := track.Source == "com.spotify.client"
+	if isSpotify && track.Title != "" && len(track.Artwork) == 0 {
 		track.ArtworkLoader = spotifyArtworkLoader(track)
 	}
-	systemPlaying := track.Title != "" && track.Playing && hasTimeline && isMusic
-	if track.Title != "" && track.Playing && !isMusic {
+	systemPlaying := track.Title != "" && track.Playing && hasTimeline && (isMusic || isSpotify)
+	if track.Title != "" && track.Playing && !isMusic && !systemPlaying {
 		return track
 	}
 	if systemPlaying {
-		if len(track.Artwork) == 0 {
+		if isMusic && len(track.Artwork) == 0 {
 			track.ArtworkLoader = musicArtworkLoader("", track)
 		}
 		if track.Rate != 1 {
 			return track
 		}
 	}
-	if !isMusicRunning() {
+	source := "com.apple.Music"
+	if systemPlaying && isSpotify {
+		source = track.Source
+	} else if !isMusicRunning() {
 		return track
 	}
-	data, musicErr := readMusicState(ctx)
+	data, musicErr := readPlayerState(ctx, source)
 	if musicErr == nil && len(data) > 0 {
 		var music Track
 		if json.Unmarshal(data, &music) == nil && music.Title != "" {
-			music.Source = musicScriptSource
 			if systemPlaying {
-				// MediaRemote can lead Music's playback clock. Keep transport
+				music.Source = source
+				// MediaRemote can lead or lag the player clock. Keep transport
 				// identity and artwork, and use the position at its actual sample time.
 				if music.Playing && music.ArtworkKey() == track.ArtworkKey() && !music.Sampled.IsZero() {
 					track.Position, track.Sampled = music.Position, music.Sampled
 				}
 				return track
 			}
+			music.Source = musicScriptSource
 			if music.Sampled.IsZero() {
 				music.Sampled = time.Now()
 			}
