@@ -26,7 +26,6 @@ func init() {
 		{"orbit", "星环律动", (*fullscreenPlayer).orbitLayout},
 		{"panorama", "三联银幕", (*fullscreenPlayer).panoramaLayout},
 		{"vanish", "歌词隧道", (*fullscreenPlayer).vanishLayout},
-		{"atlas", "星图连线", (*fullscreenPlayer).atlasLayout},
 		{"poster", "斜切海报", (*fullscreenPlayer).posterLayout},
 		{"poem", "诗词映像", (*fullscreenPlayer).poemLayout},
 	}

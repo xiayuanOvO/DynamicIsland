@@ -301,7 +301,7 @@ func playerVerse(a *island) {
 func TestPlayerLayouts(t *testing.T) {
 	p, a := testPlayer(t)
 	playerVerse(a)
-	if len(playerLayouts) != 12 || playerLayouts[playerLayoutIndex("")].id != "split" {
+	if len(playerLayouts) != 11 || playerLayouts[playerLayoutIndex("")].id != "split" {
 		t.Fatal("unexpected default layouts")
 	}
 	v := ui.NewTesterWith(func(c *ui.Context) { p.view(c, a) }, 960, 640, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
@@ -336,7 +336,7 @@ func TestPlayerLayouts(t *testing.T) {
 		if _, ok := v.Find("专辑封面"); ok != (l.id == "split" || l.id == "center" || l.id == "vinyl" || l.id == "orbit" || l.id == "panorama" || l.id == "poster") {
 			t.Errorf("%s cover: %v", l.id, ok)
 		}
-		if v.HasText("我仍在原地等候") != (l.id == "split" || l.id == "lyrics" || l.id == "vinyl" || l.id == "vanish" || l.id == "atlas") {
+		if v.HasText("我仍在原地等候") != (l.id == "split" || l.id == "lyrics" || l.id == "vinyl" || l.id == "vanish") {
 			t.Errorf("%s adjacent line: %v", l.id, v.Texts())
 		}
 		if !v.HasText("海风吹过") {
@@ -361,7 +361,7 @@ func TestPlayerLayouts(t *testing.T) {
 	if p.layout != 0 {
 		t.Fatal("layout cycle did not wrap")
 	}
-	for _, id := range []string{"minimal", "tape"} {
+	for _, id := range []string{"minimal", "tape", "atlas"} {
 		data := []byte(`{"playerLayout":"` + id + `","playerEffect":"metal"}`)
 		if err := os.WriteFile(a.settingsPath(), data, 0600); err != nil {
 			t.Fatal(err)
@@ -503,7 +503,7 @@ func TestPlayerVinylRotationDoesNotRebuildLyrics(t *testing.T) {
 }
 
 func TestPlayerStageCaptionSpacing(t *testing.T) {
-	for _, id := range []string{"orbit", "panorama", "vanish", "atlas", "poster"} {
+	for _, id := range []string{"orbit", "panorama", "vanish", "poster"} {
 		p, a := testPlayer(t)
 		p.layout = playerLayoutIndex(id)
 		playerVerse(a)
@@ -796,31 +796,8 @@ func TestPlayerEmberClock(t *testing.T) {
 	}
 }
 
-func TestPlayerAtlasProgress(t *testing.T) {
-	p, a := testPlayer(t)
-	playerVerse(a)
-	p.opacity = 0
-	// Halfway from the current star to the next one, even after a paused seek.
-	a.media.track.Position = 81
-	v := ui.NewTester(func(c *ui.Context) {
-		ui.Box(c).Fill().Background(ink).Children(func() { p.atlasLayout(c, a, 800, 510) })
-	}, 800, 510)
-	bright := func(x, y int) bool {
-		_, g, b, _ := v.Image().At(x, y).RGBA()
-		return g > 0xc000 && b > 0xc000
-	}
-	if !bright(486, 128) || !bright(443, 154) {
-		t.Fatal("missing progress marker or diagonal trail")
-	}
-	a.media.track.Position = 79
-	v.Frame()
-	if bright(486, 128) {
-		t.Fatal("progress marker did not move after seeking")
-	}
-}
-
 func TestPlayerLayoutMotion(t *testing.T) {
-	for _, id := range []string{"vinyl", "mirror", "orbit", "panorama", "vanish", "atlas", "poster", "poem"} {
+	for _, id := range []string{"vinyl", "mirror", "orbit", "panorama", "vanish", "poster", "poem"} {
 		t.Run(id, func(t *testing.T) {
 			p, a := testPlayer(t)
 			p.opacity = 0
