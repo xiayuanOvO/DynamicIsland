@@ -167,12 +167,12 @@ func (p *fullscreenPlayer) timedLyric(c *ui.Context, line lyrics.Line, l playerL
 // A seek acknowledgement can arrive after the first short word has ended.
 // Keep the selected row ready, then let its sweep catch up on the media clock.
 type wordSeek struct {
-	line    *lyrics.Line
-	sampled time.Time
-	landed  float64
+	line            *lyrics.Line
+	sampled, last   time.Time
+	preview, landed float64
 }
 
-func (s *wordSeek) display(l playerLyricState, index int, sampled time.Time) playerLyricState {
+func (s *wordSeek) display(l playerLyricState, index int, sampled, now time.Time, rate float64) playerLyricState {
 	if s.line == nil {
 		return l
 	}
@@ -183,19 +183,28 @@ func (s *wordSeek) display(l playerLyricState, index int, sampled time.Time) pla
 	start := s.line.Words[0].Start
 	if s.landed == 0 {
 		if sampled.Equal(s.sampled) || l.index != index {
-			l.index, l.pos, l.playing = index, start, false
+			// Rapid seeks can share a sample or receive the previous
+			// row's result. Advance only the latest selection meanwhile.
+			if l.playing {
+				s.preview += now.Sub(s.last).Seconds() * rate
+			}
+			s.last = now
+			l.index, l.pos = index, max(start, s.preview)
 			return l
 		}
-		if l.pos <= start || l.pos-start > 0.5 {
+		s.preview = max(start, s.preview)
+		if l.pos < start || math.Abs(l.pos-s.preview) > 0.5 {
 			*s = wordSeek{}
 			return l
 		}
 		s.landed = l.pos
 	}
 	if l.index == index && l.pos >= s.landed {
-		pos := start + (l.pos-s.landed)*1.35
-		if pos < l.pos {
-			l.pos = pos
+		// Ease back to the player clock from either side without rewinding.
+		gap := s.preview - s.landed
+		remaining := math.Abs(gap) - (l.pos-s.landed)*0.35
+		if remaining > 0 {
+			l.pos += math.Copysign(remaining, gap)
 			return l
 		}
 	}
@@ -258,7 +267,7 @@ func (p *fullscreenPlayer) scrollingLyrics(c *ui.Context, a *island, l playerLyr
 		p.lastInput = ev.Time
 		return true
 	})
-	l = scroll.words.display(l, int(scroll.focus), track.Sampled)
+	l = scroll.words.display(l, int(scroll.focus), track.Sampled, c.Now(), track.Rate)
 	focus := scroll.focus
 	anchor := box.H * 0.43
 	first := max(0, int(focus-anchor/pitch)-1)
@@ -285,7 +294,8 @@ func (p *fullscreenPlayer) scrollingLyrics(c *ui.Context, a *island, l playerLyr
 					// Hold the selected line until the player reports the seek.
 					scroll.focus = float32(i)
 					scroll.seeking = true
-					scroll.until = c.Now().Add(browseTimeout)
+					// Do not keep an unconfirmed jump on screen for the full browse timeout.
+					scroll.until = c.Now().Add(1500 * time.Millisecond)
 					c.Invalidate()
 					// A display delay can otherwise skip the first syllables.
 					// Limit pre-roll so large manual corrections still reach the verse.
@@ -293,12 +303,14 @@ func (p *fullscreenPlayer) scrollingLyrics(c *ui.Context, a *island, l playerLyr
 					scroll.words = wordSeek{}
 					if len(line.Words) > 0 {
 						start = min(start, line.Words[0].Start)
-						scroll.words = wordSeek{line: &l.lines[i], sampled: track.Sampled}
-						l.index, l.pos, l.playing = i, line.Words[0].Start, false
 					}
 					const maxPreRoll = 0.8
 					seekOffset := l.offset + min(maxPreRoll, max(0, -l.offset))
 					position := max(0, min(track.Duration, start-seekOffset))
+					if len(line.Words) > 0 {
+						scroll.words = wordSeek{line: &l.lines[i], sampled: track.Sampled, last: c.Now(), preview: position + l.offset}
+						l.index, l.pos = i, line.Words[0].Start
+					}
 					a.media.scrub = position
 					a.requestMedia(nowplaying.Command{Action: nowplaying.Seek, Source: track.Source, Position: position})
 				}
