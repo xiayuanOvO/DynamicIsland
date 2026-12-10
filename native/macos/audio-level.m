@@ -3,10 +3,34 @@
 #import <CoreAudio/CATapDescription.h>
 #import <Foundation/Foundation.h>
 #import <dispatch/dispatch.h>
+#import <errno.h>
+#import <fcntl.h>
+#import <poll.h>
+#import <signal.h>
 #import <string.h>
 #import <unistd.h>
 
 enum { windowSize = 4096 };
+
+// stdin is a lifetime pipe. Its closure must interrupt even a full stdout pipe.
+static bool writePacket(const void *data, size_t remaining) {
+    const char *bytes = data;
+    while (remaining > 0) {
+        ssize_t sent = write(STDOUT_FILENO, bytes, remaining);
+        if (sent < 0 && errno == EINTR) continue;
+        if (sent < 0 && errno == EAGAIN) {
+            struct pollfd fds[] = {{STDIN_FILENO, POLLIN, 0}, {STDOUT_FILENO, POLLOUT, 0}};
+            int ready = poll(fds, 2, -1);
+            if (ready < 0 && errno == EINTR) continue;
+            if (ready <= 0 || fds[0].revents || !(fds[1].revents & POLLOUT)) return false;
+            continue;
+        }
+        if (sent <= 0) return false;
+        bytes += sent;
+        remaining -= (size_t)sent;
+    }
+    return true;
+}
 
 static int capture(void) API_AVAILABLE(macos(14.2));
 
@@ -55,7 +79,7 @@ static int capture(void) {
     OSStatus status = AudioDeviceCreateIOProcIDWithBlock(&proc, device, queue,
         ^(const AudioTimeStamp *now, const AudioBufferList *input, const AudioTimeStamp *inputTime,
           AudioBufferList *output, const AudioTimeStamp *outputTime) {
-        if (input->mNumberBuffers == 0 || !input->mBuffers[0].mData) return;
+        if (!input || input->mNumberBuffers == 0 || !input->mBuffers[0].mData) return;
         const float *samples = input->mBuffers[0].mData;
         const UInt32 count = input->mBuffers[0].mDataByteSize / sizeof(float);
         for (UInt32 i = 0; i < count; ++i) {
@@ -67,28 +91,29 @@ static int capture(void) {
     if (status == noErr) status = AudioDeviceStart(device, proc);
     if (status == noErr) {
         const UInt32 rate = (UInt32)format.mSampleRate;
-        write(STDOUT_FILENO, &rate, sizeof(rate));
-        dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
-        dispatch_source_set_timer(timer, DISPATCH_TIME_NOW, 32 * NSEC_PER_MSEC, 4 * NSEC_PER_MSEC);
-        dispatch_source_set_event_handler(timer, ^{
-            if (++buffer.idleTicks > 3) memset(buffer.ring, 0, sizeof(buffer.ring));
-            float samples[windowSize];
-            memcpy(samples, buffer.ring + buffer.index, (windowSize - buffer.index) * sizeof(float));
-            memcpy(samples + windowSize - buffer.index, buffer.ring, buffer.index * sizeof(float));
-            const char *bytes = (const char *)samples;
-            size_t remaining = sizeof(samples);
-            while (remaining > 0) {
-                ssize_t sent = write(STDOUT_FILENO, bytes, remaining);
-                if (sent <= 0) break;
-                bytes += sent;
-                remaining -= (size_t)sent;
+        float samples[windowSize];
+        float *snapshot = samples;
+        struct pollfd control = {STDIN_FILENO, POLLIN, 0};
+        if (!writePacket(&rate, sizeof(rate))) status = kAudioHardwareUnspecifiedError;
+        while (status == noErr) {
+            // Only the snapshot touches the real-time queue. Pipe I/O stays here.
+            dispatch_sync(queue, ^{
+                if (buffer.idleTicks < 4 && ++buffer.idleTicks == 4) {
+                    memset(buffer.ring, 0, sizeof(buffer.ring));
+                }
+                memcpy(snapshot, buffer.ring + buffer.index, (windowSize - buffer.index) * sizeof(float));
+                memcpy(snapshot + windowSize - buffer.index, buffer.ring, buffer.index * sizeof(float));
+            });
+            if (!writePacket(samples, sizeof(samples))) {
+                status = kAudioHardwareUnspecifiedError;
+                break;
             }
-        });
-        dispatch_resume(timer);
-
-        char byte;
-        while (read(STDIN_FILENO, &byte, sizeof(byte)) > 0) {}
-        dispatch_source_cancel(timer);
+            int ready;
+            do {
+                ready = poll(&control, 1, 32);
+            } while (ready < 0 && errno == EINTR);
+            if (ready != 0) break;
+        }
         AudioDeviceStop(device, proc);
     }
     if (proc) AudioDeviceDestroyIOProcID(device, proc);
@@ -98,6 +123,9 @@ static int capture(void) {
 }
 
 int main(void) {
+    signal(SIGPIPE, SIG_IGN);
+    int flags = fcntl(STDOUT_FILENO, F_GETFL);
+    if (flags < 0 || fcntl(STDOUT_FILENO, F_SETFL, flags | O_NONBLOCK) < 0) return 1;
     @autoreleasepool {
         if (@available(macOS 14.2, *)) return capture();
         return 1;

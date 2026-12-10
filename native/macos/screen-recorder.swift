@@ -17,12 +17,27 @@ struct EventMessage: Codable {
     let path: String?
 }
 
-func emitEvent(_ event: String, message: String? = nil, path: String? = nil) {
-    let payload = EventMessage(event: event, message: message, path: path)
-    if let data = try? JSONEncoder().encode(payload),
-       let line = String(data: data, encoding: .utf8) {
-        FileHandle.standardOutput.write(Data((line + "\n").utf8))
+// All writes come from the command's single lifecycle task.
+func writeOutput(_ data: Data) -> Bool {
+    data.withUnsafeBytes { bytes in
+        guard let base = bytes.baseAddress else { return true }
+        var offset = 0
+        while offset < bytes.count {
+            let n = Darwin.write(STDOUT_FILENO, base.advanced(by: offset), bytes.count - offset)
+            if n < 0 && errno == EINTR { continue }
+            guard n > 0 else { return false }
+            offset += n
+        }
+        return true
     }
+}
+
+@discardableResult
+func emitEvent(_ event: String, message: String? = nil, path: String? = nil) -> Bool {
+    let payload = EventMessage(event: event, message: message, path: path)
+    guard var data = try? JSONEncoder().encode(payload) else { return false }
+    data.append(0x0a)
+    return writeOutput(data)
 }
 
 func listAudioSources() {
@@ -56,9 +71,9 @@ func listAudioSources() {
         }
         options.append(AudioOption(id: "mic:" + uid, name: name, kind: "mic", deviceId: uid))
     }
-    if let data = try? JSONEncoder().encode(options) {
-        FileHandle.standardOutput.write(data)
-        FileHandle.standardOutput.write(Data("\n".utf8))
+    if var data = try? JSONEncoder().encode(options) {
+        data.append(0x0a)
+        if !writeOutput(data) { exit(1) }
     }
 }
 
@@ -121,7 +136,6 @@ func evenDimension(_ value: CGFloat, minimum: Int = 2, maximum: Int = 3840) -> I
 final class ScreenRecorder: NSObject, @unchecked Sendable, SCStreamOutput, SCStreamDelegate, AVCaptureAudioDataOutputSampleBufferDelegate {
     private let args: RecordArgs
     private let writeQueue = DispatchQueue(label: "org.dynamicisland.screen-recorder.write")
-    private let micQueue = DispatchQueue(label: "org.dynamicisland.screen-recorder.mic")
 
     private var writer: AVAssetWriter?
     private var videoInput: AVAssetWriterInput?
@@ -132,15 +146,29 @@ final class ScreenRecorder: NSObject, @unchecked Sendable, SCStreamOutput, SCStr
     private var sessionStarted = false
     private var firstVideoPTS: CMTime = .invalid
     private var stopping = false
-    private let stopLock = NSLock()
-    private var finishedSemaphore = DispatchSemaphore(value: 0)
+    private let stopRequests = AsyncStream<String?>.makeStream()
+
+    private var stopRequested: Bool { writeQueue.sync { stopping } }
 
     init(args: RecordArgs) {
         self.args = args
         super.init()
     }
 
-    func start() async throws {
+    // Only this task starts and stops capture. Callbacks just request a stop.
+    func run() async throws {
+        try await start()
+        if !stopRequested { micSession?.startRunning() }
+        if !stopRequested && !emitEvent("started", path: args.outputPath) {
+            requestStop()
+        }
+        for await error in stopRequests.stream {
+            await stop(error: error)
+            return
+        }
+    }
+
+    private func start() async throws {
         if args.audioMode == "mic" {
             let granted = await requestMicrophonePermission()
             if !granted {
@@ -152,6 +180,7 @@ final class ScreenRecorder: NSObject, @unchecked Sendable, SCStreamOutput, SCStr
             }
         }
 
+        if stopRequested { return }
         let content: SCShareableContent
         do {
             content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -163,6 +192,7 @@ final class ScreenRecorder: NSObject, @unchecked Sendable, SCStreamOutput, SCStr
             )
         }
 
+        if stopRequested { return }
         guard let display = content.displays.first(where: { args.displayID != 0 && $0.displayID == args.displayID })
                 ?? content.displays.first else {
             throw NSError(
@@ -281,8 +311,6 @@ final class ScreenRecorder: NSObject, @unchecked Sendable, SCStreamOutput, SCStr
         self.stream = stream
 
         try await stream.startCapture()
-        micSession?.startRunning()
-        emitEvent("started", path: args.outputPath)
     }
 
     private func requestMicrophonePermission() async -> Bool {
@@ -317,7 +345,7 @@ final class ScreenRecorder: NSObject, @unchecked Sendable, SCStreamOutput, SCStr
         }
         session.addInput(input)
         let output = AVCaptureAudioDataOutput()
-        output.setSampleBufferDelegate(self, queue: micQueue)
+        output.setSampleBufferDelegate(self, queue: writeQueue)
         guard session.canAddOutput(output) else {
             throw NSError(domain: "ScreenRecorder", code: 8, userInfo: [NSLocalizedDescriptionKey: "无法配置麦克风采集"])
         }
@@ -325,19 +353,16 @@ final class ScreenRecorder: NSObject, @unchecked Sendable, SCStreamOutput, SCStr
         self.micSession = session
     }
 
-    private func beginStopping() -> Bool {
-        stopLock.lock()
-        defer { stopLock.unlock() }
-        if stopping {
-            return false
+    func requestStop(error: String? = nil) {
+        writeQueue.async {
+            guard !self.stopping else { return }
+            self.stopping = true
+            self.stopRequests.continuation.yield(error)
+            self.stopRequests.continuation.finish()
         }
-        stopping = true
-        return true
     }
 
-    func stop() async {
-        guard beginStopping() else { return }
-
+    private func stop(error: String?) async {
         micSession?.stopRunning()
         micSession = nil
 
@@ -346,37 +371,25 @@ final class ScreenRecorder: NSObject, @unchecked Sendable, SCStreamOutput, SCStr
             self.stream = nil
         }
 
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            writeQueue.async {
-                guard let writer = self.writer else {
-                    continuation.resume()
-                    return
-                }
-                if self.sessionStarted {
-                    self.videoInput?.markAsFinished()
-                    self.audioInput?.markAsFinished()
-                    writer.finishWriting {
-                        if writer.status == .completed {
-                            emitEvent("stopped", path: self.args.outputPath)
-                        } else {
-                            let msg = writer.error?.localizedDescription ?? "保存录屏文件失败"
-                            emitEvent("error", message: msg)
-                        }
-                        continuation.resume()
-                    }
-                } else {
-                    writer.cancelWriting()
-                    try? FileManager.default.removeItem(atPath: self.args.outputPath)
-                    emitEvent("error", message: "未捕获到有效视频画面")
-                    continuation.resume()
-                }
-            }
+        // The stop request ran after all accepted samples on writeQueue.
+        guard let writer else { return }
+        if sessionStarted {
+            videoInput?.markAsFinished()
+            audioInput?.markAsFinished()
+            await writer.finishWriting()
+        } else {
+            writer.cancelWriting()
+            try? FileManager.default.removeItem(atPath: args.outputPath)
         }
-        finishedSemaphore.signal()
-    }
-
-    func waitUntilFinished() {
-        finishedSemaphore.wait()
+        if let error {
+            emitEvent("error", message: error)
+        } else if !sessionStarted {
+            emitEvent("error", message: "未捕获到有效视频画面")
+        } else if writer.status == .completed {
+            emitEvent("stopped", path: args.outputPath)
+        } else {
+            emitEvent("error", message: writer.error?.localizedDescription ?? "保存录屏文件失败")
+        }
     }
 
     // MARK: - SCStreamOutput
@@ -410,9 +423,7 @@ final class ScreenRecorder: NSObject, @unchecked Sendable, SCStreamOutput, SCStr
     // MARK: - AVCaptureAudioDataOutputSampleBufferDelegate
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard CMSampleBufferDataIsReady(sampleBuffer) else { return }
-        writeQueue.async {
-            self.appendAudioSample(sampleBuffer)
-        }
+        appendAudioSample(sampleBuffer)
     }
 
     private func appendAudioSample(_ sampleBuffer: CMSampleBuffer) {
@@ -426,14 +437,12 @@ final class ScreenRecorder: NSObject, @unchecked Sendable, SCStreamOutput, SCStr
 
     // MARK: - SCStreamDelegate
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        Task {
-            emitEvent("error", message: error.localizedDescription)
-            await self.stop()
-        }
+        requestStop(error: error.localizedDescription)
     }
 }
 
 // Entrypoint
+signal(SIGPIPE, SIG_IGN)
 let cliArgs = Array(CommandLine.arguments.dropFirst())
 guard let subcommand = cliArgs.first else {
     emitEvent("error", message: "missing subcommand")
@@ -483,8 +492,7 @@ case "thumbnail":
                 fputs("failed to encode video thumbnail\n", stderr)
                 exit(1)
             }
-            FileHandle.standardOutput.write(png)
-            exit(0)
+            exit(writeOutput(png) ? 0 : 1)
         } catch {
             fputs("\(error.localizedDescription)\n", stderr)
             exit(1)
@@ -503,12 +511,12 @@ case "record":
     signal(SIGTERM, SIG_IGN)
     let sigInt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global())
     sigInt.setEventHandler {
-        Task { await recorder.stop() }
+        recorder.requestStop()
     }
     sigInt.resume()
     let sigTerm = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global())
     sigTerm.setEventHandler {
-        Task { await recorder.stop() }
+        recorder.requestStop()
     }
     sigTerm.resume()
 
@@ -518,20 +526,20 @@ case "record":
                 break
             }
         }
-        Task { await recorder.stop() }
+        recorder.requestStop()
     }
 
     Task {
         do {
-            try await recorder.start()
+            try await recorder.run()
+            exit(0)
         } catch {
             emitEvent("error", message: error.localizedDescription)
             exit(1)
         }
     }
 
-    recorder.waitUntilFinished()
-    exit(0)
+    dispatchMain()
 
 default:
     emitEvent("error", message: "unknown subcommand")

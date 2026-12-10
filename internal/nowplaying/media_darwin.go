@@ -16,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -209,43 +208,33 @@ func runDarwinStream(ctx context.Context, adapter string, onTrack func(Track)) (
 		return false, false, err
 	}
 
-	var woke atomic.Bool
+	var restart bool
+	var replacement *Track
 	var stateMu sync.Mutex
 	var lastTrack Track
 	var lastEventAt time.Time
 	interval := staleCheckInterval
 	silenceThreshold := staleSilenceThreshold
-	done := make(chan struct{})
+	// Only signal the process group while its leader is still unreaped.
 	var bg sync.WaitGroup
-	defer func() {
-		close(done)
-		bg.Wait()
-	}()
+	bg.Go(func() {
+		<-streamCtx.Done()
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		_ = cmd.Process.Kill()
+		_ = stdout.Close()
+	})
 
-	bg.Add(1)
-	go func() {
-		defer bg.Done()
-		select {
-		case <-streamCtx.Done():
-			killProcessGroup(cmd)
-			_ = stdout.Close()
-		case <-done:
-		}
-	}()
-
-	bg.Add(1)
-	go func() {
-		defer bg.Done()
+	bg.Go(func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		lastTick := time.Now()
 		for {
 			select {
-			case <-done:
+			case <-streamCtx.Done():
 				return
 			case now := <-ticker.C:
 				if sleepWakeDetected(lastTick, now, interval) {
-					woke.Store(true)
+					restart = true
 					cancelStream()
 					return
 				}
@@ -253,7 +242,8 @@ func runDarwinStream(ctx context.Context, adapter string, onTrack func(Track)) (
 
 				stateMu.Lock()
 				cur := lastTrack
-				sinceEvent := now.Sub(lastEventAt)
+				observed := lastEventAt
+				sinceEvent := now.Sub(observed)
 				hasEvent := !lastEventAt.IsZero()
 				stateMu.Unlock()
 
@@ -278,21 +268,25 @@ func runDarwinStream(ctx context.Context, adapter string, onTrack func(Track)) (
 						probed = full
 					}
 					cancelFull()
-					if streamCtx.Err() == nil {
-						onTrack(probed)
+					stateMu.Lock()
+					if lastEventAt != observed || streamCtx.Err() != nil {
+						stateMu.Unlock()
+						continue
 					}
-					woke.Store(true)
+					replacement = &probed
+					restart = true
 					cancelStream()
+					stateMu.Unlock()
 					return
 				}
 				stateMu.Lock()
-				if lastEventAt.Before(now) {
+				if lastEventAt == observed {
 					lastEventAt = now
 				}
 				stateMu.Unlock()
 			}
 		}
-	}()
+	})
 
 	reader := bufio.NewReaderSize(stdout, 64*1024)
 	for {
@@ -322,22 +316,18 @@ func runDarwinStream(ctx context.Context, adapter string, onTrack func(Track)) (
 				readErr = nil
 			}
 			cancelStream()
-			killProcessGroup(cmd)
+			bg.Wait()
 			waitErr := cmd.Wait()
-			if readErr != nil {
-				return gotEvent, woke.Load(), readErr
+			// Deliver watchdog updates on the same goroutine as stream events.
+			if replacement != nil && ctx.Err() == nil {
+				onTrack(*replacement)
 			}
-			return gotEvent, woke.Load(), waitErr
+			if readErr != nil {
+				return gotEvent, restart, readErr
+			}
+			return gotEvent, restart, waitErr
 		}
 	}
-}
-
-func killProcessGroup(cmd *exec.Cmd) {
-	if cmd == nil || cmd.Process == nil {
-		return
-	}
-	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-	_ = cmd.Process.Kill()
 }
 
 const spotifyArtworkScript = `on run argv

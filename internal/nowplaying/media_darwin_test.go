@@ -275,3 +275,44 @@ sleep 30
 		t.Fatal("Watch did not exit after cancel")
 	}
 }
+
+func TestDarwinStreamSerializesWatchdogCallback(t *testing.T) {
+	interval, silence := staleCheckInterval, staleSilenceThreshold
+	staleCheckInterval, staleSilenceThreshold = 20*time.Millisecond, 20*time.Millisecond
+	defer func() { staleCheckInterval, staleSilenceThreshold = interval, silence }()
+	adapter := filepath.Join(t.TempDir(), "media-control")
+	script := `#!/bin/sh
+if [ "$1" = get ]; then
+  echo '{"title":"replacement","playing":true,"duration":180,"elapsedTime":1}'
+  exit 0
+fi
+echo '{"type":"data","payload":{"title":"initial","playing":true,"duration":180,"elapsedTime":1}}'
+sleep 30
+`
+	if err := os.WriteFile(adapter, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	replaced := make(chan struct{})
+	got, restart, _ := runDarwinStream(ctx, adapter, func(track Track) {
+		switch track.Title {
+		case "initial":
+			select {
+			case <-replaced:
+				t.Error("watchdog callback overlapped the stream callback")
+			case <-time.After(250 * time.Millisecond):
+			}
+		case "replacement":
+			close(replaced)
+		}
+	})
+	if !got || !restart {
+		t.Fatalf("got event = %v, restart = %v", got, restart)
+	}
+	select {
+	case <-replaced:
+	default:
+		t.Fatal("missing watchdog update")
+	}
+}

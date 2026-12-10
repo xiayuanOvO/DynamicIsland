@@ -135,3 +135,26 @@ func TestOpenLogDirectory(t *testing.T) {
 		t.Fatalf("pending batch not flushed: %q, %v", data, err)
 	}
 }
+
+func TestAppLogConcurrentRotation(t *testing.T) {
+	store := &appLogStore{}
+	store.init(filepath.Join(t.TempDir(), "app.log"))
+	padding := strings.Repeat("x", 400)
+	var group sync.WaitGroup
+	for i := range 4 {
+		group.Go(func() {
+			for j := range 120 {
+				fmt.Fprintf(store, "%d/%d %s\n", i, j, padding)
+				if j%20 == 0 {
+					store.flush()
+				}
+			}
+		})
+	}
+	group.Wait()
+	store.flush()
+	data, err := os.ReadFile(store.path)
+	if err != nil || len(data) > appLogMaxBytes || !strings.HasSuffix(string(data), store.text()+"\n") {
+		t.Fatalf("rotation lost the latest log entries: size=%d err=%v", len(data), err)
+	}
+}

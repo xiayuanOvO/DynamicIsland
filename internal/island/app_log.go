@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -111,7 +112,7 @@ func (l *appLogStore) flush() {
 		l.mu.Unlock()
 		return
 	}
-	path, lines, batch := l.path, l.lines, l.pending
+	path, lines, batch := l.path, slices.Clone(l.lines), l.pending
 	l.pending = nil
 	l.mu.Unlock()
 
