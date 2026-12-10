@@ -10,8 +10,11 @@ import (
 	"syscall"
 	"unsafe"
 
+	"dynamicisland/internal/winaudio"
+
 	"github.com/go-ole/go-ole"
 	"github.com/moutend/go-wca/pkg/wca"
+	"golang.org/x/sys/windows"
 )
 
 var (
@@ -89,8 +92,8 @@ func guessWindowsTransport(name string) string {
 func listDevices() ([]Device, error) {
 	var devices []Device
 	err := withCOM(func() error {
-		var enumerator *wca.IMMDeviceEnumerator
-		if err := wca.CoCreateInstance(wca.CLSID_MMDeviceEnumerator, 0, wca.CLSCTX_ALL, wca.IID_IMMDeviceEnumerator, &enumerator); err != nil {
+		enumerator, err := winaudio.NewEnumerator()
+		if err != nil {
 			return err
 		}
 		defer enumerator.Release()
@@ -98,13 +101,16 @@ func listDevices() ([]Device, error) {
 		var defaultID string
 		var defaultDev *wca.IMMDevice
 		if enumerator.GetDefaultAudioEndpoint(wca.ERender, wca.EConsole, &defaultDev) == nil && defaultDev != nil {
-			_ = defaultDev.GetId(&defaultID)
+			defaultID, _ = deviceID(defaultDev)
 			defaultDev.Release()
 		}
 
 		var collection *wca.IMMDeviceCollection
 		if err := enumerator.EnumAudioEndpoints(wca.ERender, wca.DEVICE_STATE_ACTIVE, &collection); err != nil {
 			return err
+		}
+		if collection == nil {
+			return errors.New("missing audio device collection")
 		}
 		defer collection.Release()
 
@@ -118,15 +124,14 @@ func listDevices() ([]Device, error) {
 			if collection.Item(i, &dev) != nil || dev == nil {
 				continue
 			}
-			var id string
-			idErr := dev.GetId(&id)
+			id, idErr := deviceID(dev)
 			var name string
 			var store *wca.IPropertyStore
 			if dev.OpenPropertyStore(wca.STGM_READ, &store) == nil && store != nil {
 				var pv wca.PROPVARIANT
 				if store.GetValue(&wca.PKEY_Device_FriendlyName, &pv) == nil {
-					name = pv.String()
-					_ = pv.Clear()
+					name = friendlyName(&pv)
+					propVariantClear.Call(uintptr(unsafe.Pointer(&pv)))
 				}
 				store.Release()
 			}
@@ -155,6 +160,9 @@ func setDefaultDevice(id string) error {
 		if err != nil {
 			return fmt.Errorf("create policy config: %w", err)
 		}
+		if unk == nil {
+			return errors.New("missing policy config")
+		}
 		defer unk.Release()
 		policy := (*iPolicyConfig)(unsafe.Pointer(unk))
 		var firstErr error
@@ -169,8 +177,8 @@ func setDefaultDevice(id string) error {
 
 func withDefaultEndpointVolume(fn func(*wca.IAudioEndpointVolume) error) error {
 	return withCOM(func() error {
-		var enumerator *wca.IMMDeviceEnumerator
-		if err := wca.CoCreateInstance(wca.CLSID_MMDeviceEnumerator, 0, wca.CLSCTX_ALL, wca.IID_IMMDeviceEnumerator, &enumerator); err != nil {
+		enumerator, err := winaudio.NewEnumerator()
+		if err != nil {
 			return err
 		}
 		defer enumerator.Release()
@@ -184,12 +192,9 @@ func withDefaultEndpointVolume(fn func(*wca.IAudioEndpointVolume) error) error {
 		}
 		defer defaultDev.Release()
 
-		var endpointVolume *wca.IAudioEndpointVolume
-		if err := defaultDev.Activate(wca.IID_IAudioEndpointVolume, wca.CLSCTX_ALL, nil, &endpointVolume); err != nil || endpointVolume == nil {
-			if err != nil {
-				return err
-			}
-			return errors.New("activate audio endpoint volume failed")
+		endpointVolume, err := winaudio.Activate[wca.IAudioEndpointVolume](defaultDev, wca.IID_IAudioEndpointVolume)
+		if err != nil {
+			return err
 		}
 		defer endpointVolume.Release()
 
@@ -204,8 +209,10 @@ func getDefaultVolume() (VolumeState, error) {
 		if err := ev.GetMasterVolumeLevelScalar(&level); err != nil {
 			return err
 		}
-		var muted bool
-		_ = ev.GetMute(&muted)
+		muted, err := endpointMuted(ev)
+		if err != nil {
+			return err
+		}
 		state = VolumeState{
 			Level: clampVolume(level),
 			Muted: muted,
@@ -231,4 +238,38 @@ func setDefaultMuted(muted bool) error {
 	return withDefaultEndpointVolume(func(ev *wca.IAudioEndpointVolume) error {
 		return ev.SetMute(muted, nil)
 	})
+}
+
+// go-wca v0.3.0 reads the returned string even when GetId fails.
+func deviceID(dev *wca.IMMDevice) (string, error) {
+	var id *uint16
+	hr, _, _ := syscall.SyscallN(dev.VTable().GetId, uintptr(unsafe.Pointer(dev)), uintptr(unsafe.Pointer(&id)))
+	if int32(hr) < 0 {
+		return "", ole.NewError(hr)
+	}
+	if id == nil {
+		return "", errors.New("missing audio device ID")
+	}
+	defer ole.CoTaskMemFree(uintptr(unsafe.Pointer(id)))
+	return windows.UTF16PtrToString(id), nil
+}
+
+var propVariantClear = windows.NewLazySystemDLL("ole32.dll").NewProc("PropVariantClear")
+
+func friendlyName(pv *wca.PROPVARIANT) string {
+	if pv.VT != ole.VT_LPWSTR || pv.Val == 0 {
+		return ""
+	}
+	// Read the LPWSTR without taking ownership. PropVariantClear frees it.
+	return windows.UTF16PtrToString(*(**uint16)(unsafe.Pointer(&pv.Val)))
+}
+
+func endpointMuted(ev *wca.IAudioEndpointVolume) (bool, error) {
+	// Win32 BOOL is four bytes. go-wca v0.3.0 supplies a one-byte Go bool.
+	var muted int32
+	hr, _, _ := syscall.SyscallN(ev.VTable().GetMute, uintptr(unsafe.Pointer(ev)), uintptr(unsafe.Pointer(&muted)))
+	if int32(hr) < 0 {
+		return false, ole.NewError(hr)
+	}
+	return muted != 0, nil
 }

@@ -6,9 +6,10 @@ import (
 	"errors"
 	"math"
 	"runtime"
-	"syscall"
 	"time"
 	"unsafe"
+
+	"dynamicisland/internal/winaudio"
 
 	"github.com/go-ole/go-ole"
 	"github.com/moutend/go-wca/pkg/wca"
@@ -27,29 +28,24 @@ func captureSystemLevel(ctx context.Context, report func(*[fftSize]float32, int)
 	}
 	defer ole.CoUninitialize()
 
-	var enumerator *wca.IMMDeviceEnumerator
-	if wca.CoCreateInstance(wca.CLSID_MMDeviceEnumerator, 0, wca.CLSCTX_ALL, wca.IID_IMMDeviceEnumerator, &enumerator) != nil {
+	enumerator, err := winaudio.NewEnumerator()
+	if err != nil {
 		return
 	}
 	defer enumerator.Release()
 	var device *wca.IMMDevice
-	if enumerator.GetDefaultAudioEndpoint(wca.ERender, wca.EMultimedia, &device) != nil {
+	if enumerator.GetDefaultAudioEndpoint(wca.ERender, wca.EMultimedia, &device) != nil || device == nil {
 		return
 	}
 	defer device.Release()
-	var client *wca.IAudioClient
-	// go-wca v0.3.0 passes the address of dwClsCtx instead of its value.
-	status, _, _ := syscall.SyscallN(device.VTable().Activate,
-		uintptr(unsafe.Pointer(device)),
-		uintptr(unsafe.Pointer(wca.IID_IAudioClient)),
-		uintptr(wca.CLSCTX_ALL), 0, uintptr(unsafe.Pointer(&client)))
-	if int32(status) < 0 {
+	client, err := winaudio.Activate[wca.IAudioClient](device, wca.IID_IAudioClient)
+	if err != nil {
 		return
 	}
 	defer client.Release()
 
 	var mix *wca.WAVEFORMATEX
-	if client.GetMixFormat(&mix) != nil {
+	if client.GetMixFormat(&mix) != nil || mix == nil {
 		return
 	}
 	defer ole.CoTaskMemFree(uintptr(unsafe.Pointer(mix)))
@@ -71,7 +67,7 @@ func captureSystemLevel(ctx context.Context, report func(*[fftSize]float32, int)
 		return
 	}
 	var capture *wca.IAudioCaptureClient
-	if client.GetService(wca.IID_IAudioCaptureClient, &capture) != nil {
+	if client.GetService(wca.IID_IAudioCaptureClient, &capture) != nil || capture == nil {
 		return
 	}
 	defer capture.Release()
@@ -103,7 +99,7 @@ func captureSystemLevel(ctx context.Context, report func(*[fftSize]float32, int)
 				if capture.GetBuffer(&data, &frames, &flags, nil, nil) != nil {
 					return
 				}
-				if flags&wca.AUDCLNT_BUFFERFLAGS_SILENT != 0 {
+				if data == nil || flags&wca.AUDCLNT_BUFFERFLAGS_SILENT != 0 {
 					for range frames {
 						ring[index] = 0
 						index = (index + 1) % fftSize
