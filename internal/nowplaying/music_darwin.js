@@ -24,6 +24,7 @@ function run(args) {
         album: track.album(),
         duration: track.duration(),
         position: music.playerPosition(),
+        sampled: new Date().toISOString(),
         playing: state === "playing"
     });
 }

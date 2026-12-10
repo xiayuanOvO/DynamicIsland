@@ -3,6 +3,7 @@ package nowplaying
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,9 @@ import (
 )
 
 func TestReadKeepsSystemTimelineWithArtworkFallback(t *testing.T) {
+	old := isMusicRunning
+	isMusicRunning = func() bool { return false }
+	t.Cleanup(func() { isMusicRunning = old })
 	for _, tt := range []struct {
 		name, source, artwork string
 		wantLoader            bool
@@ -314,5 +318,39 @@ sleep 30
 	case <-replaced:
 	default:
 		t.Fatal("missing watchdog update")
+	}
+}
+
+func TestMusicPlayerClockPreservesSystemControls(t *testing.T) {
+	oldCheck, oldRead := isMusicRunning, readMusicState
+	t.Cleanup(func() { isMusicRunning, readMusicState = oldCheck, oldRead })
+	isMusicRunning = func() bool { return true }
+	now := time.Unix(100, 0)
+	system := Track{Title: "示例", Artist: "歌手", Album: "专辑", Source: "com.apple.Music", ID: "remote", Playing: true, Rate: 1, Position: 43.3, Duration: 200, Sampled: now, Seek: true, Artwork: []byte("cover")}
+	for _, tc := range []struct {
+		name     string
+		album    string
+		playing  bool
+		position float64
+		want     float64
+	}{
+		{"system ahead", "专辑", true, 43.1, 43.5},
+		{"already aligned", "专辑", true, 43.4, 43.8},
+		{"different recording", "现场", true, 27, 43.8},
+		{"paused during read", "专辑", false, 27, 43.8},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			readMusicState = func(context.Context) ([]byte, error) {
+				return json.Marshal(map[string]any{"title": system.Title, "artist": system.Artist, "album": tc.album, "playing": tc.playing, "position": tc.position, "sampled": now.Add(100 * time.Millisecond), "id": "local"})
+			}
+			got := resolveDarwinTrack(t.Context(), system, true)
+			if elapsed := got.Elapsed(now.Add(500 * time.Millisecond)); math.Abs(elapsed-tc.want) > 1e-6 || got.Source != system.Source || got.ID != system.ID || !got.Seek || string(got.Artwork) != "cover" {
+				t.Fatalf("elapsed %.3f, track %+v", elapsed, got)
+			}
+		})
+	}
+	readMusicState = func(context.Context) ([]byte, error) { return nil, context.DeadlineExceeded }
+	if got := resolveDarwinTrack(t.Context(), system, true); got.Sampled != now || got.Position != system.Position {
+		t.Fatal("lost system clock on script failure")
 	}
 }

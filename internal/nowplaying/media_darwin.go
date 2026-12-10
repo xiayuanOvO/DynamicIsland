@@ -39,6 +39,7 @@ var (
 
 	// isMusicRunning is a variable so tests can stub NSWorkspace checks.
 	isMusicRunning = isAppleMusicRunning
+	readMusicState = func(ctx context.Context) ([]byte, error) { return runMusicScript(ctx) }
 
 	// Watchdog intervals for detecting silent/stale MediaRemote streams (overridable in tests).
 	staleCheckInterval    = 5 * time.Second
@@ -127,21 +128,37 @@ func resolveDarwinTrack(ctx context.Context, track Track, hasTimeline bool) Trac
 	if track.Source == "com.spotify.client" && track.Title != "" && len(track.Artwork) == 0 {
 		track.ArtworkLoader = spotifyArtworkLoader(track)
 	}
-	if track.Title != "" && track.Playing && (!isMusic || hasTimeline) {
-		if isMusic && len(track.Artwork) == 0 {
+	systemPlaying := track.Title != "" && track.Playing && hasTimeline && isMusic
+	if track.Title != "" && track.Playing && !isMusic {
+		return track
+	}
+	if systemPlaying {
+		if len(track.Artwork) == 0 {
 			track.ArtworkLoader = musicArtworkLoader("", track)
 		}
-		return track
+		if track.Rate != 1 {
+			return track
+		}
 	}
 	if !isMusicRunning() {
 		return track
 	}
-	data, musicErr := runMusicScript(ctx)
+	data, musicErr := readMusicState(ctx)
 	if musicErr == nil && len(data) > 0 {
 		var music Track
 		if json.Unmarshal(data, &music) == nil && music.Title != "" {
 			music.Source = musicScriptSource
-			music.Sampled = time.Now()
+			if systemPlaying {
+				// MediaRemote can lead Music's playback clock. Keep transport
+				// identity and artwork, and use the position at its actual sample time.
+				if music.Playing && music.ArtworkKey() == track.ArtworkKey() && !music.Sampled.IsZero() {
+					track.Position, track.Sampled = music.Position, music.Sampled
+				}
+				return track
+			}
+			if music.Sampled.IsZero() {
+				music.Sampled = time.Now()
+			}
 			music.Rate = 1
 			music.Previous, music.Next, music.Toggle, music.Seek = true, true, true, true
 			if isMusic && track.Title == music.Title && track.Artist == music.Artist {
