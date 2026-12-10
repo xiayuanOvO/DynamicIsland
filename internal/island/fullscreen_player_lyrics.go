@@ -164,6 +164,45 @@ func (p *fullscreenPlayer) timedLyric(c *ui.Context, line lyrics.Line, l playerL
 	return true
 }
 
+// A seek acknowledgement can arrive after the first short word has ended.
+// Keep the selected row ready, then let its sweep catch up on the media clock.
+type wordSeek struct {
+	line    *lyrics.Line
+	sampled time.Time
+	landed  float64
+}
+
+func (s *wordSeek) display(l playerLyricState, index int, sampled time.Time) playerLyricState {
+	if s.line == nil {
+		return l
+	}
+	if index >= len(l.lines) || s.line != &l.lines[index] {
+		*s = wordSeek{}
+		return l
+	}
+	start := s.line.Words[0].Start
+	if s.landed == 0 {
+		if sampled.Equal(s.sampled) || l.index != index {
+			l.index, l.pos, l.playing = index, start, false
+			return l
+		}
+		if l.pos <= start || l.pos-start > 0.5 {
+			*s = wordSeek{}
+			return l
+		}
+		s.landed = l.pos
+	}
+	if l.index == index && l.pos >= s.landed {
+		pos := start + (l.pos-s.landed)*1.35
+		if pos < l.pos {
+			l.pos = pos
+			return l
+		}
+	}
+	*s = wordSeek{}
+	return l
+}
+
 func (p *fullscreenPlayer) scrollingLyrics(c *ui.Context, a *island, l playerLyricState, box ui.Rect, align ui.Align, size, opacity float32) {
 	defer measurePerformance().finish("构建/全屏滚动歌词")
 	p.lyricArea = box
@@ -183,11 +222,15 @@ func (p *fullscreenPlayer) scrollingLyrics(c *ui.Context, a *island, l playerLyr
 		focus   float32
 		until   time.Time
 		seeking bool
+		words   wordSeek
 	}
 	scroll := ui.Local(viewport, "scroll", func() lyricScroll { return lyricScroll{} })
 	end := float32(len(l.lines) - 1)
 	target := float32(max(l.index, 0))
-	if scroll.seeking && scroll.focus == target {
+	if scroll.seeking && !scroll.until.After(c.Now()) {
+		scroll.words = wordSeek{}
+	}
+	if scroll.seeking && l.index == int(scroll.focus) && (scroll.words.line == nil || !track.Sampled.Equal(scroll.words.sampled)) {
 		scroll.until = time.Time{}
 	}
 	if remaining := scroll.until.Sub(c.Now()); remaining > 0 {
@@ -210,10 +253,12 @@ func (p *fullscreenPlayer) scrollingLyrics(c *ui.Context, a *island, l playerLyr
 		}
 		scroll.focus = clamp32(scroll.focus+ev.DY/pitch, 0, end)
 		scroll.seeking = false
+		scroll.words = wordSeek{}
 		scroll.until = ev.Time.Add(browseTimeout)
 		p.lastInput = ev.Time
 		return true
 	})
+	l = scroll.words.display(l, int(scroll.focus), track.Sampled)
 	focus := scroll.focus
 	anchor := box.H * 0.43
 	first := max(0, int(focus-anchor/pitch)-1)
@@ -245,8 +290,11 @@ func (p *fullscreenPlayer) scrollingLyrics(c *ui.Context, a *island, l playerLyr
 					// A display delay can otherwise skip the first syllables.
 					// Limit pre-roll so large manual corrections still reach the verse.
 					start := line.At
+					scroll.words = wordSeek{}
 					if len(line.Words) > 0 {
 						start = min(start, line.Words[0].Start)
+						scroll.words = wordSeek{line: &l.lines[i], sampled: track.Sampled}
+						l.index, l.pos, l.playing = i, line.Words[0].Start, false
 					}
 					const maxPreRoll = 0.8
 					seekOffset := l.offset + min(maxPreRoll, max(0, -l.offset))
