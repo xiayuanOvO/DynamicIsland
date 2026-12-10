@@ -63,11 +63,14 @@ func (s lyricStyle) highlightColor() ui.Color {
 }
 
 type lyricCacheEntry struct {
+	autoOffset float64
 	lines      lyrics.Lines
 	retryAfter time.Time
 }
 
 type lyricOverlay struct {
+	alignment       lyricAlignment
+	needsAudio      bool
 	win             *mygo.Window
 	cache           map[lyrics.Song]lyricCacheEntry
 	offsets         map[string]float64
@@ -170,6 +173,7 @@ func (a *island) playbackLines(c *ui.Context, song lyrics.Song) lyrics.Lines {
 		go func() {
 			timer := measurePerformance()
 			lines, downloaded := loader(context.Background(), folder, song)
+			autoOffset := overlay.diskCache.LoadAlignment(song, lines)
 			timer.finish("后台/歌词加载")
 			apply := func() {
 				overlay.loading = false
@@ -193,7 +197,7 @@ func (a *island) playbackLines(c *ui.Context, song lyrics.Song) lyrics.Lines {
 				if len(lines) == 0 {
 					retryAfter = requestedAt.Add(lyricEmptyRetryTTL)
 				}
-				overlay.cache[song] = lyricCacheEntry{lines: lines, retryAfter: retryAfter}
+				overlay.cache[song] = lyricCacheEntry{lines: lines, autoOffset: autoOffset, retryAfter: retryAfter}
 			}
 			if overlay.dispatch != nil {
 				overlay.dispatch(apply)
@@ -204,11 +208,13 @@ func (a *island) playbackLines(c *ui.Context, song lyrics.Song) lyrics.Lines {
 			}
 		}()
 	}
+	a.alignLyrics(c, song, entry)
 	return lines
 }
 
 func (a *island) updateLyrics(c *ui.Context, frame islandFrame, width, height int) {
 	overlay := &a.lyrics
+	overlay.needsAudio = false
 	track := a.media.track
 	now := c.Now()
 	var song lyrics.Song

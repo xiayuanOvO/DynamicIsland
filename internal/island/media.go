@@ -342,6 +342,12 @@ func scheduleWaveFrame(c *ui.Context, delay time.Duration) {
 func (a *island) updateWave(c *ui.Context, showWave bool) {
 	m := &a.media
 	if !showWave {
+		if a.lyrics.needsAudio && a.player == nil && a.win != nil && a.win.IsVisible() {
+			if m.capture == nil {
+				m.capture = audiolevel.Start(a.win.Invalidate)
+			}
+			return
+		}
 		m.stopWave()
 		return
 	}

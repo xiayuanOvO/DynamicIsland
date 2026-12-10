@@ -23,14 +23,15 @@ type Line struct {
 	At          float64
 	End         float64 `json:"End,omitempty"`
 	Text        string
-	Translation string `json:"Translation,omitempty"`
-	Words       []Word `json:"Words,omitempty"`
+	Translation string  `json:"Translation,omitempty"`
+	Words       []Word  `json:"Words,omitempty"`
+	ReferenceAt float64 `json:"ReferenceAt,omitempty"`
 }
 
 type Lines []Line
 
 func (l Line) Equal(other Line) bool {
-	return l.At == other.At && l.End == other.End && l.Text == other.Text && l.Translation == other.Translation && slices.Equal(l.Words, other.Words)
+	return l.At == other.At && l.ReferenceAt == other.ReferenceAt && l.End == other.End && l.Text == other.Text && l.Translation == other.Translation && slices.Equal(l.Words, other.Words)
 }
 
 var simplifiedChinese = sync.OnceValue(func() *gocc.Converter {
