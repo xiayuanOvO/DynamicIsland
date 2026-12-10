@@ -1,0 +1,39 @@
+package main
+
+var Progress, Mode, Leaving float
+
+func grain(p vec2) float {
+    v := fract(vec3(p.x,p.y,p.x)*vec3(0.1031,0.1030,0.0973))
+    v += dot(v,v.yzx+33.33)
+    return fract((v.x+v.y)*v.z)
+}
+
+func LayerEffect(pos vec2) vec4 {
+    size := rectSize()
+    uv := pos/size
+    t := Progress
+    src := layerSample(pos)
+    if Mode < 0.5 {
+        // An uneven wet edge crosses the strokes, leaving a narrow dark red fringe.
+        edge := mix(uv.y,1.0-uv.y,Leaving)+0.09*sin(uv.x*16.0)+0.04*sin(uv.x*43.0+uv.y*9.0)
+        d := t*1.45-0.22-edge+0.075*grain(floor(pos*0.6))
+        src.rgb *= mix(vec3(0.86,0.28,0.12),vec3(1),smoothstep(0.0,0.18,d))
+        return src*smoothstep(-0.07,0.04,d)
+    }
+    if Mode < 1.5 {
+        // Sample displaced fragments of the actual type so empty space stays clear.
+        cell := floor(pos/max(1.5,size.y*0.017))
+        a := grain(cell)
+        b := grain(cell+31.7)
+        spread := (1.0-t)*size.y
+        dust := layerSample(pos+vec2((a-0.5)*0.45,0.32*b)*spread)
+        gold := vec4(vec3(1.0,0.48+0.42*a,0.19)*dust.a,dust.a)
+        return mix(gold,src,smoothstep(0.0,0.46,t-0.54*b))
+    }
+    // Two offset impressions converge on the original type.
+    delta := vec2(0.16,-0.055)*size.y*(1.0-t)
+    a := layerSample(pos+delta).a
+    b := layerSample(pos-delta).a
+    trail := vec4(1.0,0.18,0.08,1.0)*a+vec4(1.0,0.68,0.32,1.0)*b*(1.0-a)
+    return src+trail*(1.0-src.a)*(1.0-t)*0.94
+}

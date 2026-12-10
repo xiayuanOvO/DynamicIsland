@@ -551,11 +551,137 @@ func TestPlayerOrbitRays(t *testing.T) {
 	}
 }
 
+func TestPoemWordProgressAndSeek(t *testing.T) {
+	p, a := testPlayer(t)
+	p.opacity = 0
+	a.settings.ShowLyricTranslation = true
+	song := songForTrack(a.media.track)
+	line := lyrics.Line{At: 10, Text: "春风拂面明月照山", Translation: "Spring breeze, moonlight", Words: []lyrics.Word{
+		{Text: "春风", Start: 10, End: 10.8}, {Text: "拂", Start: 10.8, End: 11.1}, {Text: "面", Start: 11.1, End: 13.6},
+		{Text: "明月", Start: 14, End: 15}, {Text: "照山", Start: 15, End: 16},
+	}}
+	a.lyrics.cache[song] = lyricCacheEntry{lines: lyrics.Lines{line, {At: 17, Text: "下一句"}}}
+	a.media.track.Position = 11.6
+	v := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill().Background(ink).Children(func() { p.poemLayout(c, a, 800, 520) })
+	}, 800, 520)
+	before := bytes.Clone(v.Image().Pix)
+	a.media.track.Position = 13.9
+	v.Frame()
+	if !bytes.Equal(before, v.Image().Pix) {
+		t.Fatal("second phrase appeared during the sustained note or rest")
+	}
+	a.media.track.Position = 14.35
+	v.Frame()
+	if bytes.Equal(before, v.Image().Pix) {
+		t.Fatal("second phrase missing at its word onset")
+	}
+	a.lyrics.offsets = map[string]float64{lyricOffsetKey(song): -0.5}
+	v.Frame()
+	if !bytes.Equal(before, v.Image().Pix) {
+		t.Fatal("negative lyric offset did not rewind the reveal")
+	}
+	a.lyrics.offsets = nil
+	a.media.track.Position = 13.9
+	a.media.track.Playing, a.media.track.Rate, a.media.track.Sampled = true, 2, v.Now()
+	v.Frame()
+	v.Advance(160 * time.Millisecond)
+	if bytes.Equal(before, v.Image().Pix) {
+		t.Fatal("next onset did not wake at double playback speed")
+	}
+	a.media.track.Playing = false
+	a.media.track.Position = 11.6
+	v.Frame()
+	if !bytes.Equal(before, v.Image().Pix) {
+		t.Fatal("paused seek showed unsung words")
+	}
+}
+
+func TestPoemHidesUpcomingWords(t *testing.T) {
+	for _, effect := range playerWordEffects {
+		t.Run(effect.name, func(t *testing.T) {
+			p, a := testPlayer(t)
+			p.opacity = 0
+			a.settings.PlayerWordEffect = effect.id
+			lines := lyrics.Lines{{At: 10}}
+			a.lyrics.cache[songForTrack(a.media.track)] = lyricCacheEntry{lines: lines}
+			render := func(pos float64, tail string) []byte {
+				const start = "春风吹过远山明月照亮长街"
+				lines[0].Text = start + tail
+				lines[0].Words = []lyrics.Word{{Text: start, Start: 10, End: 13}, {Text: tail, Start: 16, End: 18}}
+				a.media.track.Position = pos
+				v := ui.NewTester(func(c *ui.Context) { p.poemLayout(c, a, 840, 540) }, 840, 540)
+				return v.Image().Pix
+			}
+			if !bytes.Equal(render(14, "流水潺潺"), render(14, "星光点点")) {
+				t.Fatal("changing unsung words affected the displayed lyric")
+			}
+			if bytes.Equal(render(18, "流水潺潺"), render(18, "星光点点")) {
+				t.Fatal("last words never appeared")
+			}
+		})
+	}
+}
+
+func TestPoemCueTiming(t *testing.T) {
+	line := lyrics.Line{At: 20, Text: "春风拂面明月照山"}
+	text := []rune(line.Text)
+	for _, duration := range []float64{2, 8} {
+		cues := poemCues(line, text, 4, line.At+duration)
+		if cues[4].at != line.At+duration/2 || cues[7].at+cues[7].fade > line.At+duration {
+			t.Fatalf("phrase timing for %vs: %v", duration, cues)
+		}
+	}
+	line.Words = []lyrics.Word{{Text: "春风", Start: 20.4, End: 21.6}, {Text: "拂面", Start: 22, End: 23}, {Text: "明月照山", Start: 26, End: 28}}
+	cues := poemCues(line, text, 4, 28)
+	for i, want := range []float64{20.4, 21, 22, 22.5, 26, 26.5, 27, 27.5} {
+		if math.Abs(cues[i].at-want) > 1e-6 {
+			t.Fatalf("glyph %d onset %f, want %f", i, cues[i].at, want)
+		}
+	}
+}
+
+func TestPoemImpressionTransitions(t *testing.T) {
+	var entering [][]byte
+	var settled []byte
+	for _, motion := range []poemTransition{poemInk, poemGold, poemEcho, poemFold} {
+		progress := float32(0.55)
+		leaving := false
+		v := ui.NewTester(func(c *ui.Context) {
+			ui.Box(c).Fill().Background(ink).Center().Children(func() {
+				box := ui.Box(c).Size(96, 96).Center()
+				motion.impression(box, progress, leaving)
+				box.Children(func() { ui.Text(c, "风").Font(poemFont).FontSize(48).TextColor(white) })
+			})
+		}, 128, 128)
+		frame := bytes.Clone(v.Image().Pix)
+		for _, previous := range entering {
+			if bytes.Equal(frame, previous) {
+				t.Fatalf("transition %d duplicates another entrance", motion)
+			}
+		}
+		entering = append(entering, frame)
+		progress = 1
+		v.Frame()
+		if settled == nil {
+			settled = bytes.Clone(v.Image().Pix)
+		}
+		if !bytes.Equal(settled, v.Image().Pix) || bytes.Equal(frame, settled) {
+			t.Fatalf("transition %d did not settle to the original glyph (unchanged=%v)", motion, bytes.Equal(frame, settled))
+		}
+		leaving, progress = true, 0.4
+		v.Frame()
+		if bytes.Equal(settled, v.Image().Pix) {
+			t.Fatalf("missing exit for %d", motion)
+		}
+	}
+}
+
 func TestPoemStyleSequence(t *testing.T) {
 	for _, song := range []string{"潮汐", "山行", "星夜"} {
 		var recent []poemComposition
 		var layouts [8]bool
-		var transitions [5]bool
+		var transitions [9]bool
 		for i := range 120 {
 			mode, move := poemStyle(song, i)
 			if slices.Contains(recent, mode) {

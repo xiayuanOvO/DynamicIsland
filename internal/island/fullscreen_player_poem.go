@@ -7,8 +7,12 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
+
+	"dynamicisland/internal/lyrics"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/shader"
 )
 
 // Keep the small, fast sparks sharp even when the smoke is rendered at low resolution.
@@ -37,7 +41,7 @@ const (
 	poemColumn
 	poemSeal
 	poemTwin
-	poemMoon
+	poemScroll
 	poemInitial
 	poemSlope
 	poemCouplet
@@ -51,14 +55,38 @@ const (
 	poemGather
 	poemFall
 	poemFan
+	poemInk
+	poemGold
+	poemEcho
+	poemFold
 )
+
+var poemImpression = lyricShader("poem")
+
+// Process only the text currently entering or leaving, never the full window.
+func (motion poemTransition) impression(el ui.Element, t float32, leaving bool) {
+	if t >= 1 || t <= 0 {
+		return
+	}
+	if motion == poemFold {
+		el.TransformOrigin(0.5, 0.5).Scale(1, 0.08+0.92*t).Rotate((1 - t) * -6)
+		return
+	}
+	direction := float32(0)
+	if leaving {
+		direction = 1
+	}
+	el.Effect(poemImpression().Effect(shader.Options{Uniforms: map[string]any{
+		"Progress": t, "Mode": float32(motion - poemInk), "Leaving": direction,
+	}}))
+}
 
 // Shuffle disjoint sets of four. Even across a boundary, a composition has
 // at least four other lines before it can recur. Seeking needs no history.
 func poemStyle(song string, index int) (poemComposition, poemTransition) {
 	seed := uint64(crc32.ChecksumIEEE([]byte(song)))
 	group := index / 4
-	order := [4]poemComposition{poemStagger, poemColumn, poemMoon, poemInitial}
+	order := [4]poemComposition{poemStagger, poemColumn, poemScroll, poemInitial}
 	if group%2 != 0 {
 		order = [4]poemComposition{poemTwin, poemSlope, poemSeal, poemCouplet}
 	}
@@ -69,10 +97,53 @@ func poemStyle(song string, index int) (poemComposition, poemTransition) {
 	}
 	rng.Shuffle(len(order)-first, func(i, j int) { order[first+i], order[first+j] = order[first+j], order[first+i] })
 	// Use a separate sequence for movement so a layout can enter differently each time.
-	moves := [5]poemTransition{poemFocus, poemUnroll, poemGather, poemFall, poemFan}
+	moves := [...]poemTransition{poemFocus, poemUnroll, poemGather, poemFall, poemFan, poemInk, poemGold, poemEcho, poemFold}
 	rng = rand.New(rand.NewPCG(seed^0x706f656d, uint64(index/len(moves))))
 	rng.Shuffle(len(moves), func(i, j int) { moves[i], moves[j] = moves[j], moves[i] })
 	return order[index%len(order)], moves[index%len(moves)]
+}
+
+// Keep the full composition in place while the singer advances through it.
+// Split a multi-character word only within its own interval, never into a rest.
+type poemCue struct{ at, fade float64 }
+
+func poemCues(line lyrics.Line, text []rune, cut int, end float64) []poemCue {
+	cues := make([]poemCue, 0, len(text))
+	for _, word := range line.Words {
+		n := utf8.RuneCountInString(word.Text)
+		step := (word.End - word.Start) / float64(n)
+		at := word.Start
+		for i, ch := range []rune(word.Text) {
+			if unicode.Is(unicode.Han, ch) {
+				at = word.Start + float64(i)*step
+			}
+			cues = append(cues, poemCue{at, min(0.24, step*0.8)})
+		}
+	}
+	if len(cues) == len(text) {
+		return cues
+	}
+	cues = cues[:0]
+	// Without word timings, stagger each phrase around its share of the line.
+	duration := end - line.At
+	for i := range text {
+		start, stop := 0, len(text)
+		if cut > 0 {
+			if i < cut {
+				stop = cut
+			} else {
+				start = cut
+			}
+		}
+		from := line.At + duration*float64(start)/float64(len(text))
+		span := duration * float64(stop-start) / float64(len(text))
+		spread := span * 0.8
+		if cut > 0 {
+			spread = min(0.42, span*0.42)
+		}
+		cues = append(cues, poemCue{from + spread*float64(i-start)/float64(stop-start), min(0.35, span*0.19)})
+	}
+	return cues
 }
 
 func (p *fullscreenPlayer) poemLayout(c *ui.Context, a *island, w, h float32) ui.Point {
@@ -82,7 +153,7 @@ func (p *fullscreenPlayer) poemLayout(c *ui.Context, a *island, w, h float32) ui
 	cx, cy := w/2, stage*0.5
 	focus := ui.Point{X: 0.5, Y: cy / h}
 	p.transport(c, a, min(w-40, 560), false)
-	if !ok || line.Text == "" {
+	if !ok || strings.TrimSpace(line.Text) == "" {
 		ui.Column(c.Key("poem-title")).Absolute().Left(w * 0.1).Top(cy - h*0.05).Width(w * 0.8).Font(poemFont).Children(func() { a.media.playerTitle(c, h) })
 		return focus
 	}
@@ -96,31 +167,32 @@ func (p *fullscreenPlayer) poemLayout(c *ui.Context, a *island, w, h float32) ui
 	}
 	reduce := c.Preferences().ReduceMotion
 	anim := !reduce && l.playing && a.media.track.Rate > 0
-	age := l.pos - line.At
-	enter := 0.62
+	end := line.End
 	out := float32(1)
 	if next, found := l.lines.LineAt(l.index + 1); found && next.At > line.At {
-		duration := next.At - line.At
-		enter = min(enter, duration*0.24)
+		if end <= line.At || end > next.At {
+			end = next.At
+		}
 		if anim {
-			exit := min(0.34, duration*0.16)
+			exit := min(0.34, (next.At-line.At)*0.16)
+			if n := len(line.Words); n > 0 {
+				exit = min(exit, (next.At-line.Words[n-1].Start)*0.3)
+			}
 			remaining := next.At - l.pos
-			out = clamp32(float32(remaining/exit), 0, 1)
 			if remaining > exit {
 				c.After(time.Duration((remaining - exit) / a.media.track.Rate * float64(time.Second)))
+			} else if exit > 0 {
+				out = clamp32(float32(remaining/exit), 0, 1)
+				c.AnimationFrame()
 			}
 		}
 	}
-	if anim && (age < enter*2.6 || out < 1) {
-		c.AnimationFrame()
-	}
-	// Use the media position so seeking directly to a verse gives the same composition.
-	reveal := func(delay float64) float32 {
-		if !anim {
-			return 1
+	if end <= line.At {
+		// A final LRC line has no next cue. Do not stretch it across a long outro.
+		end = line.At + min(6, max(1.5, float64(n)*0.35))
+		if a.media.track.Duration > line.At {
+			end = min(end, a.media.track.Duration)
 		}
-		t := clamp32(float32((age-delay)/enter), 0, 1)
-		return t * t * (3 - 2*t)
 	}
 	verse := l.index
 	for _, prev := range l.lines[:l.index] {
@@ -134,6 +206,47 @@ func (p *fullscreenPlayer) poemLayout(c *ui.Context, a *island, w, h float32) ui
 		mode, vertical = poemCouplet, false
 	}
 	custom := l.effect != wordDefault && len(line.Words) > 0 && !reduce
+	plainText := custom || n > 14 || han*2 < n || n < 4
+	split := !plainText && mode == poemStagger && n >= 6
+	paired := split || !plainText && (mode == poemTwin || mode == poemCouplet)
+	count := n
+	cut := 0
+	if paired {
+		cut = n / 2
+		if mode == poemTwin {
+			cut = (n + 1) / 2
+		}
+		// Prefer a natural phrase boundary near the middle of the line.
+		for i, ch := range text {
+			if (unicode.IsPunct(ch) || unicode.IsSpace(ch)) && i+1 >= n/3 && i+1 <= n-n/3 {
+				cut = i + 1
+				break
+			}
+		}
+		count = max(cut, n-cut)
+	}
+	cues := poemCues(line, text, cut, end)
+	// Schedule only the next onset while resting. A pause or seek evaluates
+	// exactly the same cue positions without advancing an animation clock.
+	nextAt := math.Inf(1)
+	progress := make([]float32, n)
+	for i, cue := range cues {
+		switch {
+		case reduce || l.pos >= cue.at+cue.fade:
+			progress[i] = 1
+		case l.pos < cue.at:
+			nextAt = min(nextAt, cue.at)
+		default:
+			t := float32((l.pos - cue.at) / cue.fade)
+			progress[i] = t * t * (3 - 2*t)
+			if anim {
+				c.AnimationFrame()
+			}
+		}
+	}
+	if anim && !math.IsInf(nextAt, 1) {
+		c.After(time.Duration((nextAt - l.pos) / a.media.track.Rate * float64(time.Second)))
+	}
 	width := min(w*0.86, stage*1.6)
 	translation := ""
 	if a.settings.ShowLyricTranslation {
@@ -142,7 +255,7 @@ func (p *fullscreenPlayer) poemLayout(c *ui.Context, a *island, w, h float32) ui
 	root := ui.Box(c.Key("poem")).Absolute().Left(0).Top(0).Size(w, stage).Opacity(out).Font(poemFont)
 	// Move the whole verse on exit, including translations and decorative type.
 	exit := 1 - out
-	if exit > 0 {
+	if exit > 0 && motion < poemInk {
 		switch motion {
 		case poemUnroll:
 			root.Translate(width*0.08*exit, 0)
@@ -176,13 +289,16 @@ func (p *fullscreenPlayer) poemLayout(c *ui.Context, a *island, w, h float32) ui
 						size *= 1.09
 					}
 				}
-				t := reveal(float64(i) * enter * 0.85)
+				t := progress[k]
+				if t == 0 {
+					continue
+				}
 				ui.Box(c.Key(i)).Absolute().Left(x-size*0.7).Top(y-size*0.7).Size(size*1.4, size*1.4).Center().AccessHidden(true).Scale(1.14-0.14*t, 1.14-0.14*t).Opacity(t * 0.29).Children(func() {
 					ui.Text(c, string(text[k])).FontSize(size).FontWeight(600).TextColor(ui.Hex("#f4e6dc"))
 				})
 			}
 		}
-		if custom || n > 14 || han*2 < n || n < 4 {
+		if plainText {
 			size := min(width*0.084, stage*0.091)
 			align := ui.Center
 			if mode == poemInitial || mode == poemSlope {
@@ -191,9 +307,11 @@ func (p *fullscreenPlayer) poemLayout(c *ui.Context, a *island, w, h float32) ui
 			if mode == poemTwin || mode == poemCouplet {
 				align = ui.End
 			}
-			t := reveal(0)
+			t := progress[0]
 			plain := ui.Column(c.Key("plain")).Absolute().Left(cx-width/2).Top(cy-size*2).Size(width, size*4).Justify(ui.Center).Opacity(t)
-			if t < 1 {
+			if motion >= poemInk {
+				motion.impression(plain, min(t, out), exit > 0)
+			} else if t < 1 {
 				switch motion {
 				case poemUnroll:
 					plain.Translate(-size*(1-t), 0)
@@ -208,7 +326,15 @@ func (p *fullscreenPlayer) poemLayout(c *ui.Context, a *island, w, h float32) ui
 				}
 			}
 			plain.Children(func() {
-				p.currentLyric(c, line, l, width, size, align)
+				l.hideUpcoming = true
+				if !custom || !p.timedLyric(c, line, l, width, size, align, 600, white) {
+					// Transparent suffix preserves wrapping and alignment as text appears.
+					visible := 0
+					for visible < n && progress[visible] > 0 {
+						visible++
+					}
+					ui.RichText(c, ui.Span{Text: string(text[:visible]), Color: white}, ui.Span{Text: string(text[visible:])}).Width(width).MaxLines(2).Ellipsis("…").TextAlign(align).FontSize(size).FontWeight(600).TextColor(ui.Transparent).Label(line.Text)
+				}
 				a.playerTranslation(c, translation, width, size, align, white)
 			})
 			return
@@ -220,23 +346,6 @@ func (p *fullscreenPlayer) poemLayout(c *ui.Context, a *island, w, h float32) ui
 		} else if mode == poemSeal {
 			accent = 0
 		}
-		split := mode == poemStagger && n >= 6
-		paired := split || mode == poemTwin || mode == poemCouplet
-		count := n
-		cut := n / 2
-		if paired {
-			if mode == poemTwin {
-				cut = (n + 1) / 2
-			}
-			// Prefer a natural phrase boundary near the middle of the line.
-			for i, ch := range text {
-				if (unicode.IsPunct(ch) || unicode.IsSpace(ch)) && i+1 >= n/3 && i+1 <= n-n/3 {
-					cut = i + 1
-					break
-				}
-			}
-			count = max(cut, n-cut)
-		}
 		size := min(stage*0.074, width/(float32(count)+1)*0.96)
 		if split {
 			size = min(size, width*0.45/(float32(count)+0.6))
@@ -247,7 +356,7 @@ func (p *fullscreenPlayer) poemLayout(c *ui.Context, a *island, w, h float32) ui
 				size *= 0.86
 				seal := size * 0.8
 				red := ui.Hex("#bd4431")
-				ui.Box(c.Key("seal")).Absolute().Left(cx-size*1.85).Top(cy+stage*0.14).Size(seal, seal).Center().Radius(seal*0.1).Border(max(1, seal*0.05), red).Opacity(0.78 * reveal(enter)).AccessHidden(true).Children(func() {
+				ui.Box(c.Key("seal")).Absolute().Left(cx-size*1.85).Top(cy+stage*0.14).Size(seal, seal).Center().Radius(seal*0.1).Border(max(1, seal*0.05), red).Opacity(0.78 * progress[0]).AccessHidden(true).Children(func() {
 					ui.Text(c, string(text[0])).FontSize(seal * 0.8).FontWeight(600).TextColor(red)
 				})
 			}
@@ -256,11 +365,23 @@ func (p *fullscreenPlayer) poemLayout(c *ui.Context, a *island, w, h float32) ui
 		switch mode {
 		case poemTwin:
 			size = min(width*0.14, stage*0.52/(float32(count)*1.34))
-			ui.Box(c.Key("spine")).Absolute().Left(cx-0.5).Top(cy-stage*0.31).Size(1, stage*0.55).Background(ui.Hex("#ebbd85").Alpha(0.56)).TransformOrigin(0.5, 0).Scale(1, reveal(0))
-		case poemMoon:
-			size = min(width/(float32(n)*1.37), stage*0.095)
-			radius := min(width*0.185, stage*0.237)
-			ui.Box(c.Key("moon")).Absolute().Left(cx-radius).Top(cy-radius*1.2).Size(2*radius, 2*radius).Radius(radius).Gradient(ui.Hex("#f8daae").Alpha(0.26), ui.Hex("#db7541").Alpha(0.01), 174).Border(1, ui.Hex("#ffe1aa").Alpha(0.34)).Opacity(reveal(0))
+			ui.Box(c.Key("spine")).Absolute().Left(cx-0.5).Top(cy-stage*0.31).Size(1, stage*0.55).Background(ui.Hex("#ebbd85").Alpha(0.56)).TransformOrigin(0.5, 0).Scale(1, progress[0])
+		case poemScroll:
+			size = min(width/(float32(n)*1.42), stage*0.102)
+			// Advance the underline only as each sung character settles.
+			var shown float32
+			for _, v := range progress {
+				shown += v
+			}
+			if shown > 0 {
+				pitch := size * 1.42
+				left := cx - float32(n)*pitch/2
+				y := cy + size*0.81
+				gold := ui.Hex("#eec58c")
+				ui.Box(c.Key("rule")).Absolute().Left(left).Top(y).Size(pitch*shown, max(1, size*0.022)).Gradient(gold.Alpha(0.12), gold.Alpha(0.86), 90)
+				mark := size * 0.13
+				ui.Box(c.Key("point")).Absolute().Left(left+pitch*shown-mark/2).Top(y-mark/2).Size(mark, mark).Rotate(45).Background(gold).Opacity(progress[0])
+			}
 		case poemInitial:
 			size = min(width/(float32(n)*1.28+1.65), stage*0.105)
 		case poemSlope:
@@ -294,10 +415,9 @@ func (p *fullscreenPlayer) poemLayout(c *ui.Context, a *island, w, h float32) ui
 					if i == start {
 						factor = 1.38
 					}
-				case poemMoon:
-					x += offset * size * 1.31
-					y += stage * (0.68*u*u - 0.105)
-					factor = 1.2 - 0.6*max(u, -u)
+				case poemScroll:
+					x += offset * size * 1.42
+					factor = 1
 				case poemInitial:
 					x += offset * size * 1.24
 					if i == 0 {
@@ -330,18 +450,16 @@ func (p *fullscreenPlayer) poemLayout(c *ui.Context, a *island, w, h float32) ui
 					}
 					x += offset * size * 1.24
 				}
-				delay := float64(i) * enter / float64(n)
-				if paired && group == 1 {
-					delay += enter * 0.54
+				t := progress[i]
+				if t == 0 {
+					continue
 				}
-				if motion == poemGather {
-					delay = float64(max(u, -u)) * enter * 1.7
-				}
-				t := reveal(delay)
 				d := 1 - t
 				half := size * max(1, factor)
 				glyph := ui.Box(c.Key(i)).Absolute().Left(x-half).Top(y-half).Size(2*half, 2*half).Center().AccessHidden(true).Opacity(t)
-				if d > 0 {
+				if motion >= poemInk {
+					motion.impression(glyph, min(t, out), exit > 0)
+				} else if d > 0 {
 					switch motion {
 					case poemUnroll:
 						glyph.Translate(-size*1.4*d, 0).Scale(1-0.55*d, 1)
@@ -361,13 +479,13 @@ func (p *fullscreenPlayer) poemLayout(c *ui.Context, a *island, w, h float32) ui
 			}
 		})
 		if translation != "" {
-			if cut := strings.IndexAny(translation, ",，;；"); split && cut > 0 {
-				parts := []string{translation[:cut], strings.TrimSpace(strings.TrimLeft(translation[cut:], ",，;；"))}
+			if sep := strings.IndexAny(translation, ",，;；"); split && sep > 0 {
+				parts := []string{translation[:sep], strings.TrimSpace(strings.TrimLeft(translation[sep:], ",，;；"))}
 				if parts[1] != "" {
 					for i, part := range parts {
 						dir := float32(2*i - 1)
 						span := width * 0.43
-						ui.Text(c.Key(2+i), part).Absolute().Left(cx + dir*width*0.164 - span/2).Top(cy + dir*stage*0.082 + size*0.96).Width(span).SingleLine().Ellipsis("…").TextAlign(ui.Center).FontSize(clamp32(size*0.32, 12, 24)).TextColor(white.Alpha(0.8)).Opacity(reveal(enter * (0.45 + float64(i)*0.8)))
+						ui.Text(c.Key(2+i), part).Absolute().Left(cx + dir*width*0.164 - span/2).Top(cy + dir*stage*0.082 + size*0.96).Width(span).SingleLine().Ellipsis("…").TextAlign(ui.Center).FontSize(clamp32(size*0.32, 12, 24)).TextColor(white.Alpha(0.8)).Opacity(progress[i*cut])
 					}
 					return
 				}
@@ -387,7 +505,7 @@ func (p *fullscreenPlayer) poemLayout(c *ui.Context, a *island, w, h float32) ui
 				y = cy + stage*0.04
 			}
 			font := clamp32(size*0.32, 12, 24)
-			tr := ui.Text(c.Key("translation"), translation).Absolute().Left(x - length/2).Top(y - font*0.7).Width(length).TextAlign(ui.Center).FontSize(font).MaxLines(2).Ellipsis("…").TextColor(white.Alpha(0.8)).Opacity(reveal(enter * 0.6))
+			tr := ui.Text(c.Key("translation"), translation).Absolute().Left(x - length/2).Top(y - font*0.7).Width(length).TextAlign(ui.Center).FontSize(font).MaxLines(2).Ellipsis("…").TextColor(white.Alpha(0.8)).Opacity(progress[0])
 			if side {
 				tr.Rotate(90)
 			}

@@ -35,11 +35,12 @@ var playerWordEffects = []playerWordOption{
 }
 
 type playerLyricState struct {
-	lines       lyrics.Lines
-	index       int
-	pos, offset float64
-	playing     bool
-	effect      wordEffect
+	lines        lyrics.Lines
+	index        int
+	pos, offset  float64
+	playing      bool
+	hideUpcoming bool
+	effect       wordEffect
 }
 
 func (a *island) playerLyrics(c *ui.Context) playerLyricState {
@@ -94,10 +95,29 @@ func (p *fullscreenPlayer) timedLyric(c *ui.Context, line lyrics.Line, l playerL
 	rowH := size * 1.32
 	ui.Box(c.Key("words")).Width(width).Height(rowH * float32(len(rows))).FontSize(size).FontWeight(weight).Role(ui.RoleText).Label(line.Text).Children(func() {
 		for i, row := range rows {
+			if l.hideUpcoming {
+				// Keep the measured row width so revealing words never recenters it.
+				visible, bytes := 0, 0
+				for _, span := range row.spans {
+					if span.start > l.pos {
+						break
+					}
+					visible++
+					bytes += len(span.text)
+				}
+				if visible == 0 {
+					continue
+				}
+				row.spans = row.spans[:visible]
+				row.text = row.text[:bytes]
+			}
 			if l.effect == wordDefault {
 				renderCachedWordRow(c, strconv.Itoa(i), row, l.pos, float32(i)*rowH, rowH, width, align, color.Alpha(0.54), color, color)
 			} else {
-				renderPlayerWordEffect(c.Key(i), row, l, float32(i)*rowH, rowH, width, align, color)
+				// Effect elements reuse keys such as "ink" within their own row.
+				ui.Box(c.Key(i)).Absolute().Left(0).Top(float32(i)*rowH).Size(width, rowH).Children(func() {
+					renderPlayerWordEffect(c, row, l, 0, rowH, width, align, color)
+				})
 			}
 		}
 	})
