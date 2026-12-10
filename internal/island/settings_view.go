@@ -583,6 +583,8 @@ func (a *island) mediaSettings(c *ui.Context) bool {
 				Disabled(lyrics.cacheBytes == 0 && lyrics.cacheSizeErr == nil && lyrics.cacheClearErr == nil).Clicked() {
 				lyrics.cacheVersion++
 				active := lyrics.cache[lyrics.song]
+				active.autoOffset = 0
+				lyrics.alignment = lyricAlignment{}
 				clear(lyrics.cache)
 				if len(active.lines) > 0 {
 					lyrics.cache[lyrics.song] = active

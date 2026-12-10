@@ -291,7 +291,8 @@ func chooseBestOnline(candidates []scoredLyrics) Lines {
 			best.lines = fillTranslations(best.lines, c.lines)
 		}
 	}
-	return best.lines
+	// A second source can corroborate an audio onset, never move a line by itself.
+	return withTimingReferences(best, candidates)
 }
 
 func betterOnlineCandidate(a, b scoredLyrics) bool {

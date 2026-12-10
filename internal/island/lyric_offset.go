@@ -61,10 +61,13 @@ func (a *island) loadLyricOffsets() {
 
 func (a *island) lyricOffset(song lyrics.Song) float64 {
 	key := lyricOffsetKey(song)
-	if key == "" || a.lyrics.offsets == nil {
-		return 0
+	if manual, ok := a.lyrics.offsets[key]; ok {
+		return manual
 	}
-	return a.lyrics.offsets[key]
+	if session := &a.lyrics.alignment; session.song == song {
+		return session.offset
+	}
+	return a.lyrics.cache[song].autoOffset
 }
 
 func (a *island) setLyricOffset(song lyrics.Song, value float64) {
@@ -77,11 +80,8 @@ func (a *island) setLyricOffset(song lyrics.Song, value float64) {
 	if a.lyrics.offsets == nil {
 		a.lyrics.offsets = make(map[string]float64)
 	}
-	if value == 0 {
-		delete(a.lyrics.offsets, key)
-	} else {
-		a.lyrics.offsets[key] = value
-	}
+	// An explicit reset to zero also overrides a learned correction.
+	a.lyrics.offsets[key] = value
 	if a.statePath != "" {
 		if err := saveJSON(a.lyricOffsetsPath(), a.lyrics.offsets); err != nil {
 			log.Printf("save lyric offsets: %v", err)

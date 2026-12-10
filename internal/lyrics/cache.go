@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,6 +35,44 @@ func (c Cache) Save(song Song, lines Lines) error {
 	if err != nil {
 		return err
 	}
+	return c.write(c.path(song), data)
+}
+
+// Different lyric editions of the same song can have different time bases.
+type savedAlignment struct {
+	Timeline [sha256.Size]byte
+	Offset   float64
+}
+
+func (c Cache) LoadAlignment(song Song, lines Lines) float64 {
+	if c.dir == "" || len(lines) == 0 {
+		return 0
+	}
+	data, err := os.ReadFile(c.path(song) + ".sync.json")
+	var saved savedAlignment
+	if err != nil || json.Unmarshal(data, &saved) != nil || math.Abs(saved.Offset) > maxAlignment {
+		return 0
+	}
+	raw, err := json.Marshal(lines)
+	if err != nil || sha256.Sum256(raw) != saved.Timeline {
+		return 0
+	}
+	return saved.Offset
+}
+
+func (c Cache) SaveAlignment(song Song, lines Lines, offset float64) error {
+	raw, err := json.Marshal(lines)
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(savedAlignment{Timeline: sha256.Sum256(raw), Offset: offset})
+	if err != nil {
+		return err
+	}
+	return c.write(c.path(song)+".sync.json", data)
+}
+
+func (c Cache) write(path string, data []byte) error {
 	if err := os.MkdirAll(c.dir, 0700); err != nil {
 		return err
 	}
@@ -46,7 +85,7 @@ func (c Cache) Save(song Song, lines Lines) error {
 	if err := temp.Close(); writeErr != nil || err != nil {
 		return errors.Join(writeErr, err)
 	}
-	return os.Rename(temp.Name(), c.path(song))
+	return os.Rename(temp.Name(), path)
 }
 
 func (c Cache) Size() (int64, error) {
@@ -126,11 +165,12 @@ func (c Cache) Delete(song Song) error {
 	if c.dir == "" {
 		return nil
 	}
-	err := os.Remove(c.path(song))
-	if os.IsNotExist(err) {
-		return nil
+	for _, path := range []string{c.path(song), c.path(song) + ".sync.json"} {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 	}
-	return err
+	return nil
 }
 
 func (c Cache) Clear() error {
