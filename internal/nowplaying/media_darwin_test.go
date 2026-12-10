@@ -3,6 +3,7 @@ package nowplaying
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,9 @@ import (
 )
 
 func TestReadKeepsSystemTimelineWithArtworkFallback(t *testing.T) {
+	old := readPlayerState
+	readPlayerState = func(context.Context, string) ([]byte, error) { return nil, context.DeadlineExceeded }
+	t.Cleanup(func() { readPlayerState = old })
 	for _, tt := range []struct {
 		name, source, artwork string
 		wantLoader            bool
@@ -314,5 +318,69 @@ sleep 30
 	case <-replaced:
 	default:
 		t.Fatal("missing watchdog update")
+	}
+}
+
+func TestMusicPlayerClockPreservesSystemControls(t *testing.T) {
+	oldCheck, oldRead := isMusicRunning, readPlayerState
+	t.Cleanup(func() { isMusicRunning, readPlayerState = oldCheck, oldRead })
+	isMusicRunning = func() bool { return true }
+	now := time.Unix(100, 0)
+	system := Track{Title: "示例", Artist: "歌手", Album: "专辑", Source: "com.apple.Music", ID: "remote", Playing: true, Rate: 1, Position: 43.3, Duration: 200, Sampled: now, Seek: true, Artwork: []byte("cover")}
+	for _, tc := range []struct {
+		name     string
+		album    string
+		playing  bool
+		position float64
+		want     float64
+	}{
+		{"system ahead", "专辑", true, 43.1, 43.5},
+		{"already aligned", "专辑", true, 43.4, 43.8},
+		{"different recording", "现场", true, 27, 43.8},
+		{"paused during read", "专辑", false, 27, 43.8},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			readPlayerState = func(context.Context, string) ([]byte, error) {
+				return json.Marshal(map[string]any{"title": system.Title, "artist": system.Artist, "album": tc.album, "playing": tc.playing, "position": tc.position, "sampled": now.Add(100 * time.Millisecond), "id": "local"})
+			}
+			got := resolveDarwinTrack(t.Context(), system, true)
+			if elapsed := got.Elapsed(now.Add(500 * time.Millisecond)); math.Abs(elapsed-tc.want) > 1e-6 || got.Source != system.Source || got.ID != system.ID || !got.Seek || string(got.Artwork) != "cover" {
+				t.Fatalf("elapsed %.3f, track %+v", elapsed, got)
+			}
+		})
+	}
+	readPlayerState = func(context.Context, string) ([]byte, error) { return nil, context.DeadlineExceeded }
+	if got := resolveDarwinTrack(t.Context(), system, true); got.Sampled != now || got.Position != system.Position {
+		t.Fatal("lost system clock on script failure")
+	}
+}
+
+func TestSpotifyClockCorrectsLateSystemProgress(t *testing.T) {
+	oldRead, oldCheck := readPlayerState, isMusicRunning
+	t.Cleanup(func() { readPlayerState, isMusicRunning = oldRead, oldCheck })
+	isMusicRunning = func() bool { return false }
+	now := time.Unix(100, 0)
+	system := Track{Source: "com.spotify.client", Title: "示例", Artist: "歌手", Album: "录音室", ID: "remote", Position: 42, Sampled: now, Playing: true, Rate: 1, Duration: 200, Seek: true}
+	for _, tc := range []struct {
+		name, album string
+		playing     bool
+		want        float64
+	}{
+		{"late system clock", "录音室", true, 43.543},
+		{"different version", "现场", true, 43},
+		{"paused during query", "录音室", false, 43},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			readPlayerState = func(_ context.Context, source string) ([]byte, error) {
+				if source != system.Source {
+					t.Fatalf("unexpected clock source: %s", source)
+				}
+				return json.Marshal(map[string]any{"title": system.Title, "artist": system.Artist, "album": tc.album, "playing": tc.playing, "position": 42.643, "sampled": now.Add(100 * time.Millisecond)})
+			}
+			got := resolveDarwinTrack(t.Context(), system, true)
+			if math.Abs(got.Elapsed(now.Add(time.Second))-tc.want) > 1e-6 || got.Source != system.Source || got.ID != system.ID || !got.Seek || got.ArtworkLoader == nil || got.Duration != system.Duration {
+				t.Fatalf("unexpected Spotify timeline or metadata: %+v", got)
+			}
+		})
 	}
 }

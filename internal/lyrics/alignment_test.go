@@ -3,6 +3,8 @@ package lyrics
 import (
 	"fmt"
 	"math"
+	"math/rand/v2"
+	"strings"
 	"testing"
 )
 
@@ -42,6 +44,15 @@ func TestAlignmentRequiresConsistentOnsets(t *testing.T) {
 					}
 				}
 				if offset, done := a.Observe(pos, rise); done {
+					state := "insufficient-"
+					if tc.name == "already aligned" {
+						state = "aligned"
+					} else if tc.want != 0 {
+						state = "correction"
+					}
+					if report := a.String(); !strings.Contains(report, "state="+state) || strings.Contains(report, lines[0].Text) {
+						t.Fatalf("unexpected diagnostic: %s", report)
+					}
 					if pos < lines[minPhrases-1].At || math.Abs(offset-tc.want) > 0.041 {
 						t.Fatalf("at %.3f got %.3f, want %.3f", pos, offset, tc.want)
 					}
@@ -70,7 +81,7 @@ func TestAlignmentSeekDiscardsEvidence(t *testing.T) {
 		t.Fatalf("got %d observations before seek", a.count)
 	}
 	a.Observe(21, 0)
-	if a.count != 0 {
+	if a.count != 0 || a.resets != 1 || a.reason != "sampling" {
 		t.Fatal("seek kept old evidence")
 	}
 }
@@ -115,5 +126,141 @@ func TestAlignmentCacheBoundToRecordingAndTimeline(t *testing.T) {
 	}
 	if cache.LoadAlignment(song, testPhrases()) != 0 {
 		t.Fatal("deleted offset still present")
+	}
+}
+
+func TestAlignmentUsesQuietInteriorWords(t *testing.T) {
+	lines := testPhrases()
+	for j := range lines {
+		at := phraseStart(lines[j])
+		lines[j].Words = nil
+		for k := range 7 {
+			lines[j].Words = append(lines[j].Words, Word{Start: at, Text: "字"})
+			at += 0.18 + float64((j*13+k*7+j*k)%17)*0.018
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		lag  float64
+	}{
+		{"soft vocals", 0.32},
+		{"vocals before lyrics", -0.24},
+		{"competing peaks", 0},
+		{"beat only", 0},
+		{"late evidence", 0.28},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := NewAlignment(lines)
+			for frame := 1; frame < 1300; frame++ {
+				pos := float64(frame) * 0.032
+				var rise float64
+				if math.Abs(math.Remainder(pos, 0.49)) < 0.016 {
+					rise = 0.011
+				}
+				for j, line := range lines {
+					if tc.name == "beat only" || tc.name == "late evidence" && j < 7 {
+						continue
+					}
+					for _, word := range line.Words[1:] {
+						d := pos - word.Start
+						if tc.name == "competing peaks" {
+							if math.Abs(math.Abs(d)-0.32) < 0.016 {
+								rise = 0.009
+							}
+						} else if math.Abs(d-tc.lag) < 0.016 {
+							rise = max(rise, 0.009)
+						}
+					}
+				}
+				if offset, done := a.Observe(pos, rise); done {
+					if math.Abs(offset+tc.lag) > 0.041 {
+						t.Fatalf("at %.2f got %.2f, want %.2f", pos, offset, -tc.lag)
+					}
+					return
+				}
+			}
+			t.Fatal("analysis never finished")
+		})
+	}
+}
+
+func TestAlignmentRejectsUnrelatedNoise(t *testing.T) {
+	rng := rand.New(rand.NewPCG(23, 5))
+	for trial := range 100 {
+		a := &Alignment{words: true}
+		for j := range 300 {
+			a.anchors = append(a.anchors, 2+float64(j)*.35+rng.Float64()*.14)
+		}
+		for f := 1; f < 3400; f++ {
+			v := rng.Float64()
+			if off, done := a.Observe(float64(f)*.032, v*v*v*.04); done {
+				if off != 0 {
+					t.Fatalf("unrelated noise moved lyrics by %.2f in trial %d", off, trial)
+				}
+				break
+			}
+		}
+	}
+}
+
+func TestWordReferenceCannotMoveSilentLyrics(t *testing.T) {
+	lines := testPhrases()
+	for i := range lines {
+		at := phraseStart(lines[i])
+		lines[i].ReferenceAt = at + 0.24
+		for k := 1; k < 6; k++ {
+			lines[i].Words = append(lines[i].Words, Word{Text: "字", Start: at + float64(k)*0.31})
+		}
+	}
+	a := NewAlignment(lines)
+	if !a.words || math.Abs(a.consensus-0.24) > 0.001 {
+		t.Fatal("missing timing reference")
+	}
+	for i := 1; i < 1300; i++ {
+		if off, done := a.Observe(float64(i)*0.032, 0); done {
+			if off != 0 {
+				t.Fatal("reference alone moved silent lyrics")
+			}
+			return
+		}
+	}
+	t.Fatal("analysis never finished")
+}
+
+func TestAlignmentIndependentSections(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		bins [5]int
+		want float64
+	}{
+		{"consistent delay", [5]int{15, 16, 16, 17, 17}, -0.64},
+		{"one silent block", [5]int{-17, -16, 0, -16, -15}, 0.64},
+		{"one outlier", [5]int{16, 17, -9, 15, 16}, -0.64},
+		{"changing direction", [5]int{16, 15, -7, 16, -14}, 0},
+		{"drifting", [5]int{8, 10, 12, 14, 16}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &Alignment{words: true}
+			for _, bin := range tc.bins {
+				for j := range 32 {
+					var window onsetWindow
+					// Three quiet onsets in a block are too few for a single
+					// block to correct the entire track.
+					if bin != 0 && j%11 == 0 {
+						window[alignRadius+bin] = 0.008
+					}
+					offset, done := a.vote(window, 0)
+					if done {
+						if a.count != 160 || tc.want == 0 || math.Abs(offset-tc.want) > 0.001 || a.reason != "section-consensus" {
+							t.Fatalf("unexpected correction %.2f: %s", offset, a)
+						}
+						return
+					}
+				}
+			}
+			if tc.want != 0 {
+				t.Fatalf("missed stable offset: %s", a)
+			}
+		})
 	}
 }

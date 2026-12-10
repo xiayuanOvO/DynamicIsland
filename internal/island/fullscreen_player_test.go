@@ -1079,6 +1079,46 @@ func TestPlayerTranslations(t *testing.T) {
 	}
 }
 
+func TestPlayerLyricSeekKeepsFirstWord(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		offset, first, want float64
+		manual              bool
+	}{
+		{"auto delay", -0.64, 83, 83, false},
+		{"manual delay", -0.68, 83, 83, true},
+		{"early first word", -0.64, 82.9, 82.9, false},
+		{"advance", 0.5, 83, 82.5, false},
+		{"large manual correction", -4, 83, 86.2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, a := testPlayer(t)
+			playerVerse(a)
+			song := songForTrack(a.media.track)
+			entry := a.lyrics.cache[song]
+			entry.lines[5].Words = []lyrics.Word{{Text: "远处的", Start: tc.first, End: 83.64}, {Text: "船慢慢离开", Start: 83.64, End: 85}}
+			if tc.manual {
+				a.lyrics.offsets = map[string]float64{lyricOffsetKey(song): tc.offset}
+			} else {
+				entry.autoOffset = tc.offset
+			}
+			a.lyrics.cache[song] = entry
+			a.media.action = nowplaying.Toggle
+			v := ui.NewTesterWith(func(c *ui.Context) { p.view(c, a) }, 1100, 720, ui.TesterOptions{})
+			if err := v.Click(entry.lines[5].Text); err != nil {
+				t.Fatal(err)
+			}
+			v.Frame()
+			if p.words.line != entry.lines[5].Text {
+				t.Fatalf("selected line not prepared while waiting for playback: %q", p.words.line)
+			}
+			if got := a.media.pending; got.Action != nowplaying.Seek || math.Abs(got.Position-tc.want) > 0.001 || a.lyricOffset(song) != tc.offset {
+				t.Fatalf("seek = %+v, want %.3f with unchanged offset %.3f", got, tc.want, tc.offset)
+			}
+		})
+	}
+}
+
 func TestPlayerLyricSeekingAndWheel(t *testing.T) {
 	p, a := testPlayer(t)
 	playerVerse(a)
@@ -2144,5 +2184,90 @@ func TestPausedEmbersSettleAndResume(t *testing.T) {
 	v.Advance(400 * time.Millisecond)
 	if p.emberClock <= resumed {
 		t.Fatal("embers did not resume scheduled animation")
+	}
+}
+
+func TestWordSeekStartsAtFirstWordAfterLateReport(t *testing.T) {
+	lines := lyrics.Lines{{At: 72, Text: "前一句"}, {At: 83, Text: "远处的船", Words: []lyrics.Word{
+		{Text: "远", Start: 83, End: 83.21}, {Text: "处", Start: 83.21, End: 83.43}, {Text: "的船", Start: 83.43, End: 85},
+	}}}
+	before := time.Unix(100, 0)
+	after := before.Add(260 * time.Millisecond)
+	seek := wordSeek{line: &lines[1], sampled: before, last: before, preview: 82.36}
+	l := playerLyricState{lines: lines, index: 0, pos: 74, playing: true, offset: -0.64}
+	for _, tc := range []struct {
+		name      string
+		index     int
+		sampled   time.Time
+		pos, want float64
+	}{
+		{"waiting", 0, before, 74, 83},
+		{"old progress on same line", 1, before, 84, 83},
+		{"pre-roll", 0, after, 82.36, 83},
+		{"late report", 1, after, 83.26, 83},
+		{"first word", 1, after, 83.36, 83.135},
+		{"paused clock", 1, after, 83.36, 83.135},
+		{"caught up", 1, after, 84.2, 84.2},
+	} {
+		l.index, l.pos = tc.index, tc.pos
+		got := seek.display(l, 1, tc.sampled, after, 1)
+		if got.index != 1 || math.Abs(got.pos-tc.want) > 0.0001 || got.offset != l.offset {
+			t.Fatalf("%s: index=%d pos=%f offset=%f", tc.name, got.index, got.pos, got.offset)
+		}
+	}
+	if seek.line != nil {
+		t.Fatal("seek still active after catching up")
+	}
+	seek = wordSeek{line: &lines[1], sampled: before, last: before, preview: 82.36}
+	l.pos = 83.7
+	if got := seek.display(l, 1, after, after, 1); got.pos != l.pos || seek.line != nil {
+		t.Fatal("replayed an outdated first word")
+	}
+}
+
+func TestRepeatedWordSeekKeepsHighlightMoving(t *testing.T) {
+	lines := lyrics.Lines{
+		{At: 20, Words: []lyrics.Word{{Start: 20, End: 20.2}, {Start: 20.2, End: 22}}},
+		{At: 25, Words: []lyrics.Word{{Start: 25, End: 25.2}, {Start: 25.2, End: 27}}},
+	}
+	now := time.Unix(100, 0)
+	old := now.Add(-time.Second)
+	l := playerLyricState{lines: lines, index: 0, pos: 21, playing: true}
+	var seek wordSeek
+	for _, index := range []int{0, 0, 1, 0, 1, 1} {
+		start := lines[index].At
+		seek = wordSeek{line: &lines[index], sampled: old, last: now, preview: start}
+		now = now.Add(100 * time.Millisecond)
+		got := seek.display(l, index, old, now, 1)
+		if !got.playing || got.index != index || math.Abs(got.pos-start-0.1) > 0.001 {
+			t.Fatalf("stale progress froze line %d: %+v", index, got)
+		}
+	}
+	l.playing = false
+	now = now.Add(time.Second)
+	if got := seek.display(l, 1, old, now, 1); math.Abs(got.pos-25.1) > 0.001 {
+		t.Fatalf("advanced during pause: %f", got.pos)
+	}
+	l.playing = true
+	now = now.Add(100 * time.Millisecond)
+	if got := seek.display(l, 1, now, now, 1); got.index != 1 || math.Abs(got.pos-25.2) > 0.001 {
+		t.Fatalf("old line replaced selection: %+v", got)
+	}
+	l.index, l.pos = 1, 25.32
+	if got := seek.display(l, 1, now, now, 1); math.Abs(got.pos-25.2) > 0.001 {
+		t.Fatalf("restarted on confirmation: %f", got.pos)
+	}
+	l.pos = 26
+	if got := seek.display(l, 1, now, now, 1); got.pos != 26 || seek.line != nil {
+		t.Fatal("did not return to playback clock")
+	}
+	seek = wordSeek{line: &lines[1], sampled: old, last: now, preview: 25.3}
+	l.pos = 25.1
+	if got := seek.display(l, 1, now, now, 1); math.Abs(got.pos-25.3) > 0.001 {
+		t.Fatalf("highlight rewound on slow report: %f", got.pos)
+	}
+	l.pos = 25.8
+	if got := seek.display(l, 1, now, now, 1); got.pos != l.pos || seek.line != nil {
+		t.Fatal("did not settle after slow report")
 	}
 }

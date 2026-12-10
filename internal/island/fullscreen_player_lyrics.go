@@ -164,6 +164,54 @@ func (p *fullscreenPlayer) timedLyric(c *ui.Context, line lyrics.Line, l playerL
 	return true
 }
 
+// A seek acknowledgement can arrive after the first short word has ended.
+// Keep the selected row ready, then let its sweep catch up on the media clock.
+type wordSeek struct {
+	line            *lyrics.Line
+	sampled, last   time.Time
+	preview, landed float64
+}
+
+func (s *wordSeek) display(l playerLyricState, index int, sampled, now time.Time, rate float64) playerLyricState {
+	if s.line == nil {
+		return l
+	}
+	if index >= len(l.lines) || s.line != &l.lines[index] {
+		*s = wordSeek{}
+		return l
+	}
+	start := s.line.Words[0].Start
+	if s.landed == 0 {
+		if sampled.Equal(s.sampled) || l.index != index {
+			// Rapid seeks can share a sample or receive the previous
+			// row's result. Advance only the latest selection meanwhile.
+			if l.playing {
+				s.preview += now.Sub(s.last).Seconds() * rate
+			}
+			s.last = now
+			l.index, l.pos = index, max(start, s.preview)
+			return l
+		}
+		s.preview = max(start, s.preview)
+		if l.pos < start || math.Abs(l.pos-s.preview) > 0.5 {
+			*s = wordSeek{}
+			return l
+		}
+		s.landed = l.pos
+	}
+	if l.index == index && l.pos >= s.landed {
+		// Ease back to the player clock from either side without rewinding.
+		gap := s.preview - s.landed
+		remaining := math.Abs(gap) - (l.pos-s.landed)*0.35
+		if remaining > 0 {
+			l.pos += math.Copysign(remaining, gap)
+			return l
+		}
+	}
+	*s = wordSeek{}
+	return l
+}
+
 func (p *fullscreenPlayer) scrollingLyrics(c *ui.Context, a *island, l playerLyricState, box ui.Rect, align ui.Align, size, opacity float32) {
 	defer measurePerformance().finish("构建/全屏滚动歌词")
 	p.lyricArea = box
@@ -183,11 +231,15 @@ func (p *fullscreenPlayer) scrollingLyrics(c *ui.Context, a *island, l playerLyr
 		focus   float32
 		until   time.Time
 		seeking bool
+		words   wordSeek
 	}
 	scroll := ui.Local(viewport, "scroll", func() lyricScroll { return lyricScroll{} })
 	end := float32(len(l.lines) - 1)
 	target := float32(max(l.index, 0))
-	if scroll.seeking && scroll.focus == target {
+	if scroll.seeking && !scroll.until.After(c.Now()) {
+		scroll.words = wordSeek{}
+	}
+	if scroll.seeking && l.index == int(scroll.focus) && (scroll.words.line == nil || !track.Sampled.Equal(scroll.words.sampled)) {
 		scroll.until = time.Time{}
 	}
 	if remaining := scroll.until.Sub(c.Now()); remaining > 0 {
@@ -210,10 +262,12 @@ func (p *fullscreenPlayer) scrollingLyrics(c *ui.Context, a *island, l playerLyr
 		}
 		scroll.focus = clamp32(scroll.focus+ev.DY/pitch, 0, end)
 		scroll.seeking = false
+		scroll.words = wordSeek{}
 		scroll.until = ev.Time.Add(browseTimeout)
 		p.lastInput = ev.Time
 		return true
 	})
+	l = scroll.words.display(l, int(scroll.focus), track.Sampled, c.Now(), track.Rate)
 	focus := scroll.focus
 	anchor := box.H * 0.43
 	first := max(0, int(focus-anchor/pitch)-1)
@@ -240,9 +294,23 @@ func (p *fullscreenPlayer) scrollingLyrics(c *ui.Context, a *island, l playerLyr
 					// Hold the selected line until the player reports the seek.
 					scroll.focus = float32(i)
 					scroll.seeking = true
-					scroll.until = c.Now().Add(browseTimeout)
+					// Do not keep an unconfirmed jump on screen for the full browse timeout.
+					scroll.until = c.Now().Add(1500 * time.Millisecond)
 					c.Invalidate()
-					position := max(0, min(track.Duration, line.At-l.offset))
+					// A display delay can otherwise skip the first syllables.
+					// Limit pre-roll so large manual corrections still reach the verse.
+					start := line.At
+					scroll.words = wordSeek{}
+					if len(line.Words) > 0 {
+						start = min(start, line.Words[0].Start)
+					}
+					const maxPreRoll = 0.8
+					seekOffset := l.offset + min(maxPreRoll, max(0, -l.offset))
+					position := max(0, min(track.Duration, start-seekOffset))
+					if len(line.Words) > 0 {
+						scroll.words = wordSeek{line: &l.lines[i], sampled: track.Sampled, last: c.Now(), preview: position + l.offset}
+						l.index, l.pos = i, line.Words[0].Start
+					}
 					a.media.scrub = position
 					a.requestMedia(nowplaying.Command{Action: nowplaying.Seek, Source: track.Source, Position: position})
 				}
