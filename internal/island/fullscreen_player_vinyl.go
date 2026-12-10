@@ -25,7 +25,9 @@ func (p *fullscreenPlayer) vinylLayout(c *ui.Context, a *island, w, h float32) u
 	disc := ui.Box(c.Key("record")).Absolute().Left(cx-diameter/2).Top(cy-diameter/2).Size(diameter, diameter).Center().Label("专辑封面")
 
 	disc.Children(func() {
-		ui.Box(c.Key("grooves")).Absolute().Size(diameter, diameter).Cache().Draw(paintVinylSurface)
+		ui.Box(c.Key("grooves")).Absolute().Size(diameter, diameter).Cache().Draw(func(g *ui.Painter, r ui.Rect) {
+			drawVinylSurface(g, r, g.Accelerated())
+		})
 		d := diameter * 0.59
 		art := ui.Box(c.Key("label")).Absolute().Left((diameter-d)/2).Top((diameter-d)/2).Size(d, d).Center()
 		if cover == nil {
@@ -116,9 +118,12 @@ func (p *fullscreenPlayer) vinylLayout(c *ui.Context, a *island, w, h float32) u
 				scale /= neighborScale
 				box.Opacity(0.24*min(2, 3-distance) + 0.52*emphasis)
 			}
-			if scale != 1 {
-				box.TransformOrigin(0, 0.5).Scale(scale, scale)
+			// Nested blurs retain last frame's bounds. Separate layer-local
+			// coordinates from window coordinates when the handoff ends.
+			if i == 0 && p.scene.accelerated && scale != 1 {
+				box.Key("incoming")
 			}
+			p.scaleLyricRow(c, box, scale, 0, offset > 0)
 			box.Children(func() {
 				if i == 0 {
 					p.currentLyric(c, row, l, width, size, ui.Start)

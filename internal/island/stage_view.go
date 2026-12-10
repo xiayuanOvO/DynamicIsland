@@ -385,6 +385,10 @@ func (a *island) stageMediaPanel(c *ui.Context, visible bool) bool {
 }
 
 func paintVinylSurface(p *ui.Painter, r ui.Rect) {
+	drawVinylSurface(p, r, false)
+}
+
+func drawVinylSurface(p *ui.Painter, r ui.Rect, nativeRings bool) {
 	cx, cy := r.X+r.W/2, r.Y+r.H/2
 	outerR := r.W / 2
 	p.FillRadialGradient(r, ui.RadialGradient{
@@ -396,14 +400,23 @@ func paintVinylSurface(p *ui.Painter, r ui.Rect) {
 			{Color: ui.Hex("#0a0b0e"), At: 1},
 		},
 	}, outerR)
-	for _, frac := range []float32{0.94, 0.85, 0.76} {
-		var groove ui.Path
-		groove.Circle(cx, cy, outerR*frac)
-		p.StrokePath(&groove, 0.75, white.Alpha(0.085))
+	ring := func(radius, width, alpha float32) {
+		// Large path masks compete with glyphs in MyGo's atlas. A round
+		// border is a single GPU primitive, stroked inside its outer edge.
+		if nativeRings {
+			stroke := max(1, float32(math.Round(float64(width*p.Scale())))) / p.Scale()
+			r := radius + stroke/2
+			p.Stroke(ui.Rect{X: cx-r, Y: cy-r, W: 2*r, H: 2*r}, white.Alpha(alpha*width/stroke), r, stroke)
+			return
+		}
+		var path ui.Path
+		path.Circle(cx, cy, radius)
+		p.StrokePath(&path, width, white.Alpha(alpha))
 	}
-	var rim ui.Path
-	rim.Circle(cx, cy, outerR-0.5)
-	p.StrokePath(&rim, 1, white.Alpha(0.18))
+	for _, frac := range []float32{0.94, 0.85, 0.76} {
+		ring(outerR*frac, 0.75, 0.085)
+	}
+	ring(outerR-0.5, 1, 0.18)
 }
 
 func paintVinylPreview(c *ui.Context, m *islandMedia, size float32) {

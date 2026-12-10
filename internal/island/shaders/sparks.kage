@@ -1,0 +1,23 @@
+package main
+
+// Integrate the three round-ended strokes on the same 4x4 grid as the
+// transformed stroke renderer. The shared centerline is in device pixels.
+func Fragment(dst vec4, pos vec2) vec4 {
+    p := dst.xy - vec2(instanceData(0), instanceData(1))
+    size := instanceData(2)
+    light := instanceData(3)
+    axis := vec2(0.7, 1.0)*size
+    radius := vec3(2.25, 0.85, 0.5)*size
+    coverage := vec3(0)
+    for y := 0; y < 4; y++ {
+        for x := 0; x < 4; x++ {
+            q := p + (vec2(float(x), float(y))-1.5)*0.25
+            delta := q - axis*clamp(dot(q,axis)/dot(axis,axis), -1.0, 1.0)
+            coverage += step(vec3(dot(delta,delta)), radius*radius)
+        }
+    }
+    alpha := coverage/16.0 * floor(vec3(0.12,0.42,1.0)*light*255.0+0.5)/255.0
+    glow := vec4(255,72,24,255)/255.0 * alpha.x
+    fire := mix(glow, vec4(255,99,47,255)/255.0, alpha.y)
+    return mix(fire, vec4(255,192,152,255)/255.0, alpha.z)
+}

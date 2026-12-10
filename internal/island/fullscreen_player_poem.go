@@ -15,9 +15,17 @@ import (
 	"github.com/egoist/mygo/ui/shader"
 )
 
+var sparkShader = lyricShader("sparks")
+
 // Keep the small, fast sparks sharp even when the smoke is rendered at low resolution.
 func paintEmbers(g *ui.Painter, r ui.Rect, clock float32) {
-	for i := range 128 {
+	const count = 128
+	// One quad per spark carries its center and size in device pixels, plus brightness.
+	var rects [count]ui.Rect
+	var data [count * 4]float32
+	gpu := g.Accelerated()
+	scale := g.Scale()
+	for i := range count {
 		seed := float64(i) * 37.49
 		depth := float32(i*43%127) / 127
 		age := math.Mod(math.Abs(math.Sin(seed*1.7)*8192)+float64(clock)*(0.048+0.082*float64(depth)), 1)
@@ -25,10 +33,19 @@ func paintEmbers(g *ui.Painter, r ui.Rect, clock float32) {
 		y := r.Y + r.H*(1.04-1.1*float32(age))
 		light := float32(math.Sin(math.Pi*age) * (0.58 + 0.36*math.Sin(seed+float64(clock)*3)))
 		size := max(0.8, r.H*0.005*depth*depth)
+		if gpu {
+			reach := size*(1+2.25) + 1/scale
+			rects[i] = ui.Rect{X: x - reach, Y: y - reach, W: 2 * reach, H: 2 * reach}
+			data[i*4], data[i*4+1], data[i*4+2], data[i*4+3] = x*scale, y*scale, size*scale, light
+			continue
+		}
 		trail := [][2]float32{{x - size*0.7, y - size}, {x + size*0.7, y + size}}
 		g.StrokePolyline(trail, size*4.5, ui.Hex("#ff4818").Alpha(light*0.12))
 		g.StrokePolyline(trail, size*1.7, ui.Hex("#ff632f").Alpha(light*0.42))
 		g.StrokePolyline(trail, size, ui.Hex("#ffc098").Alpha(light))
+	}
+	if gpu {
+		sparkShader().DrawInstances(g, shader.Instances{Rects: rects[:], Data: data[:], Stride: 4}, shader.Options{})
 	}
 }
 
@@ -346,28 +363,56 @@ func (p *fullscreenPlayer) poemLayout(c *ui.Context, a *island, w, h float32) ui
 		} else if mode == poemSeal {
 			accent = 0
 		}
-		size := min(stage*0.074, width/(float32(count)+1)*0.96)
-		if split {
-			size = min(size, width*0.45/(float32(count)+0.6))
+		sizeAt := func(height float32) float32 {
+			span := min(w*0.86, height*1.6)
+			switch mode {
+			case poemColumn, poemSeal:
+				size := min(w*0.105, height*0.70/(float32(n)*1.26+0.9))
+				if mode == poemSeal {
+					size *= 0.86
+				}
+				return size
+			case poemTwin:
+				return min(span*0.14, height*0.52/(float32(count)*1.34))
+			case poemScroll:
+				return min(span/(float32(n)*1.42), height*0.102)
+			case poemInitial:
+				return min(span/(float32(n)*1.28+1.65), height*0.105)
+			case poemSlope:
+				return min(span/(float32(n)*1.29), height*0.085)
+			case poemCouplet:
+				return min(span/(float32(count)*1.38+1), height*0.112)
+			}
+			size := min(height*0.074, span/(float32(count)+1)*0.96)
+			if split {
+				size = min(size, span*0.45/(float32(count)+0.6))
+			}
+			return size
 		}
-		if vertical {
-			size = min(w*0.105, stage*0.70/(float32(n)*1.26+0.9))
-			if mode == poemSeal {
-				size *= 0.86
-				seal := size * 0.8
-				red := ui.Hex("#bd4431")
-				ui.Box(c.Key("seal")).Absolute().Left(cx-size*1.85).Top(cy+stage*0.14).Size(seal, seal).Center().Radius(seal*0.1).Border(max(1, seal*0.05), red).Opacity(0.78 * progress[0]).AccessHidden(true).Children(func() {
-					ui.Text(c, string(text[0])).FontSize(seal * 0.8).FontWeight(600).TextColor(red)
-				})
+		size := sizeAt(stage)
+		fontSize := size
+		var resize ui.Effect
+		if !reduce {
+			// Start compilation before the controls first fade. Scaling live text
+			// rerasterizes its shadow, so sample the full-height glyph instead.
+			sustainShader()
+			if p.scene.accelerated && p.opacity > 0 && p.opacity < 1 {
+				fontSize = sizeAt(h)
+				if size != fontSize {
+					resize = lyricScaleEffect(size/fontSize, 0.5)
+				}
 			}
 		}
-		// Fit each composition to its longest row or column.
 		switch mode {
+		case poemSeal:
+			seal := size * 0.8
+			red := ui.Hex("#bd4431")
+			ui.Box(c.Key("seal")).Absolute().Left(cx-size*1.85).Top(cy+stage*0.14).Size(seal, seal).Center().Radius(seal*0.1).Border(max(1, seal*0.05), red).Opacity(0.78 * progress[0]).AccessHidden(true).Children(func() {
+				ui.Text(c, string(text[0])).FontSize(seal * 0.8).FontWeight(600).TextColor(red)
+			})
 		case poemTwin:
-			size = min(width*0.14, stage*0.52/(float32(count)*1.34))
 			ui.Box(c.Key("spine")).Absolute().Left(cx-0.5).Top(cy-stage*0.31).Size(1, stage*0.55).Background(ui.Hex("#ebbd85").Alpha(0.56)).TransformOrigin(0.5, 0).Scale(1, progress[0])
 		case poemScroll:
-			size = min(width/(float32(n)*1.42), stage*0.102)
 			// Advance the underline only as each sung character settles.
 			var shown float32
 			for _, v := range progress {
@@ -382,12 +427,6 @@ func (p *fullscreenPlayer) poemLayout(c *ui.Context, a *island, w, h float32) ui
 				mark := size * 0.13
 				ui.Box(c.Key("point")).Absolute().Left(left+pitch*shown-mark/2).Top(y-mark/2).Size(mark, mark).Rotate(45).Background(gold).Opacity(progress[0])
 			}
-		case poemInitial:
-			size = min(width/(float32(n)*1.28+1.65), stage*0.105)
-		case poemSlope:
-			size = min(width/(float32(n)*1.29), stage*0.085)
-		case poemCouplet:
-			size = min(width/(float32(count)*1.38+1), stage*0.112)
 		}
 		// Keep the accessible lyric whole while laying out individual glyphs.
 		ui.Box(c.Key("glyphs")).Absolute().Size(w, stage).Role(ui.RoleText).Label(line.Text).Children(func() {
@@ -455,8 +494,24 @@ func (p *fullscreenPlayer) poemLayout(c *ui.Context, a *island, w, h float32) ui
 					continue
 				}
 				d := 1 - t
-				half := size * max(1, factor)
-				glyph := ui.Box(c.Key(i)).Absolute().Left(x-half).Top(y-half).Size(2*half, 2*half).Center().AccessHidden(true).Opacity(t)
+				halfHeight := size * max(1, factor)
+				halfWidth := halfHeight
+				var blur float32
+				maxBlur := size * 0.16
+				if sigma := d * maxBlur; motion == poemFocus && sigma >= 0.5 {
+					blur = sigma
+					// Blur expands the layer by three sigmas. Keep the full line height
+					// for font metrics, but only a single glyph and side bearings across.
+					halfWidth = size * factor * 0.55
+					if p.scene.accelerated {
+						// MyGo adds 3σ on each side. Keep the padded texture fixed
+						// as the blur recedes so Metal can reuse the glyph layer.
+						padding := 3 * (maxBlur - blur)
+						halfWidth += padding
+						halfHeight += padding
+					}
+				}
+				glyph := ui.Box(c.Key(i)).Absolute().Left(x-halfWidth).Top(y-halfHeight).Size(2*halfWidth, 2*halfHeight).Center().AccessHidden(true).Opacity(t)
 				if motion >= poemInk {
 					motion.impression(glyph, min(t, out), exit > 0)
 				} else if d > 0 {
@@ -470,11 +525,17 @@ func (p *fullscreenPlayer) poemLayout(c *ui.Context, a *island, w, h float32) ui
 					case poemFan:
 						glyph.Translate((cx-x)*d*0.62, size*d*0.64).Rotate(-u * 60 * d)
 					default:
-						glyph.Translate(0, d*size*0.48).Blur(d * size * 0.16)
+						glyph.Translate(0, d*size*0.48).Blur(blur)
+						if blur > 0 && p.scene.accelerated {
+							glyph.Cache()
+						}
 					}
 				}
 				glyph.Children(func() {
-					ui.Text(c, string(ch)).FontSize(size*factor).FontWeight(500).TextColor(white).TextShadow(0, 1, 6, ink)
+					letter := ui.Text(c, string(ch)).FontSize(fontSize*factor).FontWeight(500).TextColor(white).TextShadow(0, 1, 6, ink)
+					if resize != nil {
+						letter.NoWrap().Shrink(0).Effect(resize)
+					}
 				})
 			}
 		})

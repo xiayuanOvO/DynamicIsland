@@ -17,6 +17,7 @@ import (
 	"dynamicisland/internal/nowplaying"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/shader"
 )
 
 func TestPlayerEffects(t *testing.T) {
@@ -410,6 +411,78 @@ func TestPlayerLayoutFallback(t *testing.T) {
 	}
 }
 
+func TestPlayerVinylRingCoverage(t *testing.T) {
+	const side = 320
+	fast := false
+	v := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill().Draw(func(g *ui.Painter, r ui.Rect) {
+			drawVinylSurface(g, r, fast)
+		})
+	}, side, side)
+	v.SetScale(2)
+	ref := bytes.Clone(v.Image().Pix)
+	fast = true
+	v.Frame()
+	// The native border snaps to device pixels. Compare the integrated
+	// brightness of each ring with the centered antialiased path.
+	for _, radius := range []float64{0.76 * side, 0.85 * side, 0.94 * side, side - 1} {
+		var delta, n int
+		img := v.Image()
+		for y := 0; y < 2*side; y++ {
+			for x := 0; x < 2*side; x++ {
+				if math.Abs(math.Hypot(float64(x-side)+0.5, float64(y-side)+0.5)-radius) > 3 {
+					continue
+				}
+				i := img.PixOffset(x, y)
+				delta += int(img.Pix[i]) - int(ref[i])
+				n++
+			}
+		}
+		if math.Abs(float64(delta)/float64(n)) > 2 {
+			t.Fatalf("ring at %.1f changed mean intensity by %.2f", radius, float64(delta)/float64(n))
+		}
+	}
+}
+
+func TestPlayerGroupedWordShadows(t *testing.T) {
+	p, _ := testPlayer(t)
+	p.scene.accelerated = true
+	line := lyrics.Line{Text: "海风", Words: []lyrics.Word{{Text: "海", End: 0.6}, {Text: "风", Start: 0.6, End: 1.2}}}
+	l := playerLyricState{}
+	v := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill().Background(ui.Hex("#89462c")).Center().Children(func() {
+			p.currentLyric(c, line, l, 240, 64, ui.Center)
+		})
+	}, 240, 128)
+	for _, tc := range []struct {
+		pos     float64
+		pending int
+	}{{0, 2}, {0.04, 1}, {0.08, 0}, {0.61, 0}, {1.2, 0}, {0.04, 1}} {
+		pos := tc.pos
+		l.pos = pos
+		p.layout = playerLayoutIndex("lyrics")
+		v.Frame()
+		ref := bytes.Clone(v.Image().Pix)
+		nodes := len(v.Texts())
+		for _, id := range []string{"vinyl", "vanish"} {
+			p.layout = playerLayoutIndex(id)
+			v.Frame()
+			if len(v.Texts()) != nodes+tc.pending {
+				t.Fatalf("%s at %.2f: unexpected number of temporary shadow copies, got %v", id, pos, v.Texts())
+			}
+			var sum, peak int
+			for i, b := range v.Image().Pix {
+				diff := int(b) - int(ref[i])
+				sum += max(diff, -diff)
+				peak = max(peak, diff, -diff)
+			}
+			if peak > 24 || sum > len(ref)/2 {
+				t.Fatalf("%s at %.2f: shadow delta peak %d, mean %.3f", id, pos, peak, float64(sum)/float64(len(ref)))
+			}
+		}
+	}
+}
+
 func TestPlayerVinylLyricSpacing(t *testing.T) {
 	p, a := testPlayer(t)
 	playerVerse(a)
@@ -644,6 +717,102 @@ func TestPoemCueTiming(t *testing.T) {
 	}
 }
 
+func testFocusedCouplet(t *testing.T) (*fullscreenPlayer, *island) {
+	t.Helper()
+	p, a := testPlayer(t)
+	p.opacity = 0
+	song := songForTrack(a.media.track)
+	lines := lyrics.Lines{{Text: "甲"}, {At: 2, Text: "乙"}, {At: 4, Text: "丙"}, {At: 6, Text: "丁"},
+		{At: 8, Text: "春风拂面明月照山", Words: []lyrics.Word{
+			{Text: "春", Start: 8, End: 9}, {Text: "风拂面明月照山", Start: 9, End: 12},
+		}}}
+	a.lyrics.cache[song] = lyricCacheEntry{lines: lines}
+	if mode, motion := poemStyle(lyricOffsetKey(song), 4); mode != poemCouplet || motion != poemFocus {
+		t.Fatal("fixture must exercise a focused couplet")
+	}
+	return p, a
+}
+
+func TestPoemFocusGlyphKeepsItsBounds(t *testing.T) {
+	p, a := testFocusedCouplet(t)
+	// Compare the first character against a full square layer. Narrowing the
+	// blur must not move the baseline or cut off its shadow.
+	const w, h = 800, 500
+	const size = h * 0.112
+	const x, y = w/2 - 1.5*size*1.32, h/2 - size*0.85 - h*0.045
+	for _, fraction := range []float32{0.5, 0.9, 1} {
+		a.media.track.Position = 8 + float64(fraction)*0.24
+		progress := fraction * fraction * (3 - 2*fraction)
+		want := ui.NewTester(func(c *ui.Context) {
+			ui.Box(c).Fill().Background(ink).Children(func() {
+				box := ui.Box(c).Absolute().Left(x-size).Top(y-size).Size(2*size, 2*size).Center().
+					Opacity(progress).Translate(0, (1-progress)*size*0.48)
+				if fraction == 0.5 {
+					box.Blur(size * 0.08)
+				}
+				box.Children(func() {
+					ui.Text(c, "春").Font(poemFont).FontSize(size).FontWeight(500).TextColor(white).TextShadow(0, 1, 6, ink)
+				})
+			})
+		}, w, h)
+		reference := want.Image().Pix
+		for _, accelerated := range []bool{false, true} {
+			p.scene.accelerated = accelerated
+			got := ui.NewTester(func(c *ui.Context) {
+				ui.Box(c).Fill().Background(ink).Children(func() { p.poemLayout(c, a, w, h) })
+			}, w, h)
+			for i, v := range got.Image().Pix {
+				if diff := int(v) - int(reference[i]); diff < -2 || diff > 2 {
+					t.Fatalf("accelerated=%v focus at %.2f differs from the full glyph at byte %d by %d", accelerated, fraction, i, diff)
+				}
+			}
+		}
+	}
+}
+
+func TestPoemControlFadeScalesFixedGlyphs(t *testing.T) {
+	p, a := testFocusedCouplet(t)
+	p.scene.accelerated = true
+	a.media.track.Position = 8.5
+	v := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill().Background(ink).Children(func() { p.poemLayout(c, a, 800, 500) })
+	}, 800, 500)
+	full, ok := v.Find("春")
+	if !ok {
+		t.Fatal("missing first character")
+	}
+	var initial image.Rectangle
+	for _, opacity := range []float32{0, 0.25, 0.75, 1, 0.5, 0} {
+		p.opacity = opacity
+		v.Frame()
+		box, ok := v.Find("春")
+		if !ok || opacity < 1 && box.W != full.W {
+			t.Fatalf("opacity %.2f changed the rasterized glyph width from %.2f to %.2f", opacity, full.W, box.W)
+		}
+		// The drawn character still follows the stage while its source stays fixed.
+		img := v.Image()
+		bounds := image.Rectangle{}
+		for y := 0; y < 300; y++ {
+			for x := 0; x < 400; x++ {
+				if img.RGBAAt(x, y).R > 100 {
+					bounds = bounds.Union(image.Rect(x, y, x+1, y+1))
+				}
+			}
+		}
+		if bounds.Empty() {
+			t.Fatalf("character missing at opacity %.2f", opacity)
+		}
+		if initial.Empty() {
+			initial = bounds
+		}
+		ratio := 1 - 110*float64(opacity)/500
+		if math.Abs(float64(bounds.Dx())-float64(initial.Dx())*ratio) > 3 ||
+			math.Abs(float64(bounds.Min.Y)-float64(initial.Min.Y)*ratio) > 3 {
+			t.Fatalf("opacity %.2f: glyph %v did not follow stage from %v", opacity, bounds, initial)
+		}
+	}
+}
+
 func TestPoemImpressionTransitions(t *testing.T) {
 	var entering [][]byte
 	var settled []byte
@@ -775,6 +944,37 @@ func TestPlayerPoemVerses(t *testing.T) {
 	v.Frame()
 	if !v.HasText(lines[3].Text) {
 		t.Fatal("last line disappeared before end of track")
+	}
+}
+
+func TestSparkShaderMatchesLayeredStrokes(t *testing.T) {
+	const x, y, size, light = 21.25, 18.5, 4, 0.8
+	render := func(batch bool) *image.RGBA {
+		return ui.NewTester(func(c *ui.Context) {
+			ui.Box(c).Fill().Background(ink).Draw(func(g *ui.Painter, r ui.Rect) {
+				if batch {
+					sparkShader().DrawInstances(g, shader.Instances{
+						Rects: []ui.Rect{{X: x - 14, Y: y - 14, W: 28, H: 28}},
+						Data:  []float32{x, y, size, light}, Stride: 4,
+					}, shader.Options{})
+					return
+				}
+				trail := [][2]float32{{x - size*0.7, y - size}, {x + size*0.7, y + size}}
+				g.StrokePolyline(trail, size*4.5, ui.Hex("#ff4818").Alpha(light*0.12))
+				g.StrokePolyline(trail, size*1.7, ui.Hex("#ff632f").Alpha(light*0.42))
+				g.StrokePolyline(trail, size, ui.Hex("#ffc098").Alpha(light))
+			})
+		}, 40, 40).Image()
+	}
+	got, want := render(true), render(false)
+	// Software paths and the shader sample the stroke edges differently.
+	var diff, signal float64
+	for i, v := range want.Pix {
+		diff += math.Abs(float64(v) - float64(got.Pix[i]))
+		signal += math.Abs(float64(v) - float64(want.Pix[i%4]))
+	}
+	if signal == 0 || diff > 0.05*signal {
+		t.Fatalf("spark differs from the three strokes by %.2f%%", 100*diff/signal)
 	}
 }
 
@@ -981,6 +1181,69 @@ func TestPlayerLyricWheelBrowsing(t *testing.T) {
 			v.Advance(500 * time.Millisecond)
 			if !atAnchor("窗外的灯火亮起来") {
 				t.Fatal("click did not resume tracking")
+			}
+		})
+	}
+}
+
+func TestPlayerLyricScaleAnchor(t *testing.T) {
+	p, _ := testPlayer(t)
+	p.scene.accelerated = true
+	for _, tc := range []struct {
+		scale, origin float32
+		want          image.Rectangle
+	}{
+		{1.25, 0, image.Rect(0, 10, 50, 30)},
+		{0.5, 0.5, image.Rect(25, 16, 45, 24)},
+	} {
+		v := ui.NewTester(func(c *ui.Context) {
+			ui.Box(c).Fill().Background(ink).Children(func() {
+				row := ui.Box(c).Size(100, 40)
+				p.scaleLyricRow(c, row, tc.scale, tc.origin, true)
+				row.Children(func() { ui.Box(c).Absolute().Top(12).Left(0).Size(40, 16).Background(white) })
+			})
+		}, 100, 40)
+		img := v.Image()
+		var bounds image.Rectangle
+		for y := range 40 {
+			for x := range 100 {
+				if img.RGBAAt(x, y).R > 127 {
+					bounds = bounds.Union(image.Rect(x, y, x+1, y+1))
+				}
+			}
+		}
+		if bounds != tc.want {
+			t.Fatalf("scale %v around %v: got %v, want %v", tc.scale, tc.origin, bounds, tc.want)
+		}
+	}
+}
+
+func TestPlayerLyricHandoffKeepsRasterSize(t *testing.T) {
+	for _, id := range []string{"split", "lyrics", "vinyl", "vanish"} {
+		t.Run(id, func(t *testing.T) {
+			p, a := testPlayer(t)
+			playerVerse(a)
+			p.scene.accelerated = true
+			p.layout = playerLayoutIndex(id)
+			a.media.track.Playing, a.media.track.Rate, a.media.track.Seek = true, 1, false
+			lines := a.lyrics.cache[songForTrack(a.media.track)].lines
+			lines[4].Words = nil
+			lines[3].Text = "长句需要保留省略号并且在缩小时依然保持整行居中"
+			v := ui.NewTester(func(c *ui.Context) {
+				a.media.track.Sampled = c.Now()
+				playerLayouts[p.layout].render(p, c, a, 800, 480)
+			}, 800, 480)
+			a.media.track.Position = 83
+			v.Frame()
+			var prev ui.Rect
+			for _, ms := range []int{60, 120} {
+				a.media.track.Position = 83 + float64(ms)/1000
+				v.Advance(60 * time.Millisecond)
+				r, ok := v.Find(lines[4].Text)
+				if !ok || r.W == 0 || prev.W != 0 && (prev.W != r.W || prev.Y == r.Y) {
+					t.Fatalf("expected moving row with fixed source width, got %v -> %v", prev, r)
+				}
+				prev = r
 			}
 		})
 	}
@@ -1508,6 +1771,50 @@ func TestPlayerWordEffectMenu(t *testing.T) {
 	}
 }
 
+func TestPlayerDefaultWordGlow(t *testing.T) {
+	p, _ := testPlayer(t)
+	const width = 200
+	line := lyrics.Line{Text: "海风", Words: []lyrics.Word{{Text: "海风", Start: 0, End: 1.2}}}
+	l := playerLyricState{}
+	v := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill().Background(ink).Center().Children(func() {
+			p.currentLyric(c, line, l, width, 48, ui.Center)
+		})
+	}, width, 96)
+	for _, tc := range []struct {
+		text string
+		pos  float64
+		blur bool
+	}{
+		{"海风", 0, false}, {"海风", 0.3, true}, {"海风", 0.6, true},
+		{"海风", 0.9, true}, {"海风", 1.2, false}, {"海风", 0.6, true},
+		{"🌙", 0.6, false},
+	} {
+		line.Text, line.Words[0].Text = tc.text, tc.text
+		l.pos = tc.pos
+		p.scene.accelerated = false
+		v.Frame()
+		want := bytes.Clone(v.Image().Pix)
+		count := len(v.Texts())
+		p.scene.accelerated = true
+		v.Frame()
+		// Only the active word needs an extra blurred layer. It must stay
+		// behind the sharp fill, clipped to the same moving boundary.
+		if tc.blur {
+			count++
+		}
+		if len(v.Texts()) != count {
+			t.Fatalf("%q at %.2f got %d text nodes, want %d", tc.text, tc.pos, len(v.Texts()), count)
+		}
+		for i, got := range v.Image().Pix {
+			// The layer and glyph blur kernels round differently.
+			if diff := math.Abs(float64(got) - float64(want[i])); diff > 12 || !tc.blur && diff != 0 {
+				t.Fatalf("%q at %.2f byte %d differs from native shadow by %.0f", tc.text, tc.pos, i, diff)
+			}
+		}
+	}
+}
+
 func TestPlayerWordEffectFrames(t *testing.T) {
 	p, a := testPlayer(t)
 	line := a.lyrics.cache[songForTrack(a.media.track)].lines[0]
@@ -1800,5 +2107,42 @@ func TestPlayerAudioOutputAndLyrics(t *testing.T) {
 	}
 	if _, ok := v.Find("歌词提前 0.5 秒"); ok {
 		t.Fatal("offset available without lyrics")
+	}
+}
+
+func TestPausedEmbersSettleAndResume(t *testing.T) {
+	p := fullscreenPlayer{effect: playerEffectIndex("embers")}
+	playing := true
+	paints := 0
+	v := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill().Draw(func(g *ui.Painter, r ui.Rect) {
+			paints++
+			p.drawBackground(g, r, playerFrame{effect: p.effect}, playing)
+		})
+	}, 128, 80)
+	playing = false
+	p.energy = playerEnergy{low: 1, swell: 1}
+	p.scene.switched = v.Now()
+	v.Frame()
+	paused := p.emberClock
+	v.Advance(250 * time.Millisecond)
+	if p.scene.fade <= 0 || p.scene.fade >= 1 {
+		t.Fatal("paused effect skipped the crossfade")
+	}
+	v.Advance(3 * time.Second)
+	if p.scene.fade != 1 || p.scene.frame.energy.swell > 0.006 || p.emberClock != paused {
+		t.Fatal("paused embers must finish fading and lose the beat without moving")
+	}
+	settled := paints
+	v.Advance(time.Second)
+	if paints != settled {
+		t.Fatalf("paused embers repainted %d times after settling", paints-settled)
+	}
+	playing = true
+	v.Frame()
+	resumed := p.emberClock
+	v.Advance(400 * time.Millisecond)
+	if p.emberClock <= resumed {
+		t.Fatal("embers did not resume scheduled animation")
 	}
 }

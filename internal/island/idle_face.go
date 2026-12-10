@@ -78,7 +78,7 @@ func (f *idleFaceState) steerGaze(now time.Time, target ui.Point, tau float64) b
 
 // Once the eyes settle, check the pointer outside the window without painting.
 func (a *island) watchIdleCursor(cursor mygo.Point) {
-	const interval = time.Second / 30
+	const interval = time.Second / 10
 	a.face.cursorWatch.schedule(interval, func() {
 		if mygo.Screen.CursorScreenPoint() == cursor {
 			a.watchIdleCursor(cursor)
@@ -264,6 +264,7 @@ func (a *island) drawIdleFace(c *ui.Context, slot ui.Element, opacity, offset fl
 					}
 				}
 				if moving {
+					face.cursorWatch.stop()
 					c.After(time.Second / 30)
 				} else if face.cursorWatch.timer == nil {
 					a.watchIdleCursor(cursor)

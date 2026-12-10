@@ -92,6 +92,16 @@ func (p *fullscreenPlayer) timedLyric(c *ui.Context, line lyrics.Line, l playerL
 	if len(rows) == 0 {
 		return false
 	}
+	// Avoid rasterizing a whole line of large shadows on the handoff frame.
+	// Restore native shadows at one span per background tick, using playback
+	// time so this never schedules extra frames or runs while paused.
+	nativeSpans := len(line.Words)
+	if p.scene.accelerated && l.effect == wordDefault {
+		switch playerLayouts[p.layout].id {
+		case "vinyl", "vanish":
+			nativeSpans = int(max(0, l.pos-line.At) * 30)
+		}
+	}
 	rowH := size * 1.32
 	ui.Box(c.Key("words")).Width(width).Height(rowH * float32(len(rows))).FontSize(size).FontWeight(weight).Role(ui.RoleText).Label(line.Text).Children(func() {
 		for i, row := range rows {
@@ -112,7 +122,9 @@ func (p *fullscreenPlayer) timedLyric(c *ui.Context, line lyrics.Line, l playerL
 				row.text = row.text[:bytes]
 			}
 			if l.effect == wordDefault {
-				renderCachedWordRow(c, strconv.Itoa(i), row, l.pos, float32(i)*rowH, rowH, width, align, color.Alpha(0.54), color, color)
+				shadows := wordShadows{gpuGlow: p.scene.accelerated, groupedTail: max(0, len(row.spans)-nativeSpans)}
+				nativeSpans = max(0, nativeSpans-len(row.spans))
+				renderCachedWordRow(c, strconv.Itoa(i), row, l.pos, float32(i)*rowH, rowH, width, align, color.Alpha(0.54), color, color, shadows)
 			} else {
 				// Effect elements reuse keys such as "ink" within their own row.
 				ui.Box(c.Key(i)).Absolute().Left(0).Top(float32(i)*rowH).Size(width, rowH).Children(func() {
@@ -248,7 +260,9 @@ func (p *fullscreenPlayer) scrollingLyrics(c *ui.Context, a *island, l playerLyr
 			}
 			row.Absolute().Left(0).Top(y-pitch/2).Size(box.W, pitch).Center().Opacity(alpha).Children(func() {
 				scale := 0.94 + 0.06*emphasis
-				ui.Column(c.Key("line")).Width(box.W).Height(pitch).Center().Scale(scale, scale).TransformOrigin(origin, 0.5).Children(func() {
+				content := ui.Column(c.Key("line")).Width(box.W).Height(pitch).Center()
+				p.scaleLyricRow(c, content, scale, origin, emphasis > 0 && emphasis < 1)
+				content.Children(func() {
 					if i == l.index {
 						p.currentLyric(c, line, l, box.W, size, align)
 					} else {

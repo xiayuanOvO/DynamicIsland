@@ -23,6 +23,29 @@ func lyricShader(name string) func() *shader.Shader {
 	})
 }
 
+// MyGo rasterizes transformed text and shadows at the displayed size. During
+// a handoff, resample a fixed glyph layer instead. Keep native text at rest.
+func lyricScaleEffect(scale, origin float32) ui.Effect {
+	growth := scale - 1
+	return sustainShader().Effect(shader.Options{
+		Uniforms:        map[string]any{"Growth": [2]float32{growth, growth}, "OriginX": origin},
+		MaxSampleOffset: ui.Point{X: 10, Y: 10}, // Include the text shadow.
+	})
+}
+
+func (p *fullscreenPlayer) scaleLyricRow(c *ui.Context, row ui.Element, scale, origin float32, moving bool) {
+	if p.scene.accelerated && !c.Preferences().ReduceMotion {
+		sustainShader() // Compile before the first handoff.
+		if moving && scale != 1 {
+			row.Effect(lyricScaleEffect(scale, origin))
+			return
+		}
+	}
+	if scale != 1 {
+		row.TransformOrigin(origin, 0.5).Scale(scale, scale)
+	}
+}
+
 const wordRelease = 0.18
 
 // Smooth the speed change between syllables without running a separate clock.

@@ -615,6 +615,15 @@ func (l *cachedWordLayout) ensure(
 	return rows
 }
 
+type wordShadows struct {
+	gpuGlow     bool
+	groupedTail int
+}
+
+func isLyricSymbol(r rune) bool {
+	return unicode.Is(unicode.So, r) || r == '\ufe0f'
+}
+
 func renderCachedWordRow(
 	c *ui.Context,
 	rowKey string,
@@ -623,6 +632,7 @@ func renderCachedWordRow(
 	topY, rowH, textWidth float32,
 	align ui.Align,
 	baseColor, activeColor, glowColor ui.Color,
+	shadows wordShadows,
 ) {
 	startX := float32(0)
 	if align == ui.Center {
@@ -630,6 +640,9 @@ func renderCachedWordRow(
 	} else if align == ui.End {
 		startX = max(0, textWidth-row.lineW)
 	}
+	// Use one temporary layer for upcoming words until their individual
+	// shadow masks are ready. Keep the layer bounds fixed as the tail shrinks.
+	var pending ui.Element
 	for idx, s := range row.spans {
 		if s.text == "" {
 			continue
@@ -637,35 +650,57 @@ func renderCachedWordRow(
 		wordW := max(1, s.endX-s.startX)
 		x := startX + s.startX
 		liftPx, glow := appleWordMotion(pos-s.start, s.end-s.start)
-		switch {
-		case pos <= s.start:
-			ui.Text(c.Key(fmt.Sprintf("%s-w%d", rowKey, idx)), s.text).
-				Absolute().Left(x).Top(topY).Width(wordW+1).Height(rowH).
-				SingleLine().NoWrap().TextAlign(ui.Start).
-				TextColor(baseColor).TextShadow(0, 1, 2, ink.Alpha(0.35)).AccessHidden(true)
-		case pos >= s.end:
-			ui.Text(c.Key(fmt.Sprintf("%s-w%d", rowKey, idx)), s.text).
-				Absolute().Left(x).Top(topY+liftPx).Width(wordW+1).Height(rowH).
-				SingleLine().NoWrap().TextAlign(ui.Start).
-				TextColor(activeColor).TextShadow(0, 1, 5, ink.Alpha(0.85)).AccessHidden(true)
-		default:
+		color, blur, alpha := baseColor, float32(2), float32(0.35)
+		done := pos > s.start && pos >= s.end
+		if done {
+			color, blur, alpha = activeColor, 5, 0.85
+		}
+		group := !done && idx >= len(row.spans)-shadows.groupedTail && !strings.ContainsFunc(s.text, isLyricSymbol)
+		if group {
+			if !pending.Valid() {
+				pending = ui.Box(c.Key(rowKey+"-pending")).Absolute().Left(startX).Top(topY+1).
+					Size(row.lineW+1, rowH).Blur(blur / 2).AccessHidden(true)
+			}
+			pending.Children(func() {
+				ui.Text(c, s.text).Absolute().Left(s.startX).Top(liftPx).Width(wordW + 1).Height(rowH).
+					SingleLine().NoWrap().TextAlign(ui.Start).TextColor(ink.Alpha(alpha)).AccessHidden(true)
+			})
+		}
+		word := ui.Text(c.Key(fmt.Sprintf("%s-w%d", rowKey, idx)), s.text).
+			Absolute().Left(x).Top(topY + liftPx).Width(wordW + 1).Height(rowH).
+			SingleLine().NoWrap().TextAlign(ui.Start).TextColor(color).AccessHidden(true)
+		if !group {
+			word.TextShadow(0, 1, blur, ink.Alpha(alpha))
+		}
+		if pos > s.start && pos < s.end {
 			ratio := float32(min(1, max(0, (pos-s.start)/max(0.001, s.end-s.start))))
 			fillW := wordW * ratio
-			ui.Text(c.Key(fmt.Sprintf("%s-wb%d", rowKey, idx)), s.text).
-				Absolute().Left(x).Top(topY+liftPx).Width(wordW+1).Height(rowH).
-				SingleLine().NoWrap().TextAlign(ui.Start).
-				TextColor(baseColor).TextShadow(0, 1, 2, ink.Alpha(0.35)).AccessHidden(true)
 			if fillW > 0 {
 				ui.Box(c.Key(fmt.Sprintf("%s-wf%d", rowKey, idx))).
-					Absolute().Left(x).Top(topY+liftPx).Width(min(wordW+1, fillW)).Height(rowH).
+					Absolute().Left(x).Top(topY + liftPx).Width(min(wordW+1, fillW)).Height(rowH).
 					ClipX().Children(func() {
-					elem := ui.Text(c, s.text).
-						Absolute().Left(0).Top(0).Width(wordW+1).Height(rowH).
-						SingleLine().NoWrap().TextAlign(ui.Start).
-						TextColor(activeColor).AccessHidden(true)
-					if glow > 0.01 {
-						elem.TextShadow(0, 0, 8+10*glow, glowColor.Alpha(0.7*glow))
+					text := func(key string, color ui.Color) ui.Element {
+						return ui.Text(c.Key(key), s.text).
+							Absolute().Left(0).Top(0).Width(wordW + 1).Height(rowH).
+							SingleLine().NoWrap().TextAlign(ui.Start).
+							TextColor(color).AccessHidden(true)
 					}
+					if glow <= 0.01 {
+						text("fill", activeColor)
+						return
+					}
+					blur := 8 + 10*glow
+					tint := glowColor.Alpha(0.7 * glow)
+					// A blurred copy would retain an emoji's own colors. Keep
+					// the native alpha-mask shadow for symbol and emoji spans.
+					if !shadows.gpuGlow || strings.ContainsFunc(s.text, isLyricSymbol) {
+						text("fill", activeColor).TextShadow(0, 0, blur, tint)
+						return
+					}
+					// TextShadow rasterizes a new mask per radius. Blur the fixed
+					// glyph inside the sweep clip instead, at MyGo's sigma.
+					text("glow", tint).Blur(blur / 2)
+					text("fill", activeColor)
 				})
 			}
 		}
@@ -1043,15 +1078,15 @@ func (o *lyricOverlay) view(c *ui.Context) {
 				}
 				if wrapped && len(cachedRows) == 2 {
 					wordBoxStyle(ui.Box(c.Key(i))).Height(2 * lineHeight).Role(ui.RoleText).Label(line).Children(func() {
-						renderCachedWordRow(c, "r0", cachedRows[0], pos, 0, lineHeight, textWidth, align, baseColor, activeColor, highlightColor)
-						renderCachedWordRow(c, "r1", cachedRows[1], pos, lineHeight, lineHeight, textWidth, align, baseColor, activeColor, highlightColor)
+						renderCachedWordRow(c, "r0", cachedRows[0], pos, 0, lineHeight, textWidth, align, baseColor, activeColor, highlightColor, wordShadows{})
+						renderCachedWordRow(c, "r1", cachedRows[1], pos, lineHeight, lineHeight, textWidth, align, baseColor, activeColor, highlightColor, wordShadows{})
 					})
 					renderTranslation(top + 2*lineHeight)
 					continue
 				}
 				if !wrapped && len(cachedRows) >= 1 {
 					wordBoxStyle(ui.Box(c.Key(i))).Height(origRowHeight).Role(ui.RoleText).Label(line).Children(func() {
-						renderCachedWordRow(c, "r0", cachedRows[0], pos, 0, origRowHeight, textWidth, align, baseColor, activeColor, highlightColor)
+						renderCachedWordRow(c, "r0", cachedRows[0], pos, 0, origRowHeight, textWidth, align, baseColor, activeColor, highlightColor, wordShadows{})
 					})
 					renderTranslation(top + origRowHeight)
 					continue

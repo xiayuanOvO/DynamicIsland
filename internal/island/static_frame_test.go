@@ -2,10 +2,12 @@ package island
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"dynamicisland/internal/lyrics"
 	"dynamicisland/internal/nowplaying"
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -93,6 +95,17 @@ func TestCompactClockWaitsForDisplayedSecond(t *testing.T) {
 	if builds != final {
 		t.Fatal("playback clock continued drawing after the track ended")
 	}
+}
+
+func TestSettledIdleCursorWaitsBetweenChecks(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := island{}
+		a.watchIdleCursor(mygo.Point{})
+		time.Sleep(99 * time.Millisecond)
+		if !a.face.cursorWatch.timer.Stop() {
+			t.Fatal("settled gaze polled the cursor before 100 ms")
+		}
+	})
 }
 
 func TestIdleGazeSettlesAndRestarts(t *testing.T) {

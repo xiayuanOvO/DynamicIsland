@@ -99,6 +99,7 @@ type playerFrame struct {
 type playerScene struct {
 	frame              playerFrame
 	canvas, previous   *ui.Canvas
+	accelerated        bool
 	switched, rendered time.Time
 	fade               float32
 }
@@ -162,7 +163,8 @@ func (p *fullscreenPlayer) drawBackground(painter *ui.Painter, r ui.Rect, frame 
 	}
 	fade := clamp32(float32(now.Sub(p.scene.switched).Seconds()/0.42), 0, 1)
 	interval := time.Second / 6
-	animated := painter.Accelerated() && playing && (mist || embers || max(e.swell, e.low, e.mid, e.high, e.pulse) > 0.006)
+	const quiet = 0.006
+	animated := painter.Accelerated() && playing && (mist || embers || max(e.swell, e.low, e.mid, e.high, e.pulse) > quiet)
 	if animated {
 		// MyGo paces these repaints to the display, including 59.94 Hz panels.
 		painter.AnimationFrameRate(30)
@@ -173,6 +175,10 @@ func (p *fullscreenPlayer) drawBackground(painter *ui.Painter, r ui.Rect, frame 
 	p.scene.draw(painter, r, frame, fade, interval)
 	if embers {
 		paintEmbers(painter, r, frame.clock)
+		// Low feeds swell, which lights the smoke. Let the cached frame settle too.
+		if !playing && fade >= 1 && max(e.low, e.swell, p.scene.frame.energy.swell) <= quiet {
+			return
+		}
 	}
 	if !animated {
 		wait := interval - now.Sub(p.scene.rendered)
@@ -190,7 +196,8 @@ func (s *playerScene) draw(p *ui.Painter, r ui.Rect, frame playerFrame, fade flo
 	if id := playerEffects[frame.effect].id; id == "mist" || id == "embers" {
 		limit = 720
 	}
-	if !p.Accelerated() {
+	s.accelerated = p.Accelerated()
+	if !s.accelerated {
 		// Software Kage evaluates every fragment on the CPU.
 		limit = 224
 	}

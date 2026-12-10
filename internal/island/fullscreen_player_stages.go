@@ -137,11 +137,36 @@ func (p *fullscreenPlayer) vanishLayout(c *ui.Context, a *island, w, h float32) 
 		depth := float32(i) - shift
 		scale := 1 / (1 + 0.52*depth)
 		y := cy - stage*0.79*(1-scale)
-		ui.Box(c.Key(i)).Absolute().Left((w-width)/2).Top(y-size*0.7).Size(width, size*1.4).Center().Scale(scale, scale).Opacity(scale * scale).Children(func() {
+		box := ui.Box(c.Key(i)).Absolute().Left((w-width)/2).Top(y-size*0.7).Size(width, size*1.4).Center()
+		// Inline transforms keep the paragraph raster size fixed without six
+		// offscreen layers. Ellipses lie outside the span, so scale those rows
+		// as a whole to keep their center aligned.
+		if p.scene.accelerated && shift > 0 {
+			natural, _ := c.MeasureText(0, ui.Span{Text: row.Text, Size: size, Weight: 600})
+			if natural <= width {
+				// Each depth starts at the previous slot's resting size.
+				base := 1 / (1 + 0.52*float32(i-1))
+				box.Scale(base, base)
+				box.Children(func() {
+					ui.Text(c, "").Width(width).SingleLine().TextAlign(ui.Center).FontSize(size).FontWeight(600).TextColor(white.Alpha(scale * scale)).Children(func() {
+						ui.Text(c, row.Text).Scale(scale/base, scale/base)
+					})
+				})
+				continue
+			}
+		}
+		p.scaleLyricRow(c, box, scale, 0.5, shift > 0)
+		box.Opacity(scale * scale).Children(func() {
 			ui.Text(c, row.Text).Width(width).SingleLine().Ellipsis("…").TextAlign(ui.Center).FontSize(size).FontWeight(600).TextColor(white)
 		})
 	}
-	ui.Column(c.Key("foreground")).Absolute().Left((w-width)/2).Top(cy-size*2+shift*size).Size(width, size*4).Justify(ui.Center).Opacity(1 - shift).Children(func() {
+	// The fade renders in a local layer. Its nested blurs must not carry
+	// those bounds into the first frame painted in window coordinates.
+	key := "foreground"
+	if 1-shift < 1 {
+		key = "fading-foreground"
+	}
+	ui.Column(c.Key(key)).Absolute().Left((w-width)/2).Top(cy-size*2+shift*size).Size(width, size*4).Justify(ui.Center).Opacity(1 - shift).Children(func() {
 		p.currentLyric(c, line, l, width, size, ui.Center)
 		a.playerTranslation(c, l.lines.TranslationAt(l.index), width, size, ui.Center, white)
 	})
