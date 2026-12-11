@@ -175,7 +175,7 @@ func (a *island) applyMediaTrack(track nowplaying.Track, cover ui.ImageSource, c
 	}
 	m.track = track
 	a.invalidatePlayer()
-	if a.settingsWindow != nil && oldSong.Playing != track.Playing {
+	if a.settingsWindow != nil && (trackChanged || oldSong.Playing != track.Playing) {
 		a.settingsWindow.Invalidate()
 	}
 	if cover != nil {

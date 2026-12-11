@@ -250,6 +250,93 @@ func TestStageRailPreviewUsesCachedMediaWithoutSchedulingFrames(t *testing.T) {
 	}
 }
 
+func TestStageRailPreviewFreezesSnapshotUntilSongOrPageChange(t *testing.T) {
+	a := island{settingsPage: settingsPageTheme, statePath: filepath.Join(t.TempDir(), "settings.json")}
+	songA := nowplaying.Track{
+		Source: "Music", ID: "song-a", Title: "第一首歌", Artist: "歌手甲",
+		Position: 26, Duration: 220, Rate: 1, Playing: true, Toggle: true,
+	}
+	songB := nowplaying.Track{
+		Source: "Music", ID: "song-b", Title: "第二首歌", Artist: "歌手乙",
+		Position: 10, Duration: 180, Rate: 1, Playing: true, Toggle: true,
+	}
+	a.lyrics.cache = map[lyrics.Song]lyricCacheEntry{
+		songForTrack(songA): {lines: lyrics.Lines{
+			{At: 20, Text: "第一句歌词"},
+			{At: 40, Text: "第二句歌词"},
+			{At: 60, Text: "第三句歌词"},
+		}},
+		songForTrack(songB): {lines: lyrics.Lines{
+			{At: 5, Text: "新歌第一句"},
+			{At: 30, Text: "新歌第二句"},
+		}},
+	}
+	initialized := false
+	settings := ui.NewTester(func(c *ui.Context) {
+		if !initialized {
+			songA.Sampled = c.Now()
+			a.media.track = songA
+			initialized = true
+		}
+		a.settingsView(c)
+	}, settingsWidth, settingsHeight)
+
+	stageRailBounds(t, settings, "第一首歌")
+	stageRailBounds(t, settings, "0:26")
+	lyricBefore := stageRailBounds(t, settings, "第一句歌词")
+
+	// Time passing and live media updates for the same song must not jump the frozen preview.
+	settings.Advance(20 * time.Second)
+	a.media.track.Position = 46
+	a.media.track.Sampled = settings.Now()
+	a.media.vinylAngle = 140
+	settings.Frame()
+	if !settings.HasText("0:26") || settings.HasText("0:46") {
+		t.Fatalf("preview progress jumped on repaint: %v", settings.Texts())
+	}
+	if lyricAfter := stageRailBounds(t, settings, "第一句歌词"); lyricAfter.Y != lyricBefore.Y {
+		t.Fatalf("preview lyric position jumped from y=%v to y=%v", lyricBefore.Y, lyricAfter.Y)
+	}
+
+	// Pausing the same song updates the play/pause button without jumping progress.
+	a.media.track.Playing = false
+	settings.Frame()
+	stageRailBounds(t, settings, "播放")
+	if !settings.HasText("0:26") {
+		t.Fatalf("pausing jumped frozen preview progress: %v", settings.Texts())
+	}
+
+	// Switching to a different song refreshes the frozen snapshot once.
+	songB.Sampled = settings.Now()
+	a.media.track = songB
+	settings.Frame()
+	stageRailBounds(t, settings, "第二首歌")
+	stageRailBounds(t, settings, "0:10")
+	stageRailBounds(t, settings, "新歌第一句")
+
+	settings.Advance(25 * time.Second)
+	settings.Frame()
+	if !settings.HasText("0:10") || settings.HasText("0:35") {
+		t.Fatalf("new song preview did not stay frozen: %v", settings.Texts())
+	}
+
+	// Leaving and re-entering the Theme page captures a fresh frozen snapshot.
+	if err := settings.Click("空闲"); err != nil {
+		t.Fatal(err)
+	}
+	if err := settings.Click("主题"); err != nil {
+		t.Fatal(err)
+	}
+	if !settings.HasText("0:35") {
+		t.Fatalf("re-entering Theme page should capture fresh progress 0:35, got: %v", settings.Texts())
+	}
+	settings.Advance(15 * time.Second)
+	settings.Frame()
+	if !settings.HasText("0:35") || settings.HasText("0:50") {
+		t.Fatalf("fresh snapshot after re-entering Theme page did not stay frozen: %v", settings.Texts())
+	}
+}
+
 func stageRailBounds(t *testing.T, view *ui.Tester, label string) ui.Rect {
 	t.Helper()
 	bounds, ok := view.Find(label)

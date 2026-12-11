@@ -5,7 +5,9 @@ import (
 	_ "embed"
 	"image/jpeg"
 	"slices"
+	"time"
 
+	"dynamicisland/internal/audiolevel"
 	"dynamicisland/internal/battery"
 	"dynamicisland/internal/nowplaying"
 	"github.com/egoist/mygo/ui"
@@ -205,27 +207,72 @@ var stageRailSampleCover = func() *ui.Bitmap {
 	return ui.NewBitmap(cover)
 }()
 
+var stageRailSampleWave, stageRailSampleWavePeaks = func() (wave, peaks audiolevel.Bars) {
+	levels := [...]float32{0.50, 0.68, 0.81, 0.66, 0.45, 0.55, 0.75, 0.48, 0.30, 0.42, 0.25, 0.34, 0.20, 0.14, 0.29, 0.22, 0.12}
+	for i := range wave {
+		wave[i] = levels[i*len(levels)/len(wave)] * [...]float32{0.88, 1.0, 0.73, 0.94, 0.81}[i%5]
+		peaks[i] = wave[i] + 0.07
+	}
+	return wave, peaks
+}()
+
+type stageRailPreviewSnapshot struct {
+	initialized bool
+	hasPosition bool
+	track       nowplaying.Track
+	position    float64
+	vinylAngle  float32
+}
+
+func (s *stageRailPreviewSnapshot) sync(live nowplaying.Track, vinylAngle float32, now time.Time) nowplaying.Track {
+	if !s.initialized || !s.track.SameSong(live) || (!s.hasPosition && live.HasPosition()) {
+		s.initialized = true
+		s.track = live
+		s.hasPosition = live.HasPosition()
+		s.position = live.Elapsed(now)
+		s.vinylAngle = vinylAngle
+	}
+	track := s.track
+	track.Position = s.position
+	track.Rate = 0
+	track.Sampled = time.Time{}
+	if live.Duration > 0 {
+		track.Duration = live.Duration
+	}
+	track.Playing = live.Playing
+	track.Previous = live.Previous
+	track.Next = live.Next
+	track.Toggle = live.Toggle
+	track.ArtworkLoader = nil
+	track.Seek = false
+	return track
+}
+
 func (a *island) stageRailPreview(c *ui.Context, items stageRailOrder) {
 	theme := islandThemes[a.resolvedTheme()]
 	start, end, glow := ui.Hex("#e2e9f5"), ui.Hex("#bdc9e2"), ui.Hex("#fff2e7").Alpha(0.74)
 	if theme.Dark {
 		start, end, glow = ui.Hex("#293759"), ui.Hex("#171c2d"), ui.Hex("#657cae").Alpha(0.42)
 	}
-	ui.Box(c.Key("desktop")).Fill().Center().Gradient(start, end, 145).Draw(func(p *ui.Painter, r ui.Rect) {
+	desktop := ui.Box(c.Key("desktop")).Fill().Center().Gradient(start, end, 145).Draw(func(p *ui.Painter, r ui.Rect) {
 		p.FillRadialGradient(r, ui.RadialGradient{
 			Center: ui.Point{X: 0.78, Y: 0.05}, Radius: r.W * 0.74,
 			Stops: []ui.GradientStop{{Color: glow, At: 0}, {Color: ui.Transparent, At: 1}},
 		}, 0)
-	}).Children(func() {
-		// Keep services and interaction state out of the snapshot. The lyric
-		// cache, weather and battery data are only read by the preview.
+	})
+	frozen := ui.Local(desktop, "preview-snapshot", func() stageRailPreviewSnapshot { return stageRailPreviewSnapshot{} })
+	desktop.Children(func() {
+		// Keep services and interaction state out of the snapshot. Playback
+		// progress, waveform and vinyl angle stay frozen per song while on the
+		// Theme page so hover and drag repaints never cause visual jumps.
+		track := frozen.sync(a.media.track, a.media.vinylAngle, c.Now())
 		snapshot := island{
 			activeStage: widgetMedia,
 			settings:    a.settings,
 			media: islandMedia{
-				track: a.media.track, catalogDuration: a.media.catalogDuration,
+				track: track, catalogDuration: a.media.catalogDuration,
 				artwork: a.media.artwork, artworkColor: a.media.artworkColor,
-				wave: a.media.wave, wavePeaks: a.media.wavePeaks, vinylAngle: a.media.vinylAngle,
+				wave: stageRailSampleWave, wavePeaks: stageRailSampleWavePeaks, vinylAngle: frozen.vinylAngle,
 			},
 			lyrics:   lyricOverlay{cache: a.lyrics.cache, offsets: a.lyrics.offsets},
 			idle:     idleInfo{weather: a.idle.weather, cache: a.idle.cache},
@@ -238,14 +285,7 @@ func (a *island) stageRailPreview(c *ui.Context, items stageRailOrder) {
 				Title: "雾海来信", Artist: "北岸电台", Position: 83, Duration: 228,
 				Playing: true, Previous: true, Next: true, Toggle: true,
 			}
-			levels := [...]float32{0.50, 0.68, 0.81, 0.66, 0.45, 0.55, 0.75, 0.48, 0.30, 0.42, 0.25, 0.34, 0.20, 0.14, 0.29, 0.22, 0.12}
-			for i := range snapshot.media.wave {
-				snapshot.media.wave[i] = levels[i*len(levels)/len(snapshot.media.wave)] * [...]float32{0.88, 1.0, 0.73, 0.94, 0.81}[i%5]
-				snapshot.media.wavePeaks[i] = snapshot.media.wave[i] + 0.07
-			}
 		}
-		snapshot.media.track.ArtworkLoader = nil
-		snapshot.media.track.Seek = false
 		if snapshot.media.artwork == nil {
 			snapshot.media.artwork, snapshot.media.artworkColor = stageRailSampleCover, ui.Hex("#7186ca")
 		}
