@@ -22,10 +22,12 @@ const (
 	panelCardDetailEnd  = 0.9
 	panelCardInputStart = 0.85
 
-	stageMainHeight   = 156
-	stageFooterHeight = 34
-	stageRightWidth   = 204
-	stageSplitGap     = 14
+	stageMainHeight    = 156
+	stageMainPadTop    = 4
+	stageMainPadBottom = 2
+	stageFooterHeight  = 34
+	stageRightWidth    = 204
+	stageSplitGap      = 14
 )
 
 func (a *island) stageAvailable(id panelWidgetID) bool {
@@ -184,10 +186,13 @@ func (a *island) stageBody(c *ui.Context, frame islandFrame) bool {
 			return
 		}
 
-		hasRight := a.stageHasRightColumn()
 		stage := a.resolvedStage()
+		var lyricState playerLyricState
+		if stage == widgetMedia && (a.expanded || opacity > 0) {
+			lyricState = a.playerLyricsForDisplay(c, a.expanded)
+		}
 		ui.Row(c.Key("stage-split")).FillWidth().Height(stageMainHeight).Shrink(0).
-			Padding(4, 18, 2).Gap(stageSplitGap).AlignItems(ui.Stretch).
+			Padding(stageMainPadTop, 18, stageMainPadBottom).Gap(stageSplitGap).AlignItems(ui.Stretch).
 			Opacity(overviewOpacity).IgnoreInput(progress > 0).Children(func() {
 			ui.Box(c.Key("stage-left")).Grow(1).MinWidth(0).FillHeight().Clip().Children(func() {
 				switch stage {
@@ -201,7 +206,9 @@ func (a *island) stageBody(c *ui.Context, frame islandFrame) bool {
 					a.stageTodoPanel(c)
 				}
 			})
-			if hasRight {
+			if len(lyricState.lines) > 0 {
+				a.stageLyrics(c, lyricState)
+			} else if a.stageHasRightColumn() {
 				ui.Column(c.Key("stage-right")).Width(stageRightWidth).Shrink(0).FillHeight().
 					Justify(ui.SpaceBetween).Gap(6).Children(func() {
 					a.stageRightColumn(c)

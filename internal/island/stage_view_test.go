@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"dynamicisland/internal/battery"
+	"dynamicisland/internal/lyrics"
 	"dynamicisland/internal/nowplaying"
 	"github.com/egoist/mygo/ui"
 )
@@ -117,6 +118,7 @@ func TestWaveEffectSettingPersistsAndRendersAllModes(t *testing.T) {
 					artworkColor: ui.RGB(255, 92, 57),
 				},
 			}
+			a.lyrics.cache = map[lyrics.Song]lyricCacheEntry{songForTrack(a.media.track): {}}
 			frame := islandFrame{width: panelWidth, height: float32(a.stageOverviewHeight()), open: 1, content: 1}
 			a.shownFrame = frame
 			view := ui.NewTester(func(c *ui.Context) {

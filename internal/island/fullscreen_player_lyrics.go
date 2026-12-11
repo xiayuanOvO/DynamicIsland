@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"dynamicisland/internal/lyrics"
-	"dynamicisland/internal/nowplaying"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -44,19 +43,28 @@ type playerLyricState struct {
 }
 
 func (a *island) playerLyrics(c *ui.Context) playerLyricState {
+	return a.playerLyricsForDisplay(c, true)
+}
+
+func (a *island) playerLyricsForDisplay(c *ui.Context, active bool) playerLyricState {
 	track := a.media.track
 	if track.Title == "" || !track.HasPosition() {
 		return playerLyricState{}
 	}
 	song := songForTrack(track)
-	lines := a.playbackLines(c, song)
+	var lines lyrics.Lines
+	if active {
+		lines = a.playbackLines(c, song)
+	} else {
+		lines = a.lyrics.cache[song].lines
+	}
 	for len(lines) > 0 && strings.TrimSpace(lines[0].Text) == "" {
 		lines = lines[1:]
 	}
 	offset := a.lyricOffset(song)
 	pos := track.Elapsed(c.Now()) + offset
 	_, index, next := lines.Surrounding(pos)
-	if track.Playing && track.Rate > 0 && next > pos {
+	if active && track.Playing && track.Rate > 0 && next > pos {
 		c.After(time.Duration((next - pos) / track.Rate * float64(time.Second)))
 	}
 	return playerLyricState{lines: lines, index: index, pos: pos, offset: offset, playing: track.Playing, effect: a.settings.PlayerWordEffect}
@@ -225,45 +233,21 @@ func (p *fullscreenPlayer) scrollingLyrics(c *ui.Context, a *island, l playerLyr
 	if a.settings.ShowLyricTranslation && l.lines.HasTranslation() {
 		pitch = size * 3.8
 	}
-	// Keep the viewport independent of playback while browsing, even between frames.
-	const browseTimeout = 4 * time.Second
 	type lyricScroll struct {
-		focus   float32
-		until   time.Time
-		seeking bool
-		words   wordSeek
+		playerLyricScroll
+		words wordSeek
 	}
 	scroll := ui.Local(viewport, "scroll", func() lyricScroll { return lyricScroll{} })
-	end := float32(len(l.lines) - 1)
-	target := float32(max(l.index, 0))
 	if scroll.seeking && !scroll.until.After(c.Now()) {
 		scroll.words = wordSeek{}
 	}
-	if scroll.seeking && l.index == int(scroll.focus) && (scroll.words.line == nil || !track.Sampled.Equal(scroll.words.sampled)) {
-		scroll.until = time.Time{}
-	}
-	if remaining := scroll.until.Sub(c.Now()); remaining > 0 {
-		scroll.focus = viewport.Jump("line", min(scroll.focus, end))
-		c.After(remaining)
-	} else {
-		scroll.seeking = false
-		scroll.focus = viewport.Animate("line", target, 400*time.Millisecond)
-		// Skip long seeks, but let a manual scroll animate back to playback.
-		if scroll.until.IsZero() && math.Abs(float64(scroll.focus-target)) > 2 {
-			scroll.focus = viewport.Jump("line", target)
-		}
-		if scroll.focus == target {
-			scroll.until = time.Time{}
-		}
-	}
+	scroll.update(c, viewport, l, track)
 	viewport.HandleInput(func(ev ui.InputEvent) bool {
 		if ev.Kind != ui.InputScroll || ev.DY == 0 || p.menuOpen || p.volumeOpen {
 			return false
 		}
-		scroll.focus = clamp32(scroll.focus+ev.DY/pitch, 0, end)
-		scroll.seeking = false
+		scroll.browse(ev, pitch, float32(len(l.lines)-1))
 		scroll.words = wordSeek{}
-		scroll.until = ev.Time.Add(browseTimeout)
 		p.lastInput = ev.Time
 		return true
 	})
@@ -291,28 +275,12 @@ func (p *fullscreenPlayer) scrollingLyrics(c *ui.Context, a *island, l playerLyr
 			if track.CanSeek() {
 				row = ui.ButtonBase(ctx).Label(line.Text).Cursor(ui.CursorPointer)
 				if row.Clicked() {
-					// Hold the selected line until the player reports the seek.
-					scroll.focus = float32(i)
-					scroll.seeking = true
-					// Do not keep an unconfirmed jump on screen for the full browse timeout.
-					scroll.until = c.Now().Add(1500 * time.Millisecond)
-					c.Invalidate()
-					// A display delay can otherwise skip the first syllables.
-					// Limit pre-roll so large manual corrections still reach the verse.
-					start := line.At
+					position := scroll.seek(c, a, l, i)
 					scroll.words = wordSeek{}
-					if len(line.Words) > 0 {
-						start = min(start, line.Words[0].Start)
-					}
-					const maxPreRoll = 0.8
-					seekOffset := l.offset + min(maxPreRoll, max(0, -l.offset))
-					position := max(0, min(track.Duration, start-seekOffset))
 					if len(line.Words) > 0 {
 						scroll.words = wordSeek{line: &l.lines[i], sampled: track.Sampled, last: c.Now(), preview: position + l.offset}
 						l.index, l.pos = i, line.Words[0].Start
 					}
-					a.media.scrub = position
-					a.requestMedia(nowplaying.Command{Action: nowplaying.Seek, Source: track.Source, Position: position})
 				}
 			} else {
 				row = ui.Box(ctx)
