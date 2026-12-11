@@ -84,6 +84,7 @@ type appSettings struct {
 	LyricGap             *int                `json:"lyricGap,omitempty"`
 	LyricStyle           lyricStyle          `json:"lyricStyle,omitzero"`
 	WeatherCity          weatherCity         `json:"weatherCity,omitzero"`
+	WeatherCities        []weatherCity       `json:"weatherCities,omitempty"`
 	WeatherSource        int                 `json:"weatherSource,omitempty"`
 	IdleItems            idleItemSettings    `json:"idleItems,omitzero"`
 	LegacyPanelWidgets   legacyPanelSettings `json:"panelWidgets,omitzero"`
@@ -202,6 +203,19 @@ func loadSettings(path string) (appSettings, error) {
 	if !settings.WeatherCity.valid() {
 		settings.WeatherCity = weatherCity{}
 	}
+	seenCities := map[int]bool{settings.WeatherCity.ID: true}
+	var cities []weatherCity
+	for _, city := range settings.WeatherCities {
+		if !city.valid() || seenCities[city.ID] {
+			continue
+		}
+		seenCities[city.ID] = true
+		cities = append(cities, city)
+		if len(cities) == maxWeatherCities {
+			break
+		}
+	}
+	settings.WeatherCities = cities
 	if settings.WeatherSource < weatherSourceOpenMeteo || settings.WeatherSource > weatherSourceWttr {
 		settings.WeatherSource = weatherSourceOpenMeteo
 	}

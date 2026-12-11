@@ -74,7 +74,7 @@ func (a *island) refreshBattery() {
 }
 
 func (a *island) batteryVisible() bool {
-	showOverview := a.expanded && !a.todos.open && !a.clipboard.open && !a.idle.weatherOpen
+	showOverview := a.expanded && !a.todos.open && !a.clipboard.open && a.resolvedStage() != widgetWeather
 	showIdle := a.showsIdleCapsule() && a.settings.showsIdleItem(idleItemBattery)
 	return showOverview || showIdle
 }
@@ -138,6 +138,9 @@ func shouldNotifyLowBattery(prev lowBatteryAlert, hasPrev bool, percent int, now
 }
 
 func (a *island) openBattery() {
+	if a.activeStage == widgetWeather {
+		a.activeStage = ""
+	}
 	if a.todos.draft != nil {
 		a.todos.open = true
 		a.showPanel()
@@ -147,7 +150,7 @@ func (a *island) openBattery() {
 	a.todos.open = false
 	a.todos.leaving = nil
 	a.clipboard.open, a.clipboard.confirmClear = false, false
-	a.idle.weatherOpen = false
+	a.idle.citySearch = nil
 	a.showPanel()
 	a.extendHoverGrace()
 }

@@ -274,7 +274,7 @@ func (a *island) openTimer() {
 	a.activeStage = widgetTimer
 	a.todos.open = false
 	a.clipboard.open = false
-	a.idle.weatherOpen = false
+	a.idle.citySearch = nil
 	a.setExpanded(true)
 	a.extendHoverGrace()
 }

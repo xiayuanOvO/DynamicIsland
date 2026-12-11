@@ -30,17 +30,6 @@ func TestDetailPagesShareUnifiedHeaderAndControlAlignment(t *testing.T) {
 		clipIsland.clipboardView(c, true, nil)
 	}, width, clipboardPanelHeight)
 
-	weatherIsland := island{
-		expanded: true,
-		idle: idleInfo{
-			weatherOpen: true,
-			weather:     idleWeather{condition: "晴", temperature: 24, icon: weatherSunIcon},
-		},
-	}
-	weatherView := ui.NewTester(func(c *ui.Context) {
-		weatherIsland.weatherDetailView(c)
-	}, width, weatherDetailHeight)
-
 	todoBack, ok := todoView.Find("返回岛面板")
 	if !ok {
 		t.Fatal("todo detail view missing back button")
@@ -49,14 +38,8 @@ func TestDetailPagesShareUnifiedHeaderAndControlAlignment(t *testing.T) {
 	if !ok {
 		t.Fatal("clipboard detail view missing back button")
 	}
-	weatherBack, ok := weatherView.Find("返回岛面板")
-	if !ok {
-		t.Fatal("weather detail view missing back button")
-	}
-
-	// All three detail pages must place their back button at the exact same position and size.
-	if todoBack != clipBack || todoBack != weatherBack {
-		t.Fatalf("detail back buttons mismatch: todo=%+v clipboard=%+v weather=%+v", todoBack, clipBack, weatherBack)
+	if todoBack != clipBack {
+		t.Fatalf("detail back buttons mismatch: todo=%+v clipboard=%+v", todoBack, clipBack)
 	}
 	if todoBack.X != detailPadX || todoBack.Y != detailPadTop || todoBack.W != detailActionSize || todoBack.H != detailActionSize {
 		t.Fatalf("unexpected back button geometry: %+v (want x=%d y=%d size=%d)", todoBack, detailPadX, detailPadTop, detailActionSize)

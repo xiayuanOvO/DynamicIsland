@@ -15,6 +15,7 @@ const (
 	widgetTodo      panelWidgetID = "todo"
 	widgetClipboard panelWidgetID = "clipboard"
 	widgetTimer     panelWidgetID = "timer"
+	widgetWeather   panelWidgetID = "weather"
 )
 
 const (
@@ -23,6 +24,8 @@ const (
 	panelCardInputStart = 0.85
 
 	stageMainHeight    = 156
+	stageWeatherHeight = 296
+	weatherPanelHeight = panelHeaderHeight + stageWeatherHeight + stageFooterHeight
 	stageMainPadTop    = 4
 	stageMainPadBottom = 2
 	stageFooterHeight  = 34
@@ -36,7 +39,7 @@ func (a *island) stageAvailable(id panelWidgetID) bool {
 		return a.media.track.Title != ""
 	case widgetClipboard:
 		return a.clipboard.Recording
-	case widgetTodo, widgetTimer:
+	case widgetTodo, widgetTimer, widgetWeather:
 		return true
 	default:
 		return false
@@ -138,23 +141,20 @@ func (a *island) extendHoverGrace() {
 
 func (a *island) stageBody(c *ui.Context, frame islandFrame) bool {
 	opacity := frame.content
-	todo, clipboard, weather := frame.todo, frame.clipboard, frame.weather
+	todo, clipboard := frame.todo, frame.clipboard
 	if c.Preferences().ReduceMotion {
-		todo, clipboard, weather = 0, 0, 0
+		todo, clipboard = 0, 0
 		if a.todos.open {
 			todo = 1
 		}
 		if a.clipboard.open {
 			clipboard = 1
 		}
-		if a.idle.weatherOpen {
-			weather = 1
-		}
 	}
 	if !a.clipboard.Recording {
 		clipboard = 0
 	}
-	progress := max(todo, clipboard, weather)
+	progress := max(todo, clipboard)
 	overviewOpacity := 1 - animationPhase(progress, 0, panelCardPreviewEnd)
 
 	body := ui.Column(c.Key("body")).Width(panelWidth-2).Shrink(0).
@@ -165,7 +165,7 @@ func (a *island) stageBody(c *ui.Context, frame islandFrame) bool {
 		if progress > panelCardPreviewEnd {
 			detailOpacity := animationPhase(progress, panelCardPreviewEnd, panelCardDetailEnd)
 			switch {
-			case a.todos.open || todo >= max(clipboard, weather):
+			case a.todos.open || todo >= clipboard:
 				detailH := float32(a.todos.detailHeight())
 				if todo == 1 && frame.open == 1 {
 					detailH = frame.height - panelHeaderHeight
@@ -173,15 +173,11 @@ func (a *island) stageBody(c *ui.Context, frame islandFrame) bool {
 				ui.Column(c.Key("todo-detail")).FillWidth().Height(detailH).Shrink(0).
 					Opacity(detailOpacity).IgnoreInput(!a.todos.open || progress < panelCardInputStart).
 					Children(func() { a.todoView(c, frame) })
-			case a.clipboard.open || clipboard >= weather:
+			default:
 				interactive := a.expanded && opacity >= 0.80 && a.clipboard.open && progress >= panelCardInputStart
 				ui.Column(c.Key("clipboard-detail")).FillWidth().Height(clipboardPanelHeight).Shrink(0).
 					Opacity(detailOpacity).IgnoreInput(!interactive).
 					Children(func() { a.clipboardView(c, interactive, writeClipboardEntry) })
-			default:
-				ui.Column(c.Key("weather-detail")).FillWidth().Height(weatherDetailHeight).Shrink(0).
-					Label("天气卡片").Opacity(detailOpacity).IgnoreInput(!a.idle.weatherOpen || progress < panelCardInputStart).
-					Children(func() { a.weatherDetailView(c) })
 			}
 			return
 		}
@@ -191,29 +187,36 @@ func (a *island) stageBody(c *ui.Context, frame islandFrame) bool {
 		if stage == widgetMedia && (a.expanded || opacity > 0) {
 			lyricState = a.playerLyricsForDisplay(c, a.expanded)
 		}
-		ui.Row(c.Key("stage-split")).FillWidth().Height(stageMainHeight).Shrink(0).
-			Padding(stageMainPadTop, 18, stageMainPadBottom).Gap(stageSplitGap).AlignItems(ui.Stretch).
+		height := max(stageMainHeight, frame.height-panelHeaderHeight-stageFooterHeight)
+		ui.Box(c.Key("stage-split")).FillWidth().Height(height).Shrink(0).Clip().
 			Opacity(overviewOpacity).IgnoreInput(progress > 0).Children(func() {
-			ui.Box(c.Key("stage-left")).Grow(1).MinWidth(0).FillHeight().Clip().Children(func() {
-				switch stage {
-				case widgetMedia:
-					showWave = a.stageMediaPanel(c, opacity > 0)
-				case widgetClipboard:
-					a.stageClipboardPanel(c)
-				case widgetTimer:
-					a.stageTimerPanel(c)
-				default:
-					a.stageTodoPanel(c)
+			if stage == widgetWeather {
+				a.stageWeatherPanel(c)
+				return
+			}
+			ui.Row(c.Key("stage-overview")).FillWidth().Height(stageMainHeight).Shrink(0).
+				Padding(stageMainPadTop, 18, stageMainPadBottom).Gap(stageSplitGap).AlignItems(ui.Stretch).Children(func() {
+				ui.Box(c.Key("stage-left")).Grow(1).MinWidth(0).FillHeight().Clip().Children(func() {
+					switch stage {
+					case widgetMedia:
+						showWave = a.stageMediaPanel(c, opacity > 0)
+					case widgetClipboard:
+						a.stageClipboardPanel(c)
+					case widgetTimer:
+						a.stageTimerPanel(c)
+					default:
+						a.stageTodoPanel(c)
+					}
+				})
+				if len(lyricState.lines) > 0 {
+					a.stageLyrics(c, lyricState)
+				} else if a.stageHasRightColumn() {
+					ui.Column(c.Key("stage-right")).Width(stageRightWidth).Shrink(0).FillHeight().
+						Justify(ui.SpaceBetween).Gap(6).Children(func() {
+						a.stageRightColumn(c)
+					})
 				}
 			})
-			if len(lyricState.lines) > 0 {
-				a.stageLyrics(c, lyricState)
-			} else if a.stageHasRightColumn() {
-				ui.Column(c.Key("stage-right")).Width(stageRightWidth).Shrink(0).FillHeight().
-					Justify(ui.SpaceBetween).Gap(6).Children(func() {
-					a.stageRightColumn(c)
-				})
-			}
 		})
 
 		ui.Box(c.Key("stage-footer-wrap")).FillWidth().Height(stageFooterHeight).Shrink(0).
@@ -364,11 +367,11 @@ func (a *island) stageRightColumn(c *ui.Context) {
 
 	if hasWeather {
 		w := a.idle.weather
-		cityName, located := a.weatherLocationLabel()
-		high, low, hasRange := a.weatherTodayRange(c.Now())
+		cityName, located := weatherLocationLabel(a.settings.WeatherCity, a.idle.cache)
+		high, low, hasRange := weatherTodayRange(a.idle.cache, a.idle.cache.localTime(c.Now()))
 		weatherBtn := ui.ButtonBase(c.Key("stage-weather")).Column().FillWidth().
 			Padding(6, 10).Radius(12).Gap(2).Justify(ui.Center).
-			Cursor(ui.CursorPointer).Label("查看天气详情")
+			Cursor(ui.CursorPointer).Label("查看天气")
 		if !hasBattery {
 			weatherBtn.Grow(1)
 		} else {
@@ -483,6 +486,7 @@ func (a *island) stageIconRail(c *ui.Context) {
 		{widgetTodo, "待办", todoIcon},
 		{widgetTimer, "倒计时", timerIcon},
 		{widgetClipboard, "剪贴板", clipboardIcon},
+		{widgetWeather, "天气", weatherTabIcon},
 	}
 
 	ui.Row(c.Key("overview-footer")).Fill().Justify(ui.Center).AlignItems(ui.Center).Gap(8).
@@ -510,8 +514,15 @@ func (a *island) stageIconRail(c *ui.Context) {
 					}
 				})
 				if btn.Clicked() {
-					a.activeStage = item.id
-					a.extendHoverGrace()
+					if item.id == widgetWeather {
+						if !isActive {
+							a.openWeather()
+						}
+					} else {
+						a.idle.citySearch = nil
+						a.activeStage = item.id
+						a.extendHoverGrace()
+					}
 				}
 			}
 
@@ -526,6 +537,7 @@ func (a *island) stageIconRail(c *ui.Context) {
 				ui.Icon(c, settingsIcon).Size(14, 14)
 			})
 			if settingsBtn.Clicked() {
+				a.idle.citySearch = nil
 				a.openSettings()
 			}
 		})

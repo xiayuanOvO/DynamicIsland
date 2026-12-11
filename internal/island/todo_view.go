@@ -85,7 +85,7 @@ func (t *todoComponent) detailHeight() int {
 func (a *island) openTodos() {
 	t := &a.todos
 	a.clipboard.open, a.clipboard.confirmClear = false, false
-	a.idle.weatherOpen = false
+	a.idle.citySearch = nil
 	if t.loadFailed {
 		a.loadTodos()
 	}

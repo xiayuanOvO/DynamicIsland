@@ -8,24 +8,11 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-const weatherDetailHeight = 360
-
 type weatherSlotItem struct {
 	at    time.Time
 	label string
 	icon  *ui.SVG
 	temp  string
-}
-
-func (a *island) openWeather() {
-	if a.idle.weather.condition == "" {
-		return
-	}
-	a.todos.open = false
-	a.todos.draft, a.todos.leaving = nil, nil
-	a.clipboard.open, a.clipboard.confirmClear = false, false
-	a.idle.weatherOpen = true
-	a.showPanel()
 }
 
 func weatherSurfaceIcon(c *ui.Context, icon *ui.SVG) *ui.SVG {
@@ -35,28 +22,28 @@ func weatherSurfaceIcon(c *ui.Context, icon *ui.SVG) *ui.SVG {
 	return icon
 }
 
-func (a *island) weatherLocationLabel() (name string, located bool) {
-	if a.settings.WeatherCity.Name != "" {
-		return a.settings.WeatherCity.Name, false
+func weatherLocationLabel(city weatherCity, cache weatherCache) (name string, located bool) {
+	if city.Name != "" {
+		return city.Name, false
 	}
-	if a.idle.cache.CityName != "" {
-		return a.idle.cache.CityName, true
+	if cache.CityName != "" {
+		return cache.CityName, true
 	}
 	return "当前位置", true
 }
 
-func (a *island) weatherTodayRange(now time.Time) (high, low int, ok bool) {
+func weatherTodayRange(cache weatherCache, now time.Time) (high, low int, ok bool) {
 	today := now.Format(time.DateOnly)
-	for _, day := range a.idle.cache.Days {
+	for _, day := range cache.Days {
 		if day.Date == today {
 			if day.HasMin {
 				return day.Temperature, day.MinTemp, true
 			}
-			return day.Temperature, a.idle.weather.temperature, true
+			return day.Temperature, cache.Current.Temperature, true
 		}
 	}
-	if len(a.idle.cache.Days) > 0 {
-		day := a.idle.cache.Days[0]
+	if len(cache.Days) > 0 {
+		day := cache.Days[0]
 		if day.HasMin {
 			return day.Temperature, day.MinTemp, true
 		}
@@ -73,11 +60,11 @@ func parseWeatherLocalTime(raw string, loc *time.Location) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-func (a *island) weatherHourlySlots(now time.Time, maxSlots int) []weatherSlotItem {
+func weatherHourlySlots(cache weatherCache, now time.Time, maxSlots int) []weatherSlotItem {
 	loc := now.Location()
-	currentHour := now.Truncate(time.Hour)
+	currentHour := time.Date(now.Year(), now.Month(), now.Day(), now.Hour(), 0, 0, 0, loc)
 	var hours []weatherSlotItem
-	for _, h := range a.idle.cache.Hourly {
+	for _, h := range cache.Hourly {
 		t, ok := parseWeatherLocalTime(h.Time, loc)
 		if !ok || t.Before(currentHour) {
 			continue
@@ -85,7 +72,7 @@ func (a *island) weatherHourlySlots(now time.Time, maxSlots int) []weatherSlotIt
 		hours = append(hours, weatherSlotItem{
 			at:    t,
 			label: fmt.Sprintf("%d时", t.Hour()),
-			icon:  weatherIconForSource(a.idle.cache.Source, h.Code, ""),
+			icon:  weatherIconForSource(cache.Source, h.Code, ""),
 			temp:  fmt.Sprintf("%d°", h.Temperature),
 		})
 		if len(hours) >= maxSlots {
@@ -98,7 +85,7 @@ func (a *island) weatherHourlySlots(now time.Time, maxSlots int) []weatherSlotIt
 	windowStart := hours[0].at
 	windowEnd := hours[len(hours)-1].at.Add(time.Hour)
 	var sunEvents []weatherSlotItem
-	for _, day := range a.idle.cache.Days {
+	for _, day := range cache.Days {
 		for _, pair := range []struct {
 			raw  string
 			icon *ui.SVG
@@ -113,7 +100,7 @@ func (a *island) weatherHourlySlots(now time.Time, maxSlots int) []weatherSlotIt
 			if !ok || !t.After(windowStart) || !t.Before(windowEnd) {
 				continue
 			}
-			temp := fmt.Sprintf("%d°", a.idle.weather.temperature)
+			temp := fmt.Sprintf("%d°", cache.Current.Temperature)
 			for _, h := range hours {
 				if !h.at.After(t) {
 					temp = h.temp
@@ -163,10 +150,10 @@ func weatherShortDate(dateStr string, loc *time.Location) string {
 	return t.Format("01/02")
 }
 
-func (a *island) weatherUpcomingDays(now time.Time, maxDays int) []weatherCacheDay {
+func weatherUpcomingDays(cache weatherCache, now time.Time, maxDays int) []weatherCacheDay {
 	today := now.Format(time.DateOnly)
 	var days []weatherCacheDay
-	for _, day := range a.idle.cache.Days {
+	for _, day := range cache.Days {
 		if day.Date >= today {
 			days = append(days, day)
 			if maxDays > 0 && len(days) == maxDays {
@@ -174,12 +161,12 @@ func (a *island) weatherUpcomingDays(now time.Time, maxDays int) []weatherCacheD
 			}
 		}
 	}
-	if len(days) == 0 && len(a.idle.cache.Days) > 0 {
-		limit := len(a.idle.cache.Days)
+	if len(days) == 0 && len(cache.Days) > 0 {
+		limit := len(cache.Days)
 		if maxDays > 0 {
 			limit = min(maxDays, limit)
 		}
-		days = a.idle.cache.Days[:limit]
+		days = cache.Days[:limit]
 	}
 	return days
 }
@@ -201,10 +188,10 @@ func weatherDaysTempBounds(days []weatherCacheDay) (minAll, tempSpan int) {
 	return minAll, max(1, maxAll-minAll)
 }
 
-func (a *island) weatherTodaySunTimes(now time.Time) (sunrise, sunset string) {
+func weatherTodaySunTimes(cache weatherCache, now time.Time) (sunrise, sunset string) {
 	today := now.Format(time.DateOnly)
 	loc := now.Location()
-	for _, day := range a.idle.cache.Days {
+	for _, day := range cache.Days {
 		if day.Date != today {
 			continue
 		}
@@ -219,26 +206,7 @@ func (a *island) weatherTodaySunTimes(now time.Time) (sunrise, sunset string) {
 	return "", ""
 }
 
-func (a *island) weatherHourlyRow(c *ui.Context, slots []weatherSlotItem) {
-	if len(slots) == 0 {
-		return
-	}
-	text := c.Theme().Text
-	mutedText := c.Theme().TextMuted
-	ui.Row(c.Key("weather-hourly")).FillWidth().Height(46).Shrink(0).Justify(ui.SpaceBetween).AlignItems(ui.Center).Children(func() {
-		for i, slot := range slots {
-			ui.Column(c.Key(i)).Width(54).Shrink(0).Gap(3).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-				ui.Text(c, slot.label).SingleLine().FontSize(10.5).FontWeight(500).FontFeatures("tnum").TextColor(mutedText)
-				if slot.icon != nil {
-					ui.Image(c, weatherSurfaceIcon(c, slot.icon)).Size(16, 16).Shrink(0).Fit(ui.Contain)
-				}
-				ui.Text(c, slot.temp).SingleLine().FontSize(11.5).FontWeight(650).FontFeatures("tnum").TextColor(text)
-			})
-		}
-	})
-}
-
-func (a *island) weatherDailyRow(c *ui.Context, day weatherCacheDay, now time.Time, minAll, tempSpan int) {
+func weatherDailyRow(c *ui.Context, source string, day weatherCacheDay, now time.Time, minAll, tempSpan int) {
 	lo := day.Temperature
 	if day.HasMin {
 		lo = day.MinTemp
@@ -246,7 +214,7 @@ func (a *island) weatherDailyRow(c *ui.Context, day weatherCacheDay, now time.Ti
 	hi := day.Temperature
 	startFrac := float32(lo-minAll) / float32(tempSpan)
 	endFrac := float32(hi-minAll) / float32(tempSpan)
-	icon := weatherIconForSource(a.idle.cache.Source, day.Code, day.Condition)
+	icon := weatherIconForSource(source, day.Code, day.Condition)
 	text := c.Theme().Text
 	mutedText := c.Theme().TextMuted
 	ui.Row(c.Key(day.Date)).FillWidth().Height(28).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -281,19 +249,20 @@ func (a *island) weatherDailyRow(c *ui.Context, day weatherCacheDay, now time.Ti
 	})
 }
 
-func (a *island) weatherDetailView(c *ui.Context) {
-	w := a.idle.weather
-	cur := a.idle.cache.Current
-	now := c.Now()
-	cityName, located := a.weatherLocationLabel()
-	high, low, hasRange := a.weatherTodayRange(now)
-	sunrise, sunset := a.weatherTodaySunTimes(now)
-	slots := a.weatherHourlySlots(now, 26)
-	days := a.weatherUpcomingDays(now, 14)
-	minAll, tempSpan := weatherDaysTempBounds(days)
-	text := c.Theme().Text
-	mutedText := c.Theme().TextMuted
-	colors := colorsFor(c.Theme().Dark)
+func formatWeatherRange(high, low int) string {
+	return fmt.Sprintf("最高%d° 最低%d°", high, low)
+}
+
+func weatherForecastView(c *ui.Context, city weatherCity, cache weatherCache) {
+	cur := cache.Current
+	now := cache.localTime(c.Now())
+	name, located := weatherLocationLabel(city, cache)
+	high, low, hasRange := weatherTodayRange(cache, now)
+	sunrise, sunset := weatherTodaySunTimes(cache, now)
+	slots := weatherHourlySlots(cache, now, 26)
+	days := weatherUpcomingDays(cache, now, 14)
+	theme := c.Theme()
+	colors := colorsFor(theme.Dark)
 
 	var metrics []string
 	if cur.HasFeelsLike {
@@ -306,47 +275,44 @@ func (a *island) weatherDetailView(c *ui.Context) {
 		metrics = append(metrics, fmt.Sprintf("风速 %d km/h", cur.WindSpeed))
 	}
 
-	ui.Column(c.Key("weather-detail-body")).Fill().Padding(detailPadTop, detailPadX, detailPadBottom).Gap(detailHeaderBodyGap).Children(func() {
-		detailHeaderRow(c, "weather-detail-bar", func() {
-			detailBackButton(c, func() {
-				a.idle.weatherOpen = false
-				a.extendHoverGrace()
-			})
-			ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-				ui.Text(c, cityName).SingleLine().Ellipsis("…").FontSize(detailTitleFontSize).FontWeight(650).TextColor(text)
-				if located {
-					ui.Icon(c, locationArrowIcon).Size(10.5, 10.5).Shrink(0).TextColor(c.Theme().Accent)
-				}
-			})
-			ui.Box(c).Grow(1)
-			if hasRange {
-				ui.Text(c, fmt.Sprintf("最高%d° 最低%d°", high, low)).SingleLine().
-					FontSize(11.5).FontWeight(500).FontFeatures("tnum").TextColor(mutedText)
+	ui.Column(c).Fill().Gap(6).Children(func() {
+		ui.Row(c.Key("weather-hero")).FillWidth().Height(51).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, fmt.Sprintf("%d°", cur.Temperature)).Shrink(0).SingleLine().
+				FontSize(36).FontWeight(300).FontFeatures("tnum").TextColor(theme.Text)
+			if icon := weatherIconForSource(cache.Source, cur.Code, cur.Condition); icon != nil {
+				ui.Image(c, weatherSurfaceIcon(c, icon)).Size(22, 22).Shrink(0).Fit(ui.Contain)
 			}
-		})
-
-		ui.Row(c.Key("weather-detail-hero")).FillWidth().Height(44).Shrink(0).AlignItems(ui.Center).Gap(12).Children(func() {
-			ui.Text(c, fmt.Sprintf("%d°", w.temperature)).FontSize(38).FontWeight(300).FontFeatures("tnum").
-				SingleLine().TextColor(text)
-			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-				if w.icon != nil {
-					ui.Image(c, weatherSurfaceIcon(c, w.icon)).Size(22, 22).Shrink(0).Fit(ui.Contain)
-				}
-				ui.Text(c, w.condition).SingleLine().FontSize(13.5).FontWeight(600).TextColor(text)
-			})
-			ui.Box(c).Grow(1)
-			if sunrise != "" || sunset != "" {
-				ui.Column(c.Key("weather-sun-times")).AlignItems(ui.End).Gap(2).Children(func() {
-					if sunrise != "" {
-						ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-							ui.Image(c, weatherSurfaceIcon(c, sunriseIcon)).Size(13, 13).Shrink(0).Fit(ui.Contain)
-							ui.Text(c, sunrise).SingleLine().FontSize(11).FontWeight(500).FontFeatures("tnum").TextColor(mutedText)
-						})
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+					ui.Text(c, name).MinWidth(0).SingleLine().Ellipsis("…").FontSize(15).FontWeight(650).TextColor(theme.Text)
+					if located {
+						ui.Icon(c, locationArrowIcon).Size(9, 9).Shrink(0).TextColor(theme.Accent)
 					}
-					if sunset != "" {
-						ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-							ui.Image(c, weatherSurfaceIcon(c, sunsetIcon)).Size(13, 13).Shrink(0).Fit(ui.Contain)
-							ui.Text(c, sunset).SingleLine().FontSize(11).FontWeight(500).FontFeatures("tnum").TextColor(mutedText)
+				})
+				ui.Text(c, cur.Condition).SingleLine().Ellipsis("…").FontSize(12).TextColor(theme.TextMuted)
+			})
+			if hasRange || sunrise != "" || sunset != "" {
+				ui.Column(c.Key("weather-today")).Shrink(0).AlignItems(ui.End).Gap(4).Children(func() {
+					if hasRange {
+						ui.Text(c, formatWeatherRange(high, low)).SingleLine().
+							FontSize(11).FontFeatures("tnum").TextColor(theme.Text)
+					}
+					if sunrise != "" || sunset != "" {
+						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+							for _, sun := range []struct {
+								label, time string
+								icon        *ui.SVG
+							}{
+								{"日出", sunrise, sunriseIcon},
+								{"日落", sunset, sunsetIcon},
+							} {
+								if sun.time != "" {
+									ui.Row(c.Key(sun.label)).Gap(2).AlignItems(ui.Center).Label(sun.label).Children(func() {
+										ui.Image(c, weatherSurfaceIcon(c, sun.icon)).Size(12, 12).Shrink(0).Fit(ui.Contain)
+										ui.Text(c, sun.time).SingleLine().FontSize(10).FontFeatures("tnum").TextColor(theme.TextMuted)
+									})
+								}
+							}
 						})
 					}
 				})
@@ -354,35 +320,36 @@ func (a *island) weatherDetailView(c *ui.Context) {
 		})
 
 		if len(metrics) > 0 {
-			ui.Row(c.Key("weather-metrics")).FillWidth().Height(20).Shrink(0).Gap(14).AlignItems(ui.Center).Children(func() {
+			ui.Row(c.Key("weather-metrics")).FillWidth().Height(16).Shrink(0).Gap(12).AlignItems(ui.Center).Children(func() {
 				for i, metric := range metrics {
-					ui.Text(c.Key(i), metric).SingleLine().FontSize(11.5).FontWeight(500).FontFeatures("tnum").TextColor(mutedText)
+					ui.Text(c.Key(i), metric).SingleLine().FontSize(11).FontFeatures("tnum").TextColor(theme.TextMuted)
 				}
 			})
 		}
 
 		if len(slots) > 0 {
 			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(colors.hairline)
-			ui.ScrollHorizontal(c.Key("weather-detail-hourly")).FillWidth().Height(54).Shrink(0).
-				Scrollbars(false).AlignItems(ui.Center).Gap(6).Children(func() {
+			ui.ScrollHorizontal(c.Key("weather-hourly")).FillWidth().Height(48).Shrink(0).
+				Scrollbars(false).AlignItems(ui.Center).Children(func() {
 				for i, slot := range slots {
-					ui.Column(c.Key(i)).Width(50).Shrink(0).Gap(3).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
-						ui.Text(c, slot.label).SingleLine().FontSize(10.5).FontWeight(500).FontFeatures("tnum").TextColor(mutedText)
+					ui.Column(c.Key(i)).Width(45).Shrink(0).Gap(2).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+						ui.Text(c, slot.label).SingleLine().FontSize(10).FontFeatures("tnum").TextColor(theme.TextMuted)
 						if slot.icon != nil {
-							ui.Image(c, weatherSurfaceIcon(c, slot.icon)).Size(17, 17).Shrink(0).Fit(ui.Contain)
+							ui.Image(c, weatherSurfaceIcon(c, slot.icon)).Size(16, 16).Shrink(0).Fit(ui.Contain)
 						}
-						ui.Text(c, slot.temp).SingleLine().FontSize(11.5).FontWeight(650).FontFeatures("tnum").TextColor(text)
+						ui.Text(c, slot.temp).SingleLine().FontSize(11).FontWeight(650).FontFeatures("tnum").TextColor(theme.Text)
 					})
 				}
 			})
 		}
 
 		if len(days) > 0 {
+			minAll, tempSpan := weatherDaysTempBounds(days)
 			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(colors.hairline)
-			ui.Scroll(c.Key("weather-detail-daily")).FillWidth().Grow(1).MinHeight(0).
+			ui.Scroll(c.Key("weather-daily")).FillWidth().Grow(1).MinHeight(0).
 				Scrollbars(false).Gap(2).Children(func() {
 				for _, day := range days {
-					a.weatherDailyRow(c, day, now, minAll, tempSpan)
+					weatherDailyRow(c, cache.Source, day, now, minAll, tempSpan)
 				}
 			})
 		}

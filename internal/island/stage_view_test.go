@@ -33,13 +33,13 @@ func TestStageFixedHeightIconRailAndHotspot(t *testing.T) {
 		},
 	}
 
-	// Clicking the weather region on the collapsed idle capsule opens weather detail directly.
+	// Clicking the weather region on the collapsed idle capsule opens the weather stage directly.
 	a.todos.items = nil
 	a.shownFrame = islandFrame{width: float32(a.idleCapsuleWidth()), height: idleCapsuleHeight}
 	weatherX := float32(idleCapsulePadding + idleFaceWidth + idleCapsuleGap + idleWeatherWidth/2)
 	a.openFromCapsuleClick(weatherX)
-	if !a.expanded || !a.idle.weatherOpen {
-		t.Fatalf("clicking weather hotspot should expand directly into weather detail: expanded=%v weatherOpen=%v", a.expanded, a.idle.weatherOpen)
+	if !a.expanded || a.resolvedStage() != widgetWeather {
+		t.Fatalf("clicking weather hotspot should expand directly into the weather stage: expanded=%v stage=%q", a.expanded, a.resolvedStage())
 	}
 	a.setExpanded(false)
 	a.todos.items = []todoItem{{ID: "t1", Title: "方案 AC 融合验收", Due: time.Now().Add(time.Hour)}}
@@ -86,7 +86,7 @@ func TestStageFixedHeightIconRailAndHotspot(t *testing.T) {
 		if a.resolvedStage() != tc.stage {
 			t.Fatalf("stage after clicking %s = %q, want %q", tc.button, a.resolvedStage(), tc.stage)
 		}
-		if gotH := a.stageOverviewHeight(); gotH != baseHeight {
+		if gotH := a.panelHeight(); gotH != baseHeight {
 			t.Fatalf("overview height changed to %d after switching to %s, want fixed %d", gotH, tc.button, baseHeight)
 		}
 		if !view.HasText(tc.want) {

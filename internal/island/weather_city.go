@@ -99,6 +99,8 @@ type weatherCitySearch struct {
 	results  []weatherCity
 	loading  bool
 	failed   bool
+	remoteAt time.Time
+	escaped  bool
 }
 
 func (a *island) weatherSettings(c *ui.Context) bool {
@@ -198,7 +200,11 @@ func (a *island) weatherSettings(c *ui.Context) bool {
 		return false
 	}
 	a.settings.WeatherCity = selected
+	if i := slices.IndexFunc(a.settings.WeatherCities, func(city weatherCity) bool { return city.ID == selected.ID }); i >= 0 {
+		a.removeWeatherCity(i)
+	}
 	a.idle.refresh.stop()
+	a.idle.failed = false
 	a.idle.weather, a.idle.cache, a.idle.forecastUntil = idleWeather{}, weatherCache{}, time.Time{}
 	if a.win != nil {
 		a.win.Invalidate()

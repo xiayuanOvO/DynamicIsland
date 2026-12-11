@@ -39,7 +39,7 @@ func (a *island) openClipboard(fromShortcut bool) {
 	}
 	a.todos.open = false
 	a.todos.draft, a.todos.leaving = nil, nil
-	a.idle.weatherOpen = false
+	a.idle.citySearch = nil
 	history := &a.clipboard
 	if !history.open {
 		history.query = ""

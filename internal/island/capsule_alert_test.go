@@ -220,9 +220,6 @@ func TestCapsuleAlertStartupDelayQueueAndPriority(t *testing.T) {
 
 func TestCapsuleAlertClickNavigationAndEscapeDismiss(t *testing.T) {
 	a := &island{
-		idle: idleInfo{
-			weather: idleWeather{condition: "小雨", temperature: 16, icon: weatherRainIcon},
-		},
 		battery: islandBattery{
 			readings: []battery.Reading{
 				{ID: "mouse-1", Name: "鼠标", Kind: battery.Mouse, Percent: 10},
@@ -234,28 +231,28 @@ func TestCapsuleAlertClickNavigationAndEscapeDismiss(t *testing.T) {
 		a.shortcuts(c)
 	}, capsuleAlertWidth, idleCapsuleHeight)
 
-	// Clicking tomorrow rain capsule clears alert and opens weather detail.
+	// A rain alert opens the weather stage even if current conditions are unavailable.
 	a.showCapsuleAlert(capsuleAlertTomorrowRain, battery.Reading{}, view.Now())
 	view.Frame()
 	if err := view.Click("展开灵动岛"); err != nil {
 		t.Fatal(err)
 	}
-	if a.alert.kind != capsuleAlertNone || !a.expanded || !a.idle.weatherOpen {
-		t.Fatalf("clicking rain alert should open weather detail, got alert=%v expanded=%v weatherOpen=%v", a.alert.kind, a.expanded, a.idle.weatherOpen)
+	if a.alert.kind != capsuleAlertNone || !a.expanded || a.resolvedStage() != widgetWeather {
+		t.Fatalf("clicking rain alert should open the weather stage, got alert=%v expanded=%v stage=%q", a.alert.kind, a.expanded, a.resolvedStage())
 	}
 
 	// Clicking low battery capsule clears alert and opens main panel with battery overview.
 	a.expanded = false
-	a.idle.weatherOpen = false
+	a.activeStage = ""
 	a.todos.open = true
 	a.showCapsuleAlert(capsuleAlertLowBattery, a.battery.readings[0], view.Now())
 	view.Frame()
 	if err := view.Click("展开灵动岛"); err != nil {
 		t.Fatal(err)
 	}
-	if a.alert.kind != capsuleAlertNone || !a.expanded || a.todos.open || a.idle.weatherOpen {
-		t.Fatalf("clicking low battery alert should open main panel overview, got alert=%v expanded=%v todos=%v weather=%v",
-			a.alert.kind, a.expanded, a.todos.open, a.idle.weatherOpen)
+	if a.alert.kind != capsuleAlertNone || !a.expanded || a.todos.open || a.resolvedStage() == widgetWeather {
+		t.Fatalf("clicking low battery alert should open main panel overview, got alert=%v expanded=%v todos=%v stage=%q",
+			a.alert.kind, a.expanded, a.todos.open, a.resolvedStage())
 	}
 
 	// Pressing Escape dismisses an active non-volume alert while collapsed.

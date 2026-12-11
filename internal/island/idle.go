@@ -35,13 +35,18 @@ const (
 )
 
 type idleInfo struct {
-	weather       idleWeather
-	cache         weatherCache
-	cacheLoaded   bool
-	weatherOpen   bool
-	forecastUntil time.Time
-	refresh       refreshTimer
-	reading       bool
+	weather         idleWeather
+	cache           weatherCache
+	cacheLoaded     bool
+	failed          bool
+	cityCaches      map[string]weatherCache
+	cityLoading     map[string]bool
+	cityFailed      map[string]bool
+	citySearch      *weatherCitySearch
+	selectedCityKey string
+	forecastUntil   time.Time
+	refresh         refreshTimer
+	reading         bool
 }
 
 type idleWeather struct {
@@ -126,7 +131,7 @@ func (a *island) maybeTriggerRainAlert(now time.Time) {
 
 func (a *island) weatherVisible() bool {
 	showIdle := a.showsIdleCapsule() && a.settings.showsIdleItem(idleItemWeather)
-	if showIdle || (a.expanded && a.idle.weatherOpen) {
+	if showIdle || (a.expanded && a.resolvedStage() == widgetWeather) {
 		return true
 	}
 	if !a.expanded || a.todos.open || a.clipboard.open {
@@ -142,7 +147,7 @@ func (a *island) weatherVisible() bool {
 
 func (a *island) updateIdleWeather() {
 	info := &a.idle
-	if info.reading || info.refresh.timer != nil || !a.weatherVisible() || !a.win.IsVisible() {
+	if info.reading || info.refresh.timer != nil || !a.weatherVisible() || a.win == nil || !a.win.IsVisible() {
 		return
 	}
 	if !info.cacheLoaded {
@@ -167,7 +172,7 @@ func (a *island) updateIdleWeather() {
 			return
 		}
 	}
-	info.reading = true
+	info.reading, info.failed = true, false
 	city := a.settings.WeatherCity
 	source := a.settings.WeatherSource
 	cachePath := a.weatherCachePath()
@@ -185,11 +190,9 @@ func (a *island) updateIdleWeather() {
 			delay := weatherRefreshInterval
 			if err == nil {
 				changed := !weatherDataEqual(info.cache, remote)
-				if changed {
-					info.cache = remote
-					if saveErr := saveWeatherCache(cachePath, remote); saveErr != nil {
-						log.Printf("save weather cache: %v", saveErr)
-					}
+				info.cache = remote
+				if saveErr := saveWeatherCache(cachePath, remote); saveErr != nil {
+					log.Printf("save weather cache: %v", saveErr)
 				}
 				if w, until, ok := weatherFromCache(info.cache, now); ok {
 					changed = changed || w.condition != info.weather.condition || w.temperature != info.weather.temperature || w.icon != info.weather.icon
@@ -199,10 +202,16 @@ func (a *island) updateIdleWeather() {
 				if changed && a.weatherVisible() && a.win.IsVisible() {
 					a.win.Invalidate()
 				}
-			} else if info.weather.condition == "" {
-				delay = 30 * time.Second
 			} else {
-				delay = 5 * time.Minute
+				info.failed = true
+				if info.weather.condition == "" {
+					delay = 30 * time.Second
+				} else {
+					delay = 5 * time.Minute
+				}
+				if a.expanded && a.resolvedStage() == widgetWeather && a.win.IsVisible() {
+					a.win.Invalidate()
+				}
 			}
 			info.refresh.schedule(a.weatherNextDelay(now, delay), a.updateIdleWeather)
 		})

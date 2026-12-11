@@ -43,7 +43,7 @@ func (a *island) view(c *ui.Context) {
 	} else {
 		glassSurface(c, root, a.hasWindowBackdrop || c.Vibrancy(), a.canvas.restore != nil)
 	}
-	if a.expanded && frame.content > 0.05 && a.settings.CoverStyle == coverStyleVinyl && a.resolvedStage() == widgetMedia && a.media.artworkColor.A > 0 && !a.todos.open && !a.clipboard.open && !a.idle.weatherOpen {
+	if a.expanded && frame.content > 0.05 && a.settings.CoverStyle == coverStyleVinyl && a.resolvedStage() == widgetMedia && a.media.artworkColor.A > 0 && !a.todos.open && !a.clipboard.open {
 		auraAlpha := float32(0.18) * frame.content
 		if c.Theme().Dark {
 			auraAlpha = 0.28 * frame.content
@@ -98,7 +98,7 @@ func (a *island) hover(c *ui.Context, hovered bool) {
 		a.leaveSince = time.Time{}
 		return
 	}
-	if !a.expanded || a.media.scrubbing || a.todos.draft != nil {
+	if !a.expanded || a.media.scrubbing || a.todos.draft != nil || a.idle.citySearch != nil {
 		return
 	}
 	now := c.Now()
@@ -163,11 +163,7 @@ func (a *island) header(c *ui.Context, open float32) bool {
 				a.openTimer()
 			} else if alertActive && a.alert.kind == capsuleAlertTomorrowRain {
 				a.clearCapsuleAlert()
-				if a.idle.weather.condition != "" {
-					a.openWeather()
-				} else {
-					a.showPanel()
-				}
+				a.openWeather()
 			} else if alertActive && a.alert.kind == capsuleAlertLowBattery {
 				a.clearCapsuleAlert()
 				a.openBattery()
@@ -360,9 +356,9 @@ func (a *island) shortcuts(c *ui.Context) {
 		}
 		return
 	}
-	if a.expanded && a.idle.weatherOpen {
-		if c.Shortcut(0, ui.KeyEscape) {
-			a.idle.weatherOpen = false
+	if a.expanded && a.idle.citySearch != nil {
+		if c.Shortcut(0, ui.KeyEscape) || a.idle.citySearch.escaped {
+			a.idle.citySearch = nil
 			a.extendHoverGrace()
 		}
 		return

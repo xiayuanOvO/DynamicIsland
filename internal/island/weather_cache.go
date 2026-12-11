@@ -57,10 +57,18 @@ type weatherCache struct {
 	CityKey   string             `json:"cityKey"`
 	CityName  string             `json:"cityName,omitempty"`
 	Source    string             `json:"source"`
+	UTCOffset *int               `json:"utcOffsetSeconds,omitempty"`
 	UpdatedAt time.Time          `json:"updatedAt"`
 	Current   weatherCacheDay    `json:"current"`
 	Days      []weatherCacheDay  `json:"days,omitempty"`
 	Hourly    []weatherCacheHour `json:"hourly,omitempty"`
+}
+
+func (c weatherCache) localTime(now time.Time) time.Time {
+	if c.UTCOffset == nil {
+		return now
+	}
+	return now.In(time.FixedZone("", *c.UTCOffset))
 }
 
 func (c weatherCity) cacheKey() string {
@@ -91,7 +99,7 @@ func saveWeatherCache(path string, cache weatherCache) error {
 }
 
 func weatherDataEqual(a, b weatherCache) bool {
-	return a.CityKey == b.CityKey && a.CityName == b.CityName && a.Current == b.Current &&
+	return a.CityKey == b.CityKey && a.CityName == b.CityName && a.Source == b.Source && a.Current == b.Current &&
 		slices.Equal(a.Days, b.Days) && slices.Equal(a.Hourly, b.Hourly)
 }
 
@@ -216,7 +224,8 @@ func fetchOpenMeteoWeather(ctx context.Context, endpoint string, lat, lon float6
 		return weatherCache{}, fmt.Errorf("open-meteo HTTP %d", resp.StatusCode)
 	}
 	var payload struct {
-		Current struct {
+		UTCOffset *int `json:"utc_offset_seconds"`
+		Current   struct {
 			Temperature *float64 `json:"temperature_2m"`
 			Code        *int     `json:"weather_code"`
 			FeelsLike   *float64 `json:"apparent_temperature"`
@@ -270,6 +279,7 @@ func fetchOpenMeteoWeather(ctx context.Context, endpoint string, lat, lon float6
 	cache := weatherCache{
 		CityKey:   cityKey,
 		Source:    "open-meteo",
+		UTCOffset: payload.UTCOffset,
 		UpdatedAt: time.Now(),
 		Current:   currentDay,
 	}
