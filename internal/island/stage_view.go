@@ -187,6 +187,17 @@ func (a *island) stageBody(c *ui.Context, frame islandFrame) bool {
 		if stage == widgetMedia && (a.expanded || opacity > 0) {
 			lyricState = a.playerLyricsForDisplay(c, a.expanded)
 		}
+		showRail := func() {
+			ui.Box(c.Key("stage-footer-wrap")).FillWidth().Height(stageFooterHeight).Shrink(0).
+				Opacity(overviewOpacity).IgnoreInput(progress > 0).Children(func() {
+				a.stageIconRail(c)
+			})
+		}
+		railOnTop := a.settings.StageRailPosition == stageRailTop
+		if railOnTop {
+			showRail()
+		}
+
 		height := max(stageMainHeight, frame.height-panelHeaderHeight-stageFooterHeight)
 		ui.Box(c.Key("stage-split")).FillWidth().Height(height).Shrink(0).Clip().
 			Opacity(overviewOpacity).IgnoreInput(progress > 0).Children(func() {
@@ -219,10 +230,9 @@ func (a *island) stageBody(c *ui.Context, frame islandFrame) bool {
 			})
 		})
 
-		ui.Box(c.Key("stage-footer-wrap")).FillWidth().Height(stageFooterHeight).Shrink(0).
-			Opacity(overviewOpacity).IgnoreInput(progress > 0).Children(func() {
-			a.stageIconRail(c)
-		})
+		if !railOnTop {
+			showRail()
+		}
 	})
 	return showWave
 }
@@ -475,52 +485,50 @@ func stageRightBatteryGauge(c *ui.Context, reading battery.Reading) {
 }
 
 func (a *island) stageIconRail(c *ui.Context) {
-	colors := colorsFor(c.Theme().Dark)
-	active := a.resolvedStage()
-	stages := []struct {
-		id    panelWidgetID
-		label string
-		icon  *ui.SVG
-	}{
-		{widgetMedia, "媒体", mediaIcon},
-		{widgetTodo, "待办", todoIcon},
-		{widgetTimer, "倒计时", timerIcon},
-		{widgetClipboard, "剪贴板", clipboardIcon},
-		{widgetWeather, "天气", weatherTabIcon},
-	}
+	a.renderStageRail(c, a.settings.stageRailItems(), a.resolvedStage(), false)
+}
 
+func (a *island) renderStageRail(c *ui.Context, order stageRailOrder, active panelWidgetID, preview bool) {
+	colors := colorsFor(c.Theme().Dark)
 	ui.Row(c.Key("overview-footer")).Fill().Justify(ui.Center).AlignItems(ui.Center).Gap(8).
 		Children(func() {
-			for _, item := range stages {
-				if !a.stageAvailable(item.id) {
+			for _, id := range order {
+				if !preview && !a.stageAvailable(id) {
 					continue
 				}
-				isActive := active == item.id
-				btn := ui.ButtonBase(c.Key("stage-icon-"+string(item.id))).Size(34, 24).Shrink(0).
-					Radius(7).Center().Cursor(ui.CursorPointer).Label(item.label)
+				item := stageRailSpecs[id]
+				key := c.Key("stage-icon-" + string(id))
+				var btn ui.Element
+				if preview {
+					btn = ui.Box(key)
+				} else {
+					btn = ui.ButtonBase(key).Cursor(ui.CursorPointer)
+				}
+				btn.Size(34, 24).Shrink(0).Radius(7).Center().Label(item.label)
+				isActive := active == id
 				if isActive {
 					btn.Background(c.Theme().Accent.Alpha(0.14)).TextColor(c.Theme().Accent)
 				} else {
 					btn.TextColor(c.Theme().TextMuted)
-					if btn.Hovered() {
+					if !preview && btn.Hovered() {
 						btn.Background(colors.cardHover).TextColor(c.Theme().Text)
 					}
 				}
 				btn.Children(func() {
 					ui.Icon(c, item.icon).Size(14, 14)
-					if item.id == widgetTimer && a.timer.active() && !isActive {
+					if !preview && id == widgetTimer && a.timer.active() && !isActive {
 						ui.Box(c.Key("stage-timer-dot")).Absolute().Top(4).Right(5).Size(5, 5).Radius(2.5).
 							Background(c.Theme().Accent).IgnoreInput(true)
 					}
 				})
-				if btn.Clicked() {
-					if item.id == widgetWeather {
+				if !preview && btn.Clicked() {
+					if id == widgetWeather {
 						if !isActive {
 							a.openWeather()
 						}
 					} else {
 						a.idle.citySearch = nil
-						a.activeStage = item.id
+						a.activeStage = id
 						a.extendHoverGrace()
 					}
 				}
@@ -528,15 +536,20 @@ func (a *island) stageIconRail(c *ui.Context) {
 
 			ui.Box(c).Size(1, 12).Shrink(0).Margin(0, 2).Background(colors.hairline)
 
-			settingsBtn := ui.ButtonBase(c.Key("open-settings")).Size(28, 24).Shrink(0).
-				Radius(7).Center().TextColor(c.Theme().TextMuted).Cursor(ui.CursorPointer).Label("设置")
-			if settingsBtn.Hovered() {
+			var settingsBtn ui.Element
+			if preview {
+				settingsBtn = ui.Box(c.Key("open-settings"))
+			} else {
+				settingsBtn = ui.ButtonBase(c.Key("open-settings")).Cursor(ui.CursorPointer)
+			}
+			settingsBtn.Size(28, 24).Shrink(0).Radius(7).Center().TextColor(c.Theme().TextMuted).Label("设置")
+			if !preview && settingsBtn.Hovered() {
 				settingsBtn.Background(colors.cardHover).TextColor(c.Theme().Text)
 			}
 			settingsBtn.Children(func() {
 				ui.Icon(c, settingsIcon).Size(14, 14)
 			})
-			if settingsBtn.Clicked() {
+			if !preview && settingsBtn.Clicked() {
 				a.idle.citySearch = nil
 				a.openSettings()
 			}

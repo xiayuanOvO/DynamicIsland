@@ -87,6 +87,8 @@ type appSettings struct {
 	WeatherCities        []weatherCity       `json:"weatherCities,omitempty"`
 	WeatherSource        int                 `json:"weatherSource,omitempty"`
 	IdleItems            idleItemSettings    `json:"idleItems,omitzero"`
+	StageRailPosition    int                 `json:"stageRailPosition,omitempty"`
+	StageRailOrder       stageRailOrder      `json:"stageRailOrder,omitempty"`
 	LegacyPanelWidgets   legacyPanelSettings `json:"panelWidgets,omitzero"`
 	MediaCardStyle       int                 `json:"mediaCardStyle,omitempty"`
 	CompactMediaStyle    int                 `json:"compactMediaStyle,omitempty"`
@@ -220,6 +222,10 @@ func loadSettings(path string) (appSettings, error) {
 		settings.WeatherSource = weatherSourceOpenMeteo
 	}
 	settings.IdleItems = settings.IdleItems.normalized()
+	if settings.StageRailPosition != stageRailBottom && settings.StageRailPosition != stageRailTop {
+		settings.StageRailPosition = stageRailBottom
+	}
+	settings.StageRailOrder = settings.StageRailOrder.normalized()
 	if settings.MediaCardStyle != mediaCardLargeCover {
 		settings.MediaCardStyle = mediaCardDefault
 	}
@@ -304,6 +310,7 @@ func (a *island) openSettings() {
 			a.settingsWindow = nil
 			a.citySearch = weatherCitySearch{}
 			a.idleSettingsList = ui.ListState{}
+			a.stageRailSettingsList = ui.ListState{}
 			a.clipboard.editingShortcut, a.clipboard.shortcutProblem = false, ""
 			a.recording.editingShortcut, a.recording.shortcutProblem = false, ""
 			a.editingHotkey, a.hotkeyProblem = false, ""

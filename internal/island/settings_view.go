@@ -374,6 +374,11 @@ func (a *island) themeSettings(c *ui.Context) bool {
 			}
 		})
 	})
+	settingsSection(c.Key("stage-rail-settings"), "导航栏", func() {
+		if a.stageRailSettings(c) {
+			changed = true
+		}
+	})
 	return changed
 }
 

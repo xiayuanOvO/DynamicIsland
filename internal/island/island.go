@@ -101,7 +101,6 @@ type island struct {
 	settings           appSettings
 	updates            appUpdates
 	citySearch         weatherCitySearch
-	idleSettingsList   ui.ListState
 	settingsPage       string
 	settingsWindow     *mygo.Window
 	lyricMgr           lyricManager
@@ -118,6 +117,9 @@ type island struct {
 	versionClicks      int
 	versionClickAt     time.Time
 	debugUnlocked      bool
+
+	idleSettingsList      ui.ListState
+	stageRailSettingsList ui.ListState
 }
 
 func (a *island) start() {
