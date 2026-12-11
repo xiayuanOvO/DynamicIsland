@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"dynamicisland/internal/lyrics"
+	"dynamicisland/internal/nowplaying"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -58,6 +60,9 @@ func TestStageRailPositionAndThemePreview(t *testing.T) {
 	if !settings.HasText("导航栏") || !settings.HasText("导航栏预览") {
 		t.Fatalf("the Theme page is missing the navigation section or preview: %v", settings.Texts())
 	}
+	for _, label := range []string{"媒体卡片", "专辑封面", "雾海来信", "北岸电台", "22°", "晴", "84%"} {
+		stageRailBounds(t, settings, label)
+	}
 	frame := islandFrame{width: panelWidth, open: 1, content: 1}
 	panel := ui.NewTester(func(c *ui.Context) {
 		c.SetTheme(islandThemes[a.resolvedTheme()])
@@ -76,9 +81,8 @@ func TestStageRailPositionAndThemePreview(t *testing.T) {
 		settings.Advance(time.Second / 30)
 		preview := stageRailBounds(t, settings, "导航栏预览")
 		pixel := settings.Image().RGBAAt(int(preview.X+5), int(preview.Y+preview.H/2))
-		want := colorsFor(tc.mode == themeDark).mediaPreview
-		if a.resolvedTheme() != tc.mode || pixel.R != want.R || pixel.G != want.G || pixel.B != want.B {
-			t.Fatalf("%s preview color = %v, want %v", tc.label, pixel, want)
+		if a.resolvedTheme() != tc.mode || (pixel.R < 128) != (tc.mode == themeDark) {
+			t.Fatalf("%s preview background color = %v", tc.label, pixel)
 		}
 		for _, pos := range []struct {
 			label string
@@ -88,7 +92,7 @@ func TestStageRailPositionAndThemePreview(t *testing.T) {
 				t.Fatal(err)
 			}
 			rail := stageRailBounds(t, settings, "天气")
-			content := stageRailBounds(t, settings, "主内容示意")
+			content := stageRailBounds(t, settings, "媒体卡片")
 			if a.settings.StageRailPosition != pos.value || (rail.Y < content.Y) != (pos.value == stageRailTop) {
 				t.Fatalf("%s preview rail at y=%v and content at y=%v", pos.label, rail.Y, content.Y)
 			}
@@ -115,9 +119,7 @@ func TestStageRailReorderUpdatesPreviewAndPanel(t *testing.T) {
 	a.media.track.Title = "测试曲目"
 	a.clipboard.Recording = true
 	settings := ui.NewTester(a.settingsView, settingsWidth, settingsHeight)
-	settings.Scroll(settingsSidebarWidth+100, settingsHeight-30, 0, 300)
-	settings.Advance(300 * time.Millisecond)
-	preview := ui.NewTester(func(c *ui.Context) { a.stageRailPreview(c, a.settings.stageRailItems()) }, 320, 122)
+	preview := ui.NewTester(func(c *ui.Context) { a.stageRailPreview(c, a.settings.stageRailItems()) }, 389, 176)
 	panel := ui.NewTester(a.stageIconRail, panelWidth, stageFooterHeight)
 	checkOrder := func(want stageRailOrder) {
 		t.Helper()
@@ -141,17 +143,34 @@ func TestStageRailReorderUpdatesPreviewAndPanel(t *testing.T) {
 		}
 	}
 	checkOrder(defaultStageRailOrder)
-	list := stageRailBounds(t, settings, "按钮顺序")
-	x, firstY := list.X+settingsCardPadX+7, list.Y+settingsRowHeight/2
-	lastY := firstY + float32(len(defaultStageRailOrder)-1)*settingsRowHeight
-	settings.Press(x, lastY)
-	settings.Move(x, firstY-3)
-	settings.Release(x, firstY-3)
-	want := stageRailOrder{widgetWeather, widgetMedia, widgetTodo, widgetTimer, widgetClipboard}
-	checkOrder(want)
-	if weather, todo := stageRailBounds(t, settings, "天气"), stageRailBounds(t, settings, "待办"); weather.X >= todo.X {
-		t.Fatalf("the Theme page preview should immediately move weather before todos: %v, %v", weather, todo)
+	row := stageRailBounds(t, settings, "按钮顺序")
+	const chipStep = 77
+	middle, y := row.X+row.W/2, row.Y+row.H/2
+	left, right := middle-2*chipStep, middle+2*chipStep
+	settings.Press(right, y)
+	settings.Move(right-chipStep+3, y)
+	weather := stageRailBounds(t, settings, "天气")
+	settings.Move(right-chipStep-3, y)
+	if moved, timer := stageRailBounds(t, settings, "天气"), stageRailBounds(t, settings, "倒计时"); moved.X >= weather.X || moved.X <= timer.X {
+		t.Fatalf("weather should swap one slot at the neighbor's midpoint: before=%v after=%v timer=%v", weather, moved, timer)
 	}
+	settings.Move(left-3, y)
+	want := stageRailOrder{widgetWeather, widgetMedia, widgetTodo, widgetTimer, widgetClipboard}
+	if weather, todo := stageRailBounds(t, settings, "天气"), stageRailBounds(t, settings, "待办"); weather.X >= todo.X {
+		t.Fatalf("the Theme page preview should update before release: %v, %v", weather, todo)
+	}
+	if a.settings.stageRailItems() != defaultStageRailOrder {
+		t.Fatal("dragging should only commit the order on release")
+	}
+	settings.CancelPress()
+	checkOrder(defaultStageRailOrder)
+	if weather, todo := stageRailBounds(t, settings, "天气"), stageRailBounds(t, settings, "待办"); weather.X <= todo.X {
+		t.Fatalf("canceling the drag should restore the preview order: %v, %v", weather, todo)
+	}
+	settings.Press(right, y)
+	settings.Move(left-3, y)
+	settings.Release(left-3, y)
+	checkOrder(want)
 
 	settings.Key(0, ui.KeyTab)
 	for range 15 {
@@ -161,24 +180,29 @@ func TestStageRailReorderUpdatesPreviewAndPanel(t *testing.T) {
 		settings.Key(0, ui.KeyTab)
 	}
 	if !settings.Focused("天气") {
-		t.Fatal("the weather row is not reachable by Tab")
+		t.Fatal("the weather chip is not reachable by Tab")
 	}
-	settings.Key(0, ui.KeyDown)
+	settings.Key(0, ui.KeyRight)
 	want = stageRailOrder{widgetMedia, widgetWeather, widgetTodo, widgetTimer, widgetClipboard}
 	checkOrder(want)
 	if !settings.Focused("天气") {
-		t.Fatal("the weather row lost focus after moving down")
+		t.Fatal("the weather chip lost focus after moving right")
 	}
-	settings.Key(0, ui.KeyUp)
+	settings.Key(0, ui.KeyLeft)
 	want = stageRailOrder{widgetWeather, widgetMedia, widgetTodo, widgetTimer, widgetClipboard}
 	checkOrder(want)
 
-	list = stageRailBounds(t, settings, "按钮顺序")
-	settings.RightClickAt(x, list.Y+settingsRowHeight/2)
-	if err := settings.ChooseMenuItem("下移"); err != nil {
+	settings.RightClickAt(left, y)
+	if err := settings.ChooseMenuItem("右移"); err != nil {
 		t.Fatal(err)
 	}
 	want = stageRailOrder{widgetMedia, widgetWeather, widgetTodo, widgetTimer, widgetClipboard}
+	checkOrder(want)
+	settings.RightClickAt(left+chipStep, y)
+	if err := settings.ChooseMenuItem("左移"); err != nil {
+		t.Fatal(err)
+	}
+	want = stageRailOrder{widgetWeather, widgetMedia, widgetTodo, widgetTimer, widgetClipboard}
 	checkOrder(want)
 	if err := settings.Click("顶部"); err != nil {
 		t.Fatal(err)
@@ -194,6 +218,35 @@ func TestStageRailReorderUpdatesPreviewAndPanel(t *testing.T) {
 	panel.Frame()
 	if panel.HasText("媒体") || panel.HasText("剪贴板") {
 		t.Fatalf("unavailable stages should be hidden: %v", panel.Texts())
+	}
+}
+
+func TestStageRailPreviewUsesCachedMediaWithoutSchedulingFrames(t *testing.T) {
+	a := island{expanded: true}
+	a.media.track = nowplaying.Track{Title: "当前媒体", Artist: "当前艺人", Position: 26, Duration: 220, Playing: true, Toggle: true, Seek: true}
+	a.media.wave[0] = 0.4
+	a.media.wavePeaks[0] = 0.8
+	a.media.vinylAngle = 55
+	a.settings.CoverStyle = coverStyleVinyl
+	a.lyrics.cache = map[lyrics.Song]lyricCacheEntry{
+		songForTrack(a.media.track): {lines: lyrics.Lines{{At: 24, Text: "已经缓存的歌词"}}},
+	}
+	for _, effect := range []int{waveEffectDefault, waveEffectPeak, waveEffectFluid} {
+		a.settings.WaveEffect = effect
+		builds := 0
+		preview := ui.NewTester(func(c *ui.Context) {
+			builds++
+			a.stageRailPreview(c, a.settings.stageRailItems())
+		}, 389, 176)
+		stageRailBounds(t, preview, "当前媒体")
+		stageRailBounds(t, preview, "已经缓存的歌词")
+		pause := stageRailBounds(t, preview, "暂停")
+		preview.ClickAt(pause.X+pause.W/2, pause.Y+pause.H/2)
+		before := builds
+		preview.Advance(time.Second)
+		if builds != before || preview.FramePending() || a.media.action != "" || a.media.wavePeaks[0] != 0.8 || a.media.vinylAngle != 55 {
+			t.Fatalf("preview effect %d scheduled a frame or changed live media state", effect)
+		}
 	}
 }
 

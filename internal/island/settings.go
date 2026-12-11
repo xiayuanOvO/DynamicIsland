@@ -310,7 +310,6 @@ func (a *island) openSettings() {
 			a.settingsWindow = nil
 			a.citySearch = weatherCitySearch{}
 			a.idleSettingsList = ui.ListState{}
-			a.stageRailSettingsList = ui.ListState{}
 			a.clipboard.editingShortcut, a.clipboard.shortcutProblem = false, ""
 			a.recording.editingShortcut, a.recording.shortcutProblem = false, ""
 			a.editingHotkey, a.hotkeyProblem = false, ""

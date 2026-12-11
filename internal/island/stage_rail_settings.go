@@ -1,8 +1,13 @@
 package island
 
 import (
+	"bytes"
+	_ "embed"
+	"image/jpeg"
 	"slices"
 
+	"dynamicisland/internal/battery"
+	"dynamicisland/internal/nowplaying"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -65,14 +70,11 @@ func (o *stageRailOrder) move(from, to int) {
 }
 
 func (a *island) stageRailSettings(c *ui.Context) bool {
-	items := a.settings.stageRailItems()
-	edited := items
 	changed := false
-	colors := colorsFor(c.Theme().Dark)
+	var preview ui.Element
 	ui.Column(c.Key("card-preview-area")).FillWidth().Padding(14, settingsCardPadX, 12).Children(func() {
-		ui.Box(c.Key("stage-rail-preview")).FillWidth().Height(122).Center().
-			Radius(10).Background(colors.mediaPreview).Border(1, colors.hairline).Clip().Label("导航栏预览").
-			Children(func() { a.stageRailPreview(c, items) })
+		preview = ui.Box(c.Key("stage-rail-preview")).FillWidth().Height(176).Center().
+			Radius(10).Border(1, colorsFor(c.Theme().Dark).hairline).Clip().Label("导航栏预览")
 	})
 	settingsDivider(c)
 	settingsRow(c.Key("stage-rail-position-row")).Children(func() {
@@ -82,87 +84,195 @@ func (a *island) stageRailSettings(c *ui.Context) bool {
 			FillEqually().Width(settingsControlWidth).Height(settingsControlHeight).FontSize(12).Label(label).Changed()
 	})
 	settingsDivider(c)
-	list := &a.stageRailSettingsList
-	list.KeepOffset = true
-	list.Key = func(i int) any { return items[i] }
-	list.Reorder = func(rows []int, before int) {
-		from := rows[0]
-		if from < before {
-			before--
-		}
-		edited.move(from, before)
+	items, reordered := a.stageRailOrderTags(c)
+	preview.Children(func() { a.stageRailPreview(c, items) })
+	return changed || reordered
+}
+
+type stageRailDrag struct {
+	id       panelWidgetID
+	order    stageRailOrder
+	x, grabX float32
+	dropped  bool
+}
+
+func (a *island) stageRailOrderTags(c *ui.Context) (stageRailOrder, bool) {
+	const chipWidth, chipGap = 70, 7
+	const step = chipWidth + chipGap
+	theme := c.Theme()
+	colors := colorsFor(theme.Dark)
+	row := ui.Row(c.Key("stage-rail-order")).FillWidth().Padding(12, settingsCardPadX, 14).
+		Gap(chipGap).Justify(ui.Center).AlignItems(ui.Center).Role(ui.RoleList).Label("按钮顺序")
+	drag := ui.Local(row, "drag", func() stageRailDrag { return stageRailDrag{} })
+	saved := a.settings.stageRailItems()
+	items := saved
+	if drag.id != "" || drag.dropped {
+		items = drag.order
 	}
-	ui.List(c.Key("stage-rail-order"), list, len(items)).
-		FillWidth().Height(float32(len(items) * settingsRowHeight)).Shrink(0).Label("按钮顺序").
-		Rows(func(row ui.ListRow) {
-			c, index := row.Context, row.Index
-			item := stageRailSpecs[items[index]]
-			r := ui.Row(c).FillWidth().Height(settingsRowHeight).Padding(0, settingsCardPadX).Shrink(0).
-				Gap(8).AlignItems(ui.Center).Cursor(ui.CursorGrab).Focusable().Label(item.label)
-			if index > 0 {
-				r.DrawOver(func(p *ui.Painter, rect ui.Rect) {
-					p.Fill(ui.Rect{X: rect.X + settingsCardPadX, Y: rect.Y, W: rect.W - 2*settingsCardPadX, H: 1}, colors.hairline, 0)
-				})
+	drag.dropped = false
+	edited := items
+	row.Children(func() {
+		for index, id := range items {
+			item := stageRailSpecs[id]
+			chip := ui.Box(c.Key(id)).Size(chipWidth, 30).Shrink(0).Radius(8).
+				Cursor(ui.CursorGrab).Focusable().Role(ui.RoleListItem).Label(item.label)
+			dragging := drag.id == id
+			if dragging {
+				chip.Cursor(ui.CursorGrabbing).ZIndex(1)
 			}
-			r.ContextMenu(func(menu *ui.Menu) {
-				if menu.Item("上移").Disabled(index == 0).Chosen() {
+			chip.HandleInput(func(ev ui.InputEvent) bool {
+				if ev.Button != 0 {
+					return false
+				}
+				switch ev.Kind {
+				case ui.InputPointerDown:
+					*drag = stageRailDrag{id: id, order: items, x: float32(index*step) + ev.X, grabX: ev.X}
+					return true
+				case ui.InputPointerMove, ui.InputPointerUp:
+					if drag.id != id {
+						return false
+					}
+					if ev.Canceled {
+						*drag = stageRailDrag{}
+						return true
+					}
+					// The hit box stays in its slot while only its contents follow the pointer.
+					drag.x = float32(index*step) + ev.X
+					left := drag.x - drag.grabX
+					from := slices.Index(drag.order[:], id)
+					to := from
+					for to > 0 && left < float32((to-1)*step) {
+						to--
+					}
+					for to < len(items)-1 && left > float32((to+1)*step) {
+						to++
+					}
+					drag.order.move(from, to)
+					if ev.Kind == ui.InputPointerUp {
+						drag.id, drag.dropped = "", true
+					}
+					return true
+				}
+				return false
+			}).ContextMenu(func(menu *ui.Menu) {
+				if menu.Item("左移").Disabled(index == 0).Chosen() {
 					edited.move(index, index-1)
 				}
-				if menu.Item("下移").Disabled(index == len(items)-1).Chosen() {
+				if menu.Item("右移").Disabled(index == len(items)-1).Chosen() {
 					edited.move(index, index+1)
 				}
 			}).Children(func() {
-				ui.Icon(c, idleReorderIcon).Size(15, 15).Shrink(0).TextColor(c.Theme().TextMuted.Alpha(0.75)).AccessHidden(true).IgnoreInput(true)
-				ui.Icon(c, item.icon).Size(14, 14).Shrink(0).TextColor(c.Theme().TextMuted).AccessHidden(true).IgnoreInput(true)
-				ui.Text(c, item.label).FontSize(13).TextColor(c.Theme().Text).AccessHidden(true).IgnoreInput(true)
-			})
-			if index > 0 && r.Shortcut(0, ui.KeyUp) {
-				edited.move(index, index-1)
-			} else if index < len(items)-1 && r.Shortcut(0, ui.KeyDown) {
-				edited.move(index, index+1)
-			}
-		})
-	if edited != items {
-		a.settings.StageRailOrder = edited
-		changed = true
-	}
-	if changed {
-		c.AnimationFrame()
-	}
-	return changed
-}
-
-func (a *island) stageRailPreview(c *ui.Context, items stageRailOrder) {
-	colors := colorsFor(c.Theme().Dark)
-	panel := ui.Column(c.Key("stage-rail-preview-panel")).Width(298).Padding(7, 10).Gap(2).
-		Radius(windowRadius).Clip().IgnoreInput(true).AccessHidden(true)
-	glassSurface(c, panel, false, false)
-	panel.Children(func() {
-		showRail := func() {
-			ui.Box(c.Key("stage-rail-preview-rail")).FillWidth().Height(stageFooterHeight).Shrink(0).
-				Children(func() { a.renderStageRail(c, items, items[0], true) })
-		}
-		railOnTop := a.settings.StageRailPosition == stageRailTop
-		if railOnTop {
-			showRail()
-		}
-		ui.Row(c.Key("stage-rail-preview-content")).FillWidth().Height(48).Shrink(0).Padding(3, 5).
-			Gap(8).AlignItems(ui.Stretch).Label("主内容示意").Children(func() {
-			ui.Row(c).Grow(2).Radius(7).Border(1, colors.pillBorder).Padding(0, 8).Gap(8).
-				AlignItems(ui.Center).Children(func() {
-				ui.Box(c).Size(22, 22).Shrink(0).Radius(5).Background(colors.pillBg)
-				ui.Column(c).Gap(5).Children(func() {
-					ui.Box(c).Size(46, 3).Radius(1.5).Background(colors.pillBorder)
-					ui.Box(c).Size(30, 3).Radius(1.5).Background(colors.pillBg)
+				surface := ui.Row(c).Fill().Radius(8).Border(1, colors.pillBorder).Background(colors.pillBg).
+					Gap(5).Justify(ui.Center).AlignItems(ui.Center).IgnoreInput(true).AccessHidden(true)
+				if dragging {
+					left := min(max(0, drag.x-drag.grabX), float32((len(items)-1)*step))
+					surface.Translate(left-float32(index*step), 0).
+						Background(colors.settingsCard.Mix(theme.Accent, 0.12)).Border(1, theme.Accent.Alpha(0.55)).
+						Shadow(0, 2, 5, 0, ink.Alpha(0.16))
+				} else if chip.Hovered() {
+					surface.Background(colors.pillHover)
+				}
+				surface.Children(func() {
+					ui.Icon(c, item.icon).Size(13, 13).Shrink(0).TextColor(theme.TextMuted)
+					ui.Text(c, item.label).SingleLine().FontSize(12).TextColor(theme.Text)
 				})
 			})
-			ui.Column(c).Grow(1).Radius(7).Border(1, colors.pillBorder).Gap(5).Center().Children(func() {
-				ui.Box(c).Size(32, 3).Radius(1.5).Background(colors.pillBorder)
-				ui.Box(c).Size(20, 3).Radius(1.5).Background(colors.pillBg)
+			if drag.id == "" {
+				if index > 0 && chip.Shortcut(0, ui.KeyLeft) {
+					edited.move(index, index-1)
+				} else if index < len(items)-1 && chip.Shortcut(0, ui.KeyRight) {
+					edited.move(index, index+1)
+				}
+			}
+		}
+	})
+	if drag.id == "" && edited != saved {
+		a.settings.StageRailOrder = edited
+		c.AnimationFrame()
+		return edited, true
+	}
+	return edited, false
+}
+
+//go:embed stage_rail_preview_cover.jpg
+var stageRailSampleCoverData []byte
+
+var stageRailSampleCover = func() *ui.Bitmap {
+	cover, err := jpeg.Decode(bytes.NewReader(stageRailSampleCoverData))
+	if err != nil {
+		return nil
+	}
+	return ui.NewBitmap(cover)
+}()
+
+func (a *island) stageRailPreview(c *ui.Context, items stageRailOrder) {
+	theme := islandThemes[a.resolvedTheme()]
+	start, end, glow := ui.Hex("#e2e9f5"), ui.Hex("#bdc9e2"), ui.Hex("#fff2e7").Alpha(0.74)
+	if theme.Dark {
+		start, end, glow = ui.Hex("#293759"), ui.Hex("#171c2d"), ui.Hex("#657cae").Alpha(0.42)
+	}
+	ui.Box(c.Key("desktop")).Fill().Center().Gradient(start, end, 145).Draw(func(p *ui.Painter, r ui.Rect) {
+		p.FillRadialGradient(r, ui.RadialGradient{
+			Center: ui.Point{X: 0.78, Y: 0.05}, Radius: r.W * 0.74,
+			Stops: []ui.GradientStop{{Color: glow, At: 0}, {Color: ui.Transparent, At: 1}},
+		}, 0)
+	}).Children(func() {
+		// Keep services and interaction state out of the snapshot. The lyric
+		// cache, weather and battery data are only read by the preview.
+		snapshot := island{
+			activeStage: widgetMedia,
+			settings:    a.settings,
+			media: islandMedia{
+				track: a.media.track, catalogDuration: a.media.catalogDuration,
+				artwork: a.media.artwork, artworkColor: a.media.artworkColor,
+				wave: a.media.wave, wavePeaks: a.media.wavePeaks, vinylAngle: a.media.vinylAngle,
+			},
+			lyrics:   lyricOverlay{cache: a.lyrics.cache, offsets: a.lyrics.offsets},
+			idle:     idleInfo{weather: a.idle.weather, cache: a.idle.cache},
+			battery:  islandBattery{readings: a.battery.readings},
+			audioOut: audioOutputComponent{volume: a.audioOut.volume},
+		}
+		snapshot.settings.StageRailOrder = items
+		if snapshot.media.track.Title == "" {
+			snapshot.media.track = nowplaying.Track{
+				Title: "雾海来信", Artist: "北岸电台", Position: 83, Duration: 228,
+				Playing: true, Previous: true, Next: true, Toggle: true,
+			}
+			levels := [...]float32{0.50, 0.68, 0.81, 0.66, 0.45, 0.55, 0.75, 0.48, 0.30, 0.42, 0.25, 0.34, 0.20, 0.14, 0.29, 0.22, 0.12}
+			for i := range snapshot.media.wave {
+				snapshot.media.wave[i] = levels[i*len(levels)/len(snapshot.media.wave)] * [...]float32{0.88, 1.0, 0.73, 0.94, 0.81}[i%5]
+				snapshot.media.wavePeaks[i] = snapshot.media.wave[i] + 0.07
+			}
+		}
+		snapshot.media.track.ArtworkLoader = nil
+		snapshot.media.track.Seek = false
+		if snapshot.media.artwork == nil {
+			snapshot.media.artwork, snapshot.media.artworkColor = stageRailSampleCover, ui.Hex("#7186ca")
+		}
+		if !a.audioOut.volumeLoaded {
+			snapshot.audioOut.volume.Level = 0.6
+		}
+		if snapshot.idle.weather.condition == "" {
+			snapshot.settings.WeatherCity = weatherCity{Name: "上海"}
+			snapshot.idle.weather = idleWeather{condition: "晴", temperature: 22, icon: weatherSunIcon}
+			snapshot.idle.cache = weatherCache{Days: []weatherCacheDay{{Temperature: 24, MinTemp: 16, HasMin: true}}}
+		}
+		if len(snapshot.battery.readings) == 0 {
+			snapshot.battery.readings = []battery.Reading{{ID: "computer", Kind: battery.Computer, Percent: 84}}
+		}
+
+		const scale = 0.67
+		h := float32(snapshot.stageOverviewHeight())
+		ui.Box(c).Size(panelWidth*scale, h*scale).Shrink(0).IgnoreInput(true).AccessHidden(true).Children(func() {
+			panel := ui.Themed(c.Key("panel"), theme).Absolute().
+				Left(-panelWidth*(1-scale)/2).Top(-h*(1-scale)/2).Size(panelWidth, h).
+				Radius(islandCornerRadius(h)).Clip().TransformOrigin(0.5, 0.5).Scale(scale, scale).
+				Shadow(0, 6, 20, 0, ink.Alpha(0.33))
+			panel.Children(func() {
+				glassSurface(c, panel, true, false)
+				ui.Box(c).Height(panelHeaderHeight).Shrink(0)
+				snapshot.renderStageBody(c, islandFrame{width: panelWidth, height: h, open: 1, content: 1}, true)
 			})
 		})
-		if !railOnTop {
-			showRail()
-		}
 	})
 }

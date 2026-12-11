@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-func (a *island) stageLyrics(c *ui.Context, l playerLyricState) {
+func (a *island) stageLyrics(c *ui.Context, l playerLyricState, interactive bool) {
 	const height float32 = stageMainHeight - stageMainPadTop - stageMainPadBottom
 	const anchor = height * 0.48
 	const lyricInset = 16
@@ -20,7 +20,7 @@ func (a *island) stageLyrics(c *ui.Context, l playerLyricState) {
 	colors := colorsFor(theme.Dark)
 	reduceMotion := c.Preferences().ReduceMotion
 	track := a.media.track
-	canSeek := track.CanSeek()
+	canSeek := interactive && track.CanSeek()
 	ui.Box(c.Key("stage-lyrics")).Width(stageRightWidth).Shrink(0).FillHeight().Children(func() {
 		ui.Box(c.Key("divider")).Absolute().Left(0).Top(13).Bottom(13).Width(1).IgnoreInput(true).
 			LinearGradient(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
@@ -34,14 +34,18 @@ func (a *island) stageLyrics(c *ui.Context, l playerLyricState) {
 				{At: 1 - fade, Color: white}, {At: 1, Color: ui.Transparent},
 			}})
 		scroll := ui.Local(viewport, "scroll", func() playerLyricScroll { return playerLyricScroll{} })
-		scroll.update(c, viewport, l, track)
-		viewport.HandleInput(func(ev ui.InputEvent) bool {
-			if ev.Kind != ui.InputScroll || ev.DY == 0 {
-				return false
-			}
-			scroll.browse(ev, pitch, float32(len(l.lines)-1))
-			return true
-		})
+		if interactive {
+			scroll.update(c, viewport, l, track)
+			viewport.HandleInput(func(ev ui.InputEvent) bool {
+				if ev.Kind != ui.InputScroll || ev.DY == 0 {
+					return false
+				}
+				scroll.browse(ev, pitch, float32(len(l.lines)-1))
+				return true
+			})
+		} else {
+			scroll.focus = float32(max(l.index, 0))
+		}
 
 		focus, active := scroll.focus, l.index
 		if scroll.seeking {

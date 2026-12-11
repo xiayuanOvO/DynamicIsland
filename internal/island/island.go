@@ -118,8 +118,7 @@ type island struct {
 	versionClickAt     time.Time
 	debugUnlocked      bool
 
-	idleSettingsList      ui.ListState
-	stageRailSettingsList ui.ListState
+	idleSettingsList ui.ListState
 }
 
 func (a *island) start() {

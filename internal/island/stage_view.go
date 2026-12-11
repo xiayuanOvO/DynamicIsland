@@ -140,6 +140,10 @@ func (a *island) extendHoverGrace() {
 }
 
 func (a *island) stageBody(c *ui.Context, frame islandFrame) bool {
+	return a.renderStageBody(c, frame, false)
+}
+
+func (a *island) renderStageBody(c *ui.Context, frame islandFrame, preview bool) bool {
 	opacity := frame.content
 	todo, clipboard := frame.todo, frame.clipboard
 	if c.Preferences().ReduceMotion {
@@ -185,12 +189,16 @@ func (a *island) stageBody(c *ui.Context, frame islandFrame) bool {
 		stage := a.resolvedStage()
 		var lyricState playerLyricState
 		if stage == widgetMedia && (a.expanded || opacity > 0) {
-			lyricState = a.playerLyricsForDisplay(c, a.expanded)
+			lyricState = a.playerLyricsForDisplay(c, !preview && a.expanded)
 		}
 		showRail := func() {
 			ui.Box(c.Key("stage-footer-wrap")).FillWidth().Height(stageFooterHeight).Shrink(0).
 				Opacity(overviewOpacity).IgnoreInput(progress > 0).Children(func() {
-				a.stageIconRail(c)
+				if preview {
+					a.renderStageRail(c, a.settings.stageRailItems(), stage, true)
+				} else {
+					a.stageIconRail(c)
+				}
 			})
 		}
 		railOnTop := a.settings.StageRailPosition == stageRailTop
@@ -210,7 +218,7 @@ func (a *island) stageBody(c *ui.Context, frame islandFrame) bool {
 				ui.Box(c.Key("stage-left")).Grow(1).MinWidth(0).FillHeight().Clip().Children(func() {
 					switch stage {
 					case widgetMedia:
-						showWave = a.stageMediaPanel(c, opacity > 0)
+						showWave = a.stageMediaPanel(c, !preview && opacity > 0)
 					case widgetClipboard:
 						a.stageClipboardPanel(c)
 					case widgetTimer:
@@ -220,7 +228,7 @@ func (a *island) stageBody(c *ui.Context, frame islandFrame) bool {
 					}
 				})
 				if len(lyricState.lines) > 0 {
-					a.stageLyrics(c, lyricState)
+					a.stageLyrics(c, lyricState, !preview)
 				} else if a.stageHasRightColumn() {
 					ui.Column(c.Key("stage-right")).Width(stageRightWidth).Shrink(0).FillHeight().
 						Justify(ui.SpaceBetween).Gap(6).Children(func() {

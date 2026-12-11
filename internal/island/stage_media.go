@@ -40,7 +40,7 @@ func (a *island) stageMediaPanel(c *ui.Context, visible bool) bool {
 			bass = min(1, bass/float32(n)*1.5)
 		}
 	}
-	if effect == waveEffectPeak {
+	if effect == waveEffectPeak && visible {
 		m.updateWavePeaks(c, s.waveFrameInterval())
 	}
 	glowColor := s.waveColor(m.artworkColor, c.Theme().Dark)
@@ -155,7 +155,7 @@ func (a *island) stageMediaPanel(c *ui.Context, visible bool) bool {
 				waveH = 32
 			}
 			phase := float64(c.Now().UnixNano()) / 1e9
-			if !track.Playing || c.Preferences().ReduceMotion {
+			if !visible || !track.Playing || c.Preferences().ReduceMotion {
 				phase = 0
 			} else if effect == waveEffectFluid && visible {
 				scheduleWaveFrame(c, s.waveFrameInterval())
