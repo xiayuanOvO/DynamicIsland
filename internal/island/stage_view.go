@@ -63,8 +63,19 @@ func (a *island) stageHasRightColumn() bool {
 	return len(a.battery.readings) > 0 || a.idle.weather.condition != ""
 }
 
+func (a *island) stageBottomInset() int {
+	if a.settings.StageRailPosition == stageRailTop {
+		return detailPadBottom - stageMainPadBottom
+	}
+	return 0
+}
+
 func (a *island) stageOverviewHeight() int {
-	return panelHeaderHeight + stageMainHeight + stageFooterHeight
+	return panelHeaderHeight + stageMainHeight + stageFooterHeight + a.stageBottomInset()
+}
+
+func (a *island) stageWeatherPanelHeight() int {
+	return weatherPanelHeight + a.stageBottomInset()
 }
 
 func (a *island) idleCapsuleHitItem(localX float32) idleItemID {
@@ -206,15 +217,17 @@ func (a *island) renderStageBody(c *ui.Context, frame islandFrame, preview bool)
 			showRail()
 		}
 
-		height := max(stageMainHeight, frame.height-panelHeaderHeight-stageFooterHeight)
+		bottomInset := a.stageBottomInset()
+		mainHeight := float32(stageMainHeight + bottomInset)
+		height := max(mainHeight, frame.height-panelHeaderHeight-stageFooterHeight)
 		ui.Box(c.Key("stage-split")).FillWidth().Height(height).Shrink(0).Clip().
 			Opacity(overviewOpacity).IgnoreInput(progress > 0).Children(func() {
 			if stage == widgetWeather {
 				a.stageWeatherPanel(c)
 				return
 			}
-			ui.Row(c.Key("stage-overview")).FillWidth().Height(stageMainHeight).Shrink(0).
-				Padding(stageMainPadTop, 18, stageMainPadBottom).Gap(stageSplitGap).AlignItems(ui.Stretch).Children(func() {
+			ui.Row(c.Key("stage-overview")).FillWidth().Height(mainHeight).Shrink(0).
+				Padding(stageMainPadTop, 18, float32(stageMainPadBottom+bottomInset)).Gap(stageSplitGap).AlignItems(ui.Stretch).Children(func() {
 				ui.Box(c.Key("stage-left")).Grow(1).MinWidth(0).FillHeight().Clip().Children(func() {
 					switch stage {
 					case widgetMedia:

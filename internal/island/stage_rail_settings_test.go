@@ -70,7 +70,7 @@ func TestStageRailPositionAndThemePreview(t *testing.T) {
 			ui.Box(c).Height(panelHeaderHeight).Shrink(0)
 			a.stageBody(c, frame)
 		})
-	}, panelWidth, weatherPanelHeight)
+	}, panelWidth, weatherPanelHeight+detailPadBottom-stageMainPadBottom)
 	for _, tc := range []struct {
 		label string
 		mode  int
@@ -96,11 +96,18 @@ func TestStageRailPositionAndThemePreview(t *testing.T) {
 			if a.settings.StageRailPosition != pos.value || (rail.Y < content.Y) != (pos.value == stageRailTop) {
 				t.Fatalf("%s preview rail at y=%v and content at y=%v", pos.label, rail.Y, content.Y)
 			}
+			wantInset := 0
+			if pos.value == stageRailTop {
+				wantInset = detailPadBottom - stageMainPadBottom
+			}
 			for _, stage := range []struct {
 				id      panelWidgetID
 				content string
 				height  int
-			}{{widgetTodo, "暂无待办", panelHeaderHeight + stageMainHeight + stageFooterHeight}, {widgetWeather, "城市", weatherPanelHeight}} {
+			}{
+				{widgetTodo, "查看待办事项", panelHeaderHeight + stageMainHeight + stageFooterHeight + wantInset},
+				{widgetWeather, "城市", weatherPanelHeight + wantInset},
+			} {
 				a.activeStage = stage.id
 				frame.height = float32(a.panelHeight())
 				panel.Frame()
@@ -108,6 +115,11 @@ func TestStageRailPositionAndThemePreview(t *testing.T) {
 				content := stageRailBounds(t, panel, stage.content)
 				if frame.height != float32(stage.height) || (rail.Y < content.Y) != (pos.value == stageRailTop) {
 					t.Fatalf("%s %s panel at height %v: rail at y=%v and content at y=%v", pos.label, stage.id, frame.height, rail.Y, content.Y)
+				}
+				if pos.value == stageRailTop && stage.id == widgetTodo {
+					if gap := frame.height - (content.Y + content.H); gap != detailPadBottom {
+						t.Fatalf("top-rail %s bottom padding = %v, want %v", stage.id, gap, detailPadBottom)
+					}
 				}
 			}
 		}

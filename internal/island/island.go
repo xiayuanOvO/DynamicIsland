@@ -280,7 +280,7 @@ func (a *island) panelHeight() int {
 		return panelHeaderHeight + panelBodyBottomPadding + clipboardPanelHeight
 	}
 	if a.resolvedStage() == widgetWeather {
-		return weatherPanelHeight
+		return a.stageWeatherPanelHeight()
 	}
 	return a.stageOverviewHeight()
 }

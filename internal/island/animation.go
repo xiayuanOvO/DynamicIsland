@@ -55,7 +55,7 @@ func (a *island) transitionCanvasBounds(current mygo.Rectangle, keepExpanded boo
 	if keepExpanded {
 		// Resizing the backing surface can stretch the previous Metal frame.
 		// Reserve room for the tallest stage and clipboard history.
-		height = max(height, a.stageOverviewHeight(), weatherPanelHeight, panelHeaderHeight+panelBodyBottomPadding+clipboardPanelHeight)
+		height = max(height, a.stageOverviewHeight(), a.stageWeatherPanelHeight(), panelHeaderHeight+panelBodyBottomPadding+clipboardPanelHeight)
 	}
 	return a.windowBounds(width, height)
 }

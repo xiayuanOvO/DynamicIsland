@@ -32,7 +32,7 @@ func (a *island) openWeather() {
 func (a *island) stageWeatherPanel(c *ui.Context) {
 	info := &a.idle
 	colors := colorsFor(c.Theme().Dark)
-	ui.Row(c.Key("stage-weather-panel")).Fill().Padding(6, 18, 2).Gap(12).Children(func() {
+	ui.Row(c.Key("stage-weather-panel")).Fill().Padding(6, 18, float32(stageMainPadBottom+a.stageBottomInset())).Gap(12).Children(func() {
 		ui.Column(c.Key("weather-cities")).Width(184).Shrink(0).FillHeight().Gap(4).Children(func() {
 			if info.citySearch != nil {
 				a.weatherCitySearchView(c, info.citySearch)
