@@ -174,6 +174,32 @@ func (a *island) targetFrame() islandFrame {
 	}
 }
 
+func (a *island) retargetWindow(now time.Time) {
+	target, previous := a.targetFrame(), a.animation.to
+	if a.expanded && !a.moving && target.open == 1 && previous.open == 1 &&
+		(a.win != nil || a.cursorPoint != nil) &&
+		(target.width != previous.width || target.height != previous.height) {
+		oldWidth := max(a.shownFrame.width, previous.width)
+		oldHeight := max(a.shownFrame.height, previous.height)
+		if target.width < oldWidth || target.height < oldHeight {
+			oldBounds := a.windowBounds(int(oldWidth), int(oldHeight))
+			if grace := a.hoverGraceBounds; grace.Width > 0 && grace.Height > 0 {
+				left, top := min(oldBounds.X, grace.X), min(oldBounds.Y, grace.Y)
+				right := max(oldBounds.X+oldBounds.Width, grace.X+grace.Width)
+				bottom := max(oldBounds.Y+oldBounds.Height, grace.Y+grace.Height)
+				oldBounds = mygo.Rectangle{X: left, Y: top, Width: right - left, Height: bottom - top}
+			}
+			targetBounds := a.windowBounds(int(target.width), int(target.height))
+			point := a.cursorScreenPoint()
+			if screenPointInBounds(point, oldBounds) && !screenPointInBounds(point, targetBounds) {
+				a.hoverGraceBounds = oldBounds
+				a.leaveSince = time.Time{}
+			}
+		}
+	}
+	a.animation.retarget(target, now)
+}
+
 func (m *islandAnimation) retarget(target islandFrame, now time.Time) {
 	if m.started.IsZero() {
 		m.from = islandFrame{width: compactWidth, height: compactHeight}

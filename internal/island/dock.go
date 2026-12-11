@@ -154,6 +154,7 @@ func (a *island) windowMoved() {
 		a.centerX = bounds.X + bounds.Width/2
 	}
 	wasTop := a.dock.side.isTop() || a.shownFrame.notch > 0
+	a.hoverGraceBounds = mygo.Rectangle{}
 	a.dock = edgeDock{}
 	a.top = bounds.Y
 	if !a.moving && (runtime.GOOS == "darwin" || runtime.GOOS == "windows") {

@@ -32,8 +32,7 @@ func (a *island) view(c *ui.Context) {
 		bounds := a.windowBounds(w, h)
 		region := a.canvas.contentRect(bounds)
 		root.Absolute().Left(float32(region.X)).Top(float32(region.Y)).Size(float32(w), float32(h))
-		point := mygo.Screen.CursorScreenPoint()
-		hovered = point.X >= bounds.X && point.X < bounds.X+w && point.Y >= bounds.Y && point.Y < bounds.Y+h
+		hovered = screenPointInBounds(a.cursorScreenPoint(), bounds)
 	} else {
 		root.Fill()
 		hovered = pointerOverWindow(a.win, root.Hovered())
@@ -74,7 +73,7 @@ func (a *island) view(c *ui.Context) {
 	a.updateIdleWeather()
 	a.advanceCapsuleAlert(c.Now())
 	if !a.moving {
-		a.animation.retarget(a.targetFrame(), c.Now())
+		a.retargetWindow(c.Now())
 		a.scheduleWindowFrame(time.Now().Add(windowFrameInterval))
 	}
 	a.updateLyrics(c, frame, w, h)
@@ -93,7 +92,35 @@ func (a *island) view(c *ui.Context) {
 	a.shortcuts(c)
 }
 
+func (a *island) cursorScreenPoint() mygo.Point {
+	if a.cursorPoint != nil {
+		return a.cursorPoint()
+	}
+	return mygo.Screen.CursorScreenPoint()
+}
+
+func screenPointInBounds(point mygo.Point, bounds mygo.Rectangle) bool {
+	return point.X >= bounds.X && point.X < bounds.X+bounds.Width &&
+		point.Y >= bounds.Y && point.Y < bounds.Y+bounds.Height
+}
+
 func (a *island) hover(c *ui.Context, hovered bool) {
+	if a.expanded && a.hoverGraceBounds.Width > 0 && a.hoverGraceBounds.Height > 0 {
+		target := a.targetFrame()
+		targetBounds := a.windowBounds(int(target.width), int(target.height))
+		point := a.cursorScreenPoint()
+		inTarget := screenPointInBounds(point, targetBounds)
+		if !inTarget && screenPointInBounds(point, a.hoverGraceBounds) {
+			a.leaveSince = time.Time{}
+			if !hovered {
+				// Once the window shrinks past the pointer, mouse moves may not wake the view.
+				c.After(80 * time.Millisecond)
+			}
+			return
+		}
+		a.hoverGraceBounds = mygo.Rectangle{}
+		hovered = hovered || inTarget
+	}
 	if hovered {
 		a.leaveSince = time.Time{}
 		return

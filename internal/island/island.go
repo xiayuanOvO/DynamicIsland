@@ -73,6 +73,8 @@ type island struct {
 	hiddenForFullscreen   bool
 	hiddenByUser          bool
 	leaveSince            time.Time
+	hoverGraceBounds      mygo.Rectangle
+	cursorPoint           func() mygo.Point
 	hotkeyFailed          bool
 	registeredHotkey      string
 	editingHotkey         bool
@@ -283,6 +285,9 @@ func (a *island) panelHeight() int {
 }
 
 func (a *island) setExpanded(expanded bool) {
+	if !expanded || a.moving {
+		a.hoverGraceBounds = mygo.Rectangle{}
+	}
 	if a.moving {
 		return
 	}
@@ -306,7 +311,7 @@ func (a *island) setExpanded(expanded bool) {
 		// Hovering clears this grace; external opens remain reachable.
 		a.leaveSince = now.Add(800 * time.Millisecond)
 	}
-	a.animation.retarget(a.targetFrame(), now)
+	a.retargetWindow(now)
 	if a.win != nil {
 		a.win.Invalidate()
 	}
