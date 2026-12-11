@@ -36,10 +36,10 @@ func TestStageLyricsLayoutAndFallback(t *testing.T) {
 		a.idle.weather.condition, a.idle.weather.temperature = "多云", 22
 		a.battery.readings = []battery.Reading{{ID: "mac", Kind: battery.Computer, Percent: 84}}
 		base := a.targetFrame()
-		view := ui.NewTester(func(c *ui.Context) {
+		view := ui.NewTesterWith(func(c *ui.Context) {
 			c.SetTheme(islandThemes[theme])
 			a.stageBody(c, a.targetFrame())
-		}, panelWidth, int(base.height))
+		}, panelWidth, int(base.height), ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 
 		statusVisible := func() bool { return view.HasText("22°") && view.HasText("84%") }
 		area, ok := view.Find("歌词")
@@ -47,24 +47,40 @@ func TestStageLyricsLayoutAndFallback(t *testing.T) {
 			t.Fatalf("theme %d: unexpected media overview %v", theme, view.Texts())
 		}
 		lastBottom := area.Y
-		for _, line := range lines[1:4] {
+		var lastTop float32
+		for i, line := range lines[1:4] {
 			original, hasOriginal := view.Find(line.Text)
 			translation, hasTranslation := view.Find(line.Translation)
 			if !hasOriginal || !hasTranslation || original.Y < lastBottom ||
 				translation.Y < original.Y+original.H || translation.Y+translation.H > area.Y+area.H ||
-				original.X != area.X || translation.X != area.X {
-				t.Fatalf("theme %d: lyric and translation overlap or exceed the viewport: %v %v in %v", theme, original, translation, area)
+				original.X != area.X+16 || translation.X != original.X {
+				t.Fatalf("theme %d: unexpected lyric or translation bounds: %v %v in %v", theme, original, translation, area)
 			}
+			if i > 0 && math.Abs(float64(original.Y-lastTop-45)) > 1 {
+				t.Fatalf("theme %d: bilingual pitch = %v, want 45", theme, original.Y-lastTop)
+			}
+			lastTop = original.Y
 			lastBottom = translation.Y + translation.H
 		}
 		if _, ok := view.AccessByRole(ui.RoleButton, lines[2].Text); ok {
 			t.Fatal("lyrics should be read-only when the track cannot seek")
 		}
 		media, _ := view.Find("媒体卡片")
+		if gap := area.X - (media.X + media.W); gap != 14 {
+			t.Fatalf("theme %d: media-to-divider gap = %v, want 14", theme, gap)
+		}
 		a.settings.ShowLyricTranslation = false
 		view.Frame()
-		if view.HasText(lines[2].Translation) || !view.HasText(lines[2].Text) {
-			t.Fatalf("disabling translations should leave the original lyrics: %v", view.Texts())
+		for i, line := range lines[:5] {
+			original, ok := view.Find(line.Text)
+			if !ok || original.Y < area.Y || original.Y+original.H > area.Y+area.H ||
+				original.X != area.X+16 || (line.Translation != "" && view.HasText(line.Translation)) {
+				t.Fatalf("theme %d: unexpected single-language row %d: %v, text %v", theme, i, original, view.Texts())
+			}
+			if i > 0 && math.Abs(float64(original.Y-lastTop-31)) > 1 {
+				t.Fatalf("theme %d: monolingual pitch = %v, want 31", theme, original.Y-lastTop)
+			}
+			lastTop = original.Y
 		}
 
 		a.clipboard.Recording = true
@@ -152,37 +168,52 @@ func TestStageLyricsCollapseKeepsCachedLyrics(t *testing.T) {
 }
 
 func TestStageLyricsWheelReturnsAfterFourSeconds(t *testing.T) {
-	a, lines := stageLyricFixture()
-	frame := a.targetFrame()
-	view := ui.NewTester(func(c *ui.Context) { a.stageBody(c, frame) }, panelWidth, int(frame.height))
-	area, _ := view.Find("歌词")
-	x, y := area.X+area.W/2, area.Y+area.H/2
-	atCenter := func(i int) bool {
-		row, ok := view.Find(lines[i].Text)
-		return ok && math.Abs(float64(row.Y+row.H/2-y)) < 1
-	}
-	if !atCenter(2) {
-		t.Fatal("the active row should start centered")
-	}
-	view.Wheel(x, y, 0, 2000)
-	if !atCenter(5) {
-		t.Fatal("scrolling down should stop at the last lyric")
-	}
-	view.Advance(3 * time.Second)
-	view.Wheel(x, y, 0, -184)
-	a.media.track.Position = 31
-	view.Frame()
-	view.Advance(4*time.Second - time.Millisecond)
-	if !atCenter(1) {
-		t.Fatal("browsing moved before four seconds of inactivity")
-	}
-	view.Advance(100 * time.Millisecond)
-	if atCenter(1) || atCenter(3) {
-		t.Fatal("the return should be in motion after four seconds")
-	}
-	view.Advance(400 * time.Millisecond)
-	if !atCenter(3) {
-		t.Fatal("the viewport did not return to the latest playback line")
+	for _, tc := range []struct {
+		name  string
+		pitch float32
+	}{
+		{"monolingual", 31},
+		{"bilingual", 45},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, lines := stageLyricFixture()
+			if tc.name == "monolingual" {
+				for i := range lines {
+					lines[i].Translation = ""
+				}
+			}
+			frame := a.targetFrame()
+			view := ui.NewTester(func(c *ui.Context) { a.stageBody(c, frame) }, panelWidth, int(frame.height))
+			area, _ := view.Find("歌词")
+			x, y := area.X+area.W/2, area.Y+area.H*0.48
+			atAnchor := func(i int) bool {
+				row, ok := view.Find(lines[i].Text)
+				return ok && math.Abs(float64(row.Y+row.H/2-y)) < 1
+			}
+			if !atAnchor(2) {
+				t.Fatal("the active row should start at the anchor")
+			}
+			view.Wheel(x, y, 0, 2000)
+			if !atAnchor(5) {
+				t.Fatal("scrolling down should stop at the last lyric")
+			}
+			view.Advance(3 * time.Second)
+			view.Wheel(x, y, 0, -4*tc.pitch)
+			a.media.track.Position = 31
+			view.Frame()
+			view.Advance(4*time.Second - time.Millisecond)
+			if !atAnchor(1) {
+				t.Fatal("browsing moved before four seconds of inactivity")
+			}
+			view.Advance(100 * time.Millisecond)
+			if atAnchor(1) || atAnchor(3) {
+				t.Fatal("the return should be in motion after four seconds")
+			}
+			view.Advance(400 * time.Millisecond)
+			if !atAnchor(3) {
+				t.Fatal("the viewport did not return to the latest playback line")
+			}
+		})
 	}
 }
 
@@ -195,9 +226,9 @@ func TestStageLyricsSeekWaitsForPlayback(t *testing.T) {
 	frame := a.targetFrame()
 	view := ui.NewTester(func(c *ui.Context) { a.stageBody(c, frame) }, panelWidth, int(frame.height))
 	area, _ := view.Find("歌词")
-	atCenter := func(i int) bool {
+	atAnchor := func(i int) bool {
 		row, ok := view.Find(lines[i].Text)
-		return ok && math.Abs(float64(row.Y+row.H/2-area.Y-area.H/2)) < 1
+		return ok && math.Abs(float64(row.Y+row.H/2-area.Y-area.H*0.48)) < 1
 	}
 	if err := view.Click(lines[3].Text); err != nil {
 		t.Fatal(err)
@@ -208,7 +239,7 @@ func TestStageLyricsSeekWaitsForPlayback(t *testing.T) {
 	track.Sampled, track.Position = view.Now(), 29.25
 	view.Frame()
 	view.Advance(time.Second)
-	if !atCenter(3) {
+	if !atAnchor(3) {
 		t.Fatal("the selected line bounced back while waiting for playback to reach it")
 	}
 	track.Sampled, track.Position = view.Now(), 29.5
@@ -216,7 +247,7 @@ func TestStageLyricsSeekWaitsForPlayback(t *testing.T) {
 	track.Position = 40
 	view.Frame()
 	view.Advance(450 * time.Millisecond)
-	if !atCenter(4) {
+	if !atAnchor(4) {
 		t.Fatal("the viewport did not resume following after seek confirmation")
 	}
 }
