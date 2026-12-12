@@ -81,9 +81,12 @@ type Alignment struct {
 	pendingAt                   int
 	pendingBin                  int
 	sections                    [5]int
+	sectionScores               [5]onsetWindow
+	rawSection                  onsetWindow
 	reason                      string
 	candidate, contrast, margin float64
 	resets                      int
+	exhausted                   bool
 }
 
 // String reports aggregate evidence only, without lyrics or audio samples.
@@ -139,18 +142,26 @@ func NewAlignment(lines Lines) *Alignment {
 	return &Alignment{anchors: phrases, refs: refs}
 }
 
+// Exhausted reports that playback ran out of anchors without a decision.
+func (a *Alignment) Exhausted() bool {
+	return a.exhausted
+}
+
 // Observe takes raw player seconds. A positive playback offset advances lyrics.
 func (a *Alignment) Observe(position, strength float64) (float64, bool) {
 	if a.last == 0 || position <= a.last || position-a.last > 0.16 {
 		if a.last != 0 {
 			a.resets++
 		}
+		a.exhausted = false
 		a.reason = "sampling"
 		a.candidate, a.contrast, a.margin = 0, 0, 0
 		a.next = sort.SearchFloat64s(a.anchors, position+maxAlignment)
 		a.count = 0
 		a.pendingAt = 0
 		clear(a.sections[:])
+		clear(a.sectionScores[:])
+		clear(a.rawSection[:])
 		clear(a.windows[:])
 	}
 	a.last = position
@@ -177,6 +188,7 @@ func (a *Alignment) Observe(position, strength float64) (float64, bool) {
 		}
 	}
 	if a.next == len(a.anchors) {
+		a.exhausted = true
 		a.reason = "insufficient-" + a.reason
 		return 0, true
 	}
@@ -195,6 +207,9 @@ func (a *Alignment) vote(window onsetWindow, ref float64) (float64, bool) {
 	if peak >= 0.012 || a.words && peak >= 0.004 {
 		for i := range vote {
 			value := window[i]
+			if a.words {
+				a.rawSection[i] += value / peak
+			}
 			if i > 0 {
 				value = max(value, 0.8*window[i-1])
 			}
@@ -211,7 +226,6 @@ func (a *Alignment) vote(window onsetWindow, ref float64) (float64, bool) {
 	if a.words && a.count%minimum == 0 {
 		if bin, ok := a.sectionConsensus(minimum); ok {
 			a.candidate = float64(alignRadius-bin) * alignStep
-			a.reason = "section-consensus"
 			if math.Abs(a.candidate) < 0.08 {
 				a.reason = "aligned"
 				return 0, true
@@ -270,13 +284,16 @@ func (a *Alignment) vote(window onsetWindow, ref float64) (float64, bool) {
 		}
 		// Without independent timing, verify a moderate peak on fresh
 		// words. Adjacent sliding windows share nearly all their samples.
-		if !corroborated && contrast < 0.25*float64(n) {
+		// A stronger but different beat in the next section cannot
+		// confirm an earlier candidate just by crossing the fast threshold.
+		disagrees := a.pendingAt != 0 && a.count-a.pendingAt <= limit && (winner < a.pendingBin-1 || winner > a.pendingBin+1)
+		if !corroborated && (disagrees || contrast < 0.25*float64(n)) {
 			a.reason = "awaiting-confirmation"
 			if a.pendingAt == 0 || a.count-a.pendingAt > limit {
 				a.pendingAt, a.pendingBin = a.count, winner
 				return 0, false
 			}
-			if a.count-a.pendingAt < minimum || winner < a.pendingBin-1 || winner > a.pendingBin+1 {
+			if a.count-a.pendingAt < minimum || disagrees {
 				return 0, false
 			}
 		}
@@ -314,6 +331,24 @@ func (a *Alignment) sectionConsensus(size int) (int, bool) {
 		}
 	}
 	winner, mean, rival := scores.peak()
+	// Score secondary peaks before jitter smoothing. Otherwise two
+	// adjacent peaks can create artificial agreement between them.
+	copy(a.sectionScores[:], a.sectionScores[1:])
+	last := &a.sectionScores[len(a.sectionScores)-1]
+	*last = onsetWindow{}
+	raw := a.rawSection
+	clear(a.rawSection[:])
+	best, background, _ := raw.peak()
+	var variance float64
+	for _, v := range raw {
+		variance += (v - background) * (v - background)
+	}
+	floor := max(0.5*(raw[best]-background), 2*math.Sqrt(variance/float64(len(raw))))
+	for i, v := range raw {
+		if v-background >= floor && (i == 0 || v > raw[i-1]) && (i+1 == len(raw) || v > raw[i+1]) {
+			last[i] = (v - background) / float64(size)
+		}
+	}
 	copy(a.sections[:], a.sections[1:])
 	// Zero denotes an inconclusive block, including silence and tied beats.
 	a.sections[len(a.sections)-1] = 0
@@ -327,9 +362,6 @@ func (a *Alignment) sectionConsensus(size int) (int, bool) {
 	}
 	bins := a.sections
 	slices.Sort(bins[:])
-	if bins[1] == 0 {
-		return 0, false
-	}
 	median := bins[len(bins)/2]
 	if bins[0] == 0 {
 		median = (bins[2] + bins[3] + 1) / 2
@@ -340,9 +372,28 @@ func (a *Alignment) sectionConsensus(size int) (int, bool) {
 			support++
 		}
 	}
-	if support < 4 {
+	if support >= 4 {
+		a.reason = "section-consensus"
+		a.contrast, a.margin = contrast, margin
+		return median - 1, true
+	}
+
+	// The second-lowest score is supported by at least four of five
+	// disjoint blocks. A single loud section cannot pull this value up.
+	var shared onsetWindow
+	for i := range shared {
+		var values [5]float64
+		for j, section := range a.sectionScores {
+			values[j] = section[i]
+		}
+		slices.Sort(values[:])
+		shared[i] = values[1]
+	}
+	bin, _, other := shared.peak()
+	if shared[bin] < 0.055 || shared[bin]-max(0, other) < 0.30*shared[bin] {
 		return 0, false
 	}
-	a.contrast, a.margin = contrast, margin
-	return median - 1, true
+	a.reason = "shared-peak"
+	a.contrast, a.margin = shared[bin], shared[bin]-other
+	return bin, true
 }

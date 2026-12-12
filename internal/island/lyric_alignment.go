@@ -11,13 +11,14 @@ import (
 
 // The compact, desktop and full-screen views share one playback clock.
 type lyricAlignment struct {
-	song       lyrics.Song
-	first      *lyrics.Line
-	estimator  *lyrics.Alignment
-	since      time.Time
-	lastUpdate time.Time
-	lastReport time.Time
-	offset     float64
+	song        lyrics.Song
+	first       *lyrics.Line
+	estimator   *lyrics.Alignment
+	since       time.Time
+	lastUpdate  time.Time
+	lastReport  time.Time
+	offset      float64
+	exhaustedAt float64
 }
 
 func (a *island) alignLyrics(c *ui.Context, song lyrics.Song, entry lyricCacheEntry) {
@@ -30,7 +31,9 @@ func (a *island) alignLyrics(c *ui.Context, song lyrics.Song, entry lyricCacheEn
 	}
 	now := c.Now()
 	track := a.media.track
-	if s.song != song || s.first != &entry.lines[0] {
+	// A repeat or backward seek can supply the missing earlier sections.
+	retry := s.exhaustedAt > 0 && track.Elapsed(now) < s.exhaustedAt-1
+	if s.song != song || s.first != &entry.lines[0] || retry {
 		*s = lyricAlignment{song: song, first: &entry.lines[0], since: now, offset: entry.autoOffset}
 		if entry.autoOffset == 0 && !track.EstimatedPosition {
 			s.estimator = lyrics.NewAlignment(entry.lines)
@@ -95,6 +98,9 @@ func (a *island) alignLyrics(c *ui.Context, song lyrics.Song, entry lyricCacheEn
 			}
 			if !done {
 				continue
+			}
+			if s.estimator.Exhausted() {
+				s.exhaustedAt = pos
 			}
 			s.estimator = nil
 			if offset != 0 {

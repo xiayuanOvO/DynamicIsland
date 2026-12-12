@@ -50,6 +50,9 @@ func TestAlignmentRequiresConsistentOnsets(t *testing.T) {
 					} else if tc.want != 0 {
 						state = "correction"
 					}
+					if a.Exhausted() != (state == "insufficient-") {
+						t.Fatalf("incorrect exhaustion state: %s", a)
+					}
 					if report := a.String(); !strings.Contains(report, "state="+state) || strings.Contains(report, lines[0].Text) {
 						t.Fatalf("unexpected diagnostic: %s", report)
 					}
@@ -263,4 +266,79 @@ func TestAlignmentIndependentSections(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAlignmentFindsSharedPeakBehindChangingBeats(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		lag     int
+		support int
+		tied    bool
+		want    float64
+	}{
+		{"early words", 6, 5, false, -0.24},
+		{"late words", -4, 4, false, 0.16},
+		{"too few sections", 6, 3, false, 0},
+		{"two shared peaks", 6, 5, true, 0},
+		{"only shifting beats", 6, 0, false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &Alignment{words: true}
+			for section, beat := range []int{8, 14, 19, 8, 11} {
+				for j := range 32 {
+					var window onsetWindow
+					if j%8 == 0 {
+						window[alignRadius+beat] = 0.01
+						if section < tc.support {
+							window[alignRadius+tc.lag] = 0.008
+							if tc.tied {
+								window[alignRadius-tc.lag] = 0.008
+							}
+						}
+					}
+					offset, done := a.vote(window, 0)
+					if done {
+						if a.count != 160 || tc.want == 0 || math.Abs(offset-tc.want) > 0.001 {
+							t.Fatalf("unexpected offset %.3f at %d words: %s", offset, a.count, a)
+						}
+						return
+					}
+				}
+			}
+			if tc.want != 0 {
+				t.Fatalf("missed shared offset %.3f: %s", tc.want, a)
+			}
+		})
+	}
+}
+
+func TestAlignmentTracksVoiceAcrossChangingAccompaniment(t *testing.T) {
+	rng := rand.New(rand.NewPCG(98, 22))
+	var lines Lines
+	var rises [4000]float64
+	at := 2.0
+	for _, delay := range []float64{0.32, 0.56, 0.76, 0.32, 0.44} {
+		for j := range 32 {
+			if j%8 == 0 {
+				lines = append(lines, Line{At: at, Text: "示例歌词"})
+			}
+			line := &lines[len(lines)-1]
+			line.Words = append(line.Words, Word{Start: at, Text: "字"})
+			if j%3 == 0 {
+				rises[int(math.Round((at+delay)/0.032))] = 0.04
+				rises[int(math.Round((at+0.24)/0.032))] = 0.032
+			}
+			at += 0.24 + rng.Float64()*0.32
+		}
+	}
+	a := NewAlignment(lines)
+	for frame := 1; frame < len(rises); frame++ {
+		if off, done := a.Observe(float64(frame)*0.032, rises[frame]); done {
+			if math.Abs(off+0.24) > 0.001 || a.reason != "shared-peak" {
+				t.Fatalf("got %.3f at frame %d: %s", off, frame, a)
+			}
+			return
+		}
+	}
+	t.Fatal("did not finish")
 }

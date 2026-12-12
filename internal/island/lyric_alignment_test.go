@@ -93,3 +93,25 @@ func TestLyricAlignmentSuspendsDuringPreviewAndManualChanges(t *testing.T) {
 		t.Fatal("manual adjustment must stop calibration")
 	}
 }
+
+func TestLyricAlignmentRetriesAfterIncompletePlayback(t *testing.T) {
+	track := nowplaying.Track{Title: "示例", Playing: true, Rate: 1, Duration: 180, Position: 172}
+	song := songForTrack(track)
+	a := island{media: islandMedia{track: track}}
+	var entry lyricCacheEntry
+	for i := range 10 {
+		entry.lines = append(entry.lines, lyrics.Line{At: float64(i+1) * 10, Text: "歌词"})
+	}
+	s := &a.lyrics.alignment
+	*s = lyricAlignment{song: song, first: &entry.lines[0], exhaustedAt: 170}
+	view := ui.NewTester(func(c *ui.Context) { a.media.track.Sampled = c.Now(); a.alignLyrics(c, song, entry) }, 100, 40)
+	view.Frame()
+	if s.estimator != nil {
+		t.Fatal("restarted during outro")
+	}
+	a.media.track.Position = 0
+	view.Frame()
+	if s.estimator == nil || s.exhaustedAt != 0 {
+		t.Fatal("repeat did not restart incomplete analysis")
+	}
+}
