@@ -81,11 +81,15 @@ func (a *island) alignLyrics(c *ui.Context, song lyrics.Song, entry lyricCacheEn
 	pos := track.Elapsed(now)
 	for {
 		select {
-		case sample, ok := <-capture.Onsets():
+		case frame, ok := <-capture.Onsets():
 			if !ok {
 				log.Print("lyric sync: capture stopped")
 				s.estimator = nil
 				return
+			}
+			sample, detector := frame.Harmonic, "harmonic"
+			if s.estimator.UsesWords() && !frame.Syllable.At.IsZero() {
+				sample, detector = frame.Syllable, "syllable"
 			}
 			if sample.At.Before(s.since) || now.Sub(sample.At) > time.Second {
 				continue
@@ -93,7 +97,7 @@ func (a *island) alignLyrics(c *ui.Context, song lyrics.Song, entry lyricCacheEn
 			// Project the sample onto the raw player timeline, before any offset.
 			offset, done := s.estimator.Observe(pos-now.Sub(sample.At).Seconds(), sample.Strength)
 			if done || now.Sub(s.lastReport) >= 15*time.Second {
-				log.Printf("lyric sync: position=%.1fs %s", pos, s.estimator)
+				log.Printf("lyric sync: position=%.1fs %s detector=%s", pos, s.estimator, detector)
 				s.lastReport = now
 			}
 			if !done {

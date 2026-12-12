@@ -10,10 +10,12 @@ import (
 )
 
 const (
-	alignStep    = 0.04 // seconds, close to the 32 ms spectrum cadence
-	alignRadius  = 20
-	maxAlignment = alignRadius * alignStep
-	minPhrases   = 6
+	alignStep       = 0.04 // seconds, close to the 32 ms spectrum cadence
+	alignRadius     = 20
+	maxAlignment    = alignRadius * alignStep
+	minPhrases      = 6
+	wordContrast    = 0.14
+	sectionContrast = 0.055
 )
 
 func phraseStart(line Line) float64 {
@@ -142,6 +144,9 @@ func NewAlignment(lines Lines) *Alignment {
 	return &Alignment{anchors: phrases, refs: refs}
 }
 
+// UsesWords reports which timeline was selected after validating the lyrics.
+func (a *Alignment) UsesWords() bool { return a.words }
+
 // Exhausted reports that playback ran out of anchors without a decision.
 func (a *Alignment) Exhausted() bool {
 	return a.exhausted
@@ -183,6 +188,10 @@ func (a *Alignment) Observe(position, strength float64) (float64, bool) {
 		}
 		offset, ok := a.vote(*window, ref)
 		*window = onsetWindow{}
+		if ok && a.words && offset != 0 && !a.supportsWordShift(offset) {
+			a.reason = "ambiguous-word-shift"
+			continue
+		}
 		if ok {
 			return offset, true
 		}
@@ -193,6 +202,44 @@ func (a *Alignment) Observe(position, strength float64) (float64, bool) {
 		return 0, true
 	}
 	return 0, false
+}
+
+// A beat one word away can win even in several independent sections.
+// Require a gain over the original timing across the full window, and a
+// distinct peak on words that won't land on a neighbor's original onset.
+func (a *Alignment) supportsWordShift(offset float64) bool {
+	const tolerance = 2 * alignStep
+	var scores onsetWindow
+	var count int
+	var original, shifted float64
+	bin := alignRadius - int(math.Round(offset/alignStep))
+	for back := range min(a.count, len(a.votes)) {
+		vote := &a.votes[(a.count-1-back)%len(a.votes)]
+		original += vote[alignRadius]
+		shifted += vote[bin]
+		index := a.next - 1 - back
+		at := a.anchors[index] - offset
+		j := sort.SearchFloat64s(a.anchors, at-tolerance)
+		if j == index {
+			j++
+		}
+		if j < len(a.anchors) && a.anchors[j] <= at+tolerance {
+			continue
+		}
+		for i, value := range vote {
+			scores[i] += value
+		}
+		count++
+	}
+	if count < minPhrases || shifted <= original {
+		return false
+	}
+	_, mean, _ := scores.peak()
+	minGain := wordContrast
+	if a.reason == "section-consensus" || a.reason == "shared-peak" {
+		minGain = sectionContrast
+	}
+	return scores[bin]-mean >= minGain*float64(count)
 }
 
 func (a *Alignment) vote(window onsetWindow, ref float64) (float64, bool) {
@@ -261,7 +308,7 @@ func (a *Alignment) vote(window onsetWindow, ref float64) (float64, bool) {
 		corroborated := a.consensus != 0 && math.Abs(lag-a.consensus) <= 0.08
 		// Compare prominence above the local background, so two strong
 		// competing peaks cannot win just because the recording is loud.
-		minContrast := 0.14
+		minContrast := wordContrast
 		if corroborated {
 			minContrast = 0.10
 		}
@@ -354,7 +401,7 @@ func (a *Alignment) sectionConsensus(size int) (int, bool) {
 	a.sections[len(a.sections)-1] = 0
 	contrast := (scores[winner] - mean) / float64(size)
 	margin := (scores[winner] - rival) / float64(size)
-	if contrast >= 0.055 && margin >= max(0.009, contrast*0.12) {
+	if contrast >= sectionContrast && margin >= max(0.009, contrast*0.12) {
 		a.sections[len(a.sections)-1] = winner + 1
 	}
 	if a.count < size*len(a.sections) {
@@ -390,7 +437,7 @@ func (a *Alignment) sectionConsensus(size int) (int, bool) {
 		shared[i] = values[1]
 	}
 	bin, _, other := shared.peak()
-	if shared[bin] < 0.055 || shared[bin]-max(0, other) < 0.30*shared[bin] {
+	if shared[bin] < sectionContrast || shared[bin]-max(0, other) < 0.30*shared[bin] {
 		return 0, false
 	}
 	a.reason = "shared-peak"

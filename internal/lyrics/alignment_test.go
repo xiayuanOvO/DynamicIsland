@@ -342,3 +342,38 @@ func TestAlignmentTracksVoiceAcrossChangingAccompaniment(t *testing.T) {
 	}
 	t.Fatal("did not finish")
 }
+
+// A regular accompaniment can produce a convincing peak one syllable
+// away while leaving every word after a pause unsupported.
+func TestAlignmentChecksWordsAwayFromNeighboringOnsets(t *testing.T) {
+	for _, lag := range []float64{-0.36, 0.36} {
+		for _, shifted := range []bool{false, true} {
+			t.Run(fmt.Sprintf("lag=%.2f/shifted=%t", lag, shifted), func(t *testing.T) {
+				var lines Lines
+				var rises [4500]float64
+				for i := range 24 {
+					at := 2 + float64(i)*4.8
+					line := Line{At: at, Text: "示例歌词"}
+					for j := range 10 {
+						line.Words = append(line.Words, Word{Text: "字", Start: at})
+						if shifted || (lag < 0 && j > 0) || (lag > 0 && j < 9) {
+							rises[int(math.Round((at+lag)/.032))] = .08
+						}
+						at += []float64{.30, .42, .33, .39, .41, .31, .30, .42, .37}[j%9]
+					}
+					lines = append(lines, line)
+				}
+				a := NewAlignment(lines)
+				for frame := 1; frame < len(rises); frame++ {
+					if got, done := a.Observe(float64(frame)*.032, rises[frame]); done {
+						if shifted && math.Abs(got+lag) > .041 || !shifted && got != 0 {
+							t.Fatalf("offset %.2f: %s", got, a)
+						}
+						return
+					}
+				}
+				t.Fatal("no decision")
+			})
+		}
+	}
+}

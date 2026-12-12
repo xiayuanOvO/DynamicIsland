@@ -8,14 +8,19 @@ import (
 
 const SampleInterval = 32 * time.Millisecond
 
-// Onset is a confirmed rise in pitched foreground energy.
+// Onset timestamps the evidence, independently of the detector lookahead.
 type Onset struct {
 	At       time.Time
 	Strength float64
 }
 
+type OnsetFrame struct {
+	Harmonic Onset
+	Syllable Onset
+}
+
 type Capture struct {
-	onsets    chan Onset
+	onsets    chan OnsetFrame
 	cancel    context.CancelFunc
 	mu        sync.Mutex
 	levels    Bars
@@ -26,22 +31,31 @@ type Capture struct {
 
 func Start(wake func()) *Capture {
 	ctx, cancel := context.WithCancel(context.Background())
-	capture := &Capture{cancel: cancel, wake: wake, onsets: make(chan Onset, 64)}
+	capture := &Capture{cancel: cancel, wake: wake, onsets: make(chan OnsetFrame, 64)}
 	go func() {
 		defer close(capture.onsets)
 		var analyzer spectrum
 		var vocals vocalDetector
+		var syllables neuralDetector
 		captureSystemLevel(ctx, func(samples *[fftSize]float32, rate int) {
 			center := time.Now().Add(-time.Second * fftSize / (2 * time.Duration(rate)))
 			levels := analyzer.measure(samples, rate)
 			// Only the capture goroutine sends. Skip separation once the
 			// queue fills while no lyric view is consuming onsets.
 			if len(capture.onsets) < cap(capture.onsets) {
-				if onset := vocals.observe(&analyzer, levels, rate, center); !onset.At.IsZero() {
-					capture.onsets <- onset
+				frame := OnsetFrame{Harmonic: vocals.observe(&analyzer, levels, rate, center)}
+				// Wait for the full context before publishing either result.
+				// Switching midstream would move the timestamp backwards.
+				supported := rate == 44100 || rate == 48000
+				if supported {
+					frame.Syllable = syllables.observe(levels, center)
+				}
+				if !frame.Harmonic.At.IsZero() && (!supported || !frame.Syllable.At.IsZero()) {
+					capture.onsets <- frame
 				}
 			} else {
 				vocals.last = time.Time{}
+				syllables = neuralDetector{}
 			}
 			capture.publish(levels)
 		})
@@ -96,4 +110,4 @@ func (c *Capture) Levels(displayed Bars) (Bars, bool) {
 func (c *Capture) Stop() { c.cancel() }
 
 // Onsets is independent of the display wake-up and smoothing state.
-func (c *Capture) Onsets() <-chan Onset { return c.onsets }
+func (c *Capture) Onsets() <-chan OnsetFrame { return c.onsets }

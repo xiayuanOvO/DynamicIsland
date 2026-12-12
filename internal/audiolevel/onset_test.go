@@ -155,26 +155,37 @@ func TestWordAlignmentWithLouderDrums(t *testing.T) {
 		}
 		at += 0.29 + 0.13*rng.Float64()
 	}
-	var s spectrum
-	var detector vocalDetector
-	a := lyrics.NewAlignment(lines)
-	for i := 0; i+fftSize <= len(mix); i += rate * 32 / 1000 {
-		levels := s.measure((*[fftSize]float32)(mix[i:]), rate)
-		center := float64(i+fftSize/2) / rate
-		onset := detector.observe(&s, levels, rate, time.Unix(0, int64(center*1e9)))
-		if onset.At.IsZero() {
-			continue
-		}
-		off, done := a.Observe(onset.At.Sub(time.Unix(0, 0)).Seconds(), onset.Strength)
-		if done {
-			t.Logf("mixed signal: %s", a)
-			if math.Abs(off+delay) > 0.041 {
-				t.Fatalf("got %.3f, want %.3f", off, -delay)
+	for _, mode := range []string{"harmonic", "syllable"} {
+		t.Run(mode, func(t *testing.T) {
+			var s spectrum
+			var detector neuralDetector
+			var harmonic vocalDetector
+			a := lyrics.NewAlignment(lines)
+			for i := 0; i+fftSize <= len(mix); i += rate * 32 / 1000 {
+				levels := s.measure((*[fftSize]float32)(mix[i:]), rate)
+				center := float64(i+fftSize/2) / rate
+				at := time.Unix(0, int64(center*1e9))
+				var onset Onset
+				if mode == "syllable" {
+					onset = detector.observe(levels, at)
+				} else {
+					onset = harmonic.observe(&s, levels, rate, at)
+				}
+				if onset.At.IsZero() {
+					continue
+				}
+				off, done := a.Observe(onset.At.Sub(time.Unix(0, 0)).Seconds(), onset.Strength)
+				if done {
+					t.Logf("mixed signal: %s", a)
+					if math.Abs(off+delay) > 0.041 {
+						t.Fatalf("got %.3f, want %.3f", off, -delay)
+					}
+					return
+				}
 			}
-			return
-		}
+			t.Fatal("no decision")
+		})
 	}
-	t.Fatal("no decision")
 }
 
 func TestVocalOnsetUsesOriginalWindowTimes(t *testing.T) {
