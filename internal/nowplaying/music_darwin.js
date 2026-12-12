@@ -1,9 +1,9 @@
 function run(args) {
-    const spotify = args[0] === "spotify-state";
+    const spotify = args[0] === "com.spotify.client";
     const music = Application(spotify ? "com.spotify.client" : "com.apple.Music");
-    const action = spotify ? null : args[0];
+    const action = args[1];
     if (!music.running()) {
-        if (action) throw new Error("Music has quit");
+        if (action) throw new Error("Player has quit");
         return null;
     }
 
@@ -11,7 +11,7 @@ function run(args) {
         case "previous-track": music.previousTrack(); return;
         case "next-track": music.nextTrack(); return;
         case "toggle-play-pause": music.playpause(); return;
-        case "seek": music.playerPosition = Number(args[1]); return;
+        case "seek": music.playerPosition = Number(args[2]); return;
     }
 
     const state = music.playerState();
@@ -19,11 +19,12 @@ function run(args) {
 
     const track = music.currentTrack;
     return JSON.stringify({
-        id: spotify ? undefined : track.persistentID(),
+        id: spotify ? track.id() : track.persistentID(),
         title: track.name(),
         artist: track.artist(),
         album: track.album(),
-        duration: spotify ? undefined : track.duration(),
+        // Spotify reports duration in milliseconds and position in seconds.
+        duration: spotify ? track.duration() / 1000 : track.duration(),
         position: music.playerPosition(),
         sampled: new Date().toISOString(),
         playing: state === "playing"

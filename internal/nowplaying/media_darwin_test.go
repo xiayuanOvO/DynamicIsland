@@ -12,10 +12,16 @@ import (
 	"time"
 )
 
-func TestReadKeepsSystemTimelineWithArtworkFallback(t *testing.T) {
-	old := readPlayerState
+func stubDarwinPlayers(t *testing.T, music, spotify bool) {
+	t.Helper()
+	check, read := runningPlayers, readPlayerState
+	t.Cleanup(func() { runningPlayers, readPlayerState = check, read })
+	runningPlayers = func() (bool, bool) { return music, spotify }
 	readPlayerState = func(context.Context, string) ([]byte, error) { return nil, context.DeadlineExceeded }
-	t.Cleanup(func() { readPlayerState = old })
+}
+
+func TestReadKeepsSystemTimelineWithArtworkFallback(t *testing.T) {
+	stubDarwinPlayers(t, true, true)
 	for _, tt := range []struct {
 		name, source, artwork string
 		wantLoader            bool
@@ -79,19 +85,19 @@ func TestSpotifyArtworkLoaderDownloadsHTTPSArtwork(t *testing.T) {
 	}
 }
 
-func TestIsAppleMusicRunningDoesNotPanic(t *testing.T) {
+func TestRunningDarwinPlayersDoesNotPanic(t *testing.T) {
 	// Smoke test that NSWorkspace.runningApplications via purego/objc succeeds.
-	_ = isAppleMusicRunning()
+	_, _ = runningDarwinPlayers()
 }
 
-func TestIsAppleMusicRunningConcurrent(t *testing.T) {
+func TestRunningDarwinPlayersConcurrent(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for range 25 {
-				_ = isAppleMusicRunning()
+				_, _ = runningDarwinPlayers()
 			}
 		}()
 	}
@@ -99,9 +105,7 @@ func TestIsAppleMusicRunningConcurrent(t *testing.T) {
 }
 
 func TestWatchStreamsUpdatesAndCleansUpProcess(t *testing.T) {
-	origCheck := isMusicRunning
-	isMusicRunning = func() bool { return false }
-	t.Cleanup(func() { isMusicRunning = origCheck })
+	stubDarwinPlayers(t, false, false)
 
 	dir := t.TempDir()
 	countFile := filepath.Join(dir, "invocations")
@@ -165,9 +169,7 @@ sleep 30
 }
 
 func TestWatchRestartsOnUnexpectedExit(t *testing.T) {
-	origCheck := isMusicRunning
-	isMusicRunning = func() bool { return false }
-	t.Cleanup(func() { isMusicRunning = origCheck })
+	stubDarwinPlayers(t, false, false)
 
 	dir := t.TempDir()
 	countFile := filepath.Join(dir, "invocations")
@@ -218,14 +220,12 @@ sleep 30
 }
 
 func TestWatchRecoversWhenStreamMissesTrackChange(t *testing.T) {
-	origCheck := isMusicRunning
+	stubDarwinPlayers(t, false, false)
 	origInterval := staleCheckInterval
 	origSilence := staleSilenceThreshold
-	isMusicRunning = func() bool { return false }
 	staleCheckInterval = 60 * time.Millisecond
 	staleSilenceThreshold = 120 * time.Millisecond
 	t.Cleanup(func() {
-		isMusicRunning = origCheck
 		staleCheckInterval = origInterval
 		staleSilenceThreshold = origSilence
 	})
@@ -299,7 +299,7 @@ sleep 30
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	replaced := make(chan struct{})
-	got, restart, _ := runDarwinStream(ctx, adapter, func(track Track) {
+	got, restart, _ := runDarwinStream(ctx, adapter, nil, func(track Track) {
 		switch track.Title {
 		case "initial":
 			select {
@@ -322,9 +322,7 @@ sleep 30
 }
 
 func TestMusicPlayerClockPreservesSystemControls(t *testing.T) {
-	oldCheck, oldRead := isMusicRunning, readPlayerState
-	t.Cleanup(func() { isMusicRunning, readPlayerState = oldCheck, oldRead })
-	isMusicRunning = func() bool { return true }
+	stubDarwinPlayers(t, true, false)
 	now := time.Unix(100, 0)
 	system := Track{Title: "示例", Artist: "歌手", Album: "专辑", Source: "com.apple.Music", ID: "remote", Playing: true, Rate: 1, Position: 43.3, Duration: 200, Sampled: now, Seek: true, Artwork: []byte("cover")}
 	for _, tc := range []struct {
@@ -356,9 +354,7 @@ func TestMusicPlayerClockPreservesSystemControls(t *testing.T) {
 }
 
 func TestSpotifyClockCorrectsLateSystemProgress(t *testing.T) {
-	oldRead, oldCheck := readPlayerState, isMusicRunning
-	t.Cleanup(func() { readPlayerState, isMusicRunning = oldRead, oldCheck })
-	isMusicRunning = func() bool { return false }
+	stubDarwinPlayers(t, false, true)
 	now := time.Unix(100, 0)
 	system := Track{Source: "com.spotify.client", Title: "示例", Artist: "歌手", Album: "录音室", ID: "remote", Position: 42, Sampled: now, Playing: true, Rate: 1, Duration: 200, Seek: true}
 	for _, tc := range []struct {
@@ -382,5 +378,118 @@ func TestSpotifyClockCorrectsLateSystemProgress(t *testing.T) {
 				t.Fatalf("unexpected Spotify timeline or metadata: %+v", got)
 			}
 		})
+	}
+}
+
+func TestSpotifyFallbackBehindPausedBrowser(t *testing.T) {
+	stubDarwinPlayers(t, false, true)
+	browser := Track{Source: "com.microsoft.edgemac", Title: "网页视频", Duration: 120, Position: 90, Artwork: []byte("browser")}
+	if got := resolveDarwinTrack(t.Context(), browser, true); !got.SameSong(browser) {
+		t.Fatal("a failed Spotify read should leave the system session intact")
+	}
+	playing := true
+	reads := 0
+	readPlayerState = func(_ context.Context, source string) ([]byte, error) {
+		reads++
+		if source != spotifyBundle {
+			t.Fatalf("unexpected source %q", source)
+		}
+		return json.Marshal(map[string]any{
+			"title": "示例歌曲", "artist": "测试歌手", "id": "spotify:track:example", "playing": playing,
+			"position": 23.5, "duration": 210.5, "sampled": time.Unix(100, 0),
+		})
+	}
+	for _, system := range []Track{browser, {}} {
+		got := resolveDarwinTrack(t.Context(), system, system.Title != "")
+		if got.Source != spotifyScriptSource || !got.Playing || got.Title != "示例歌曲" || got.ID != "spotify:track:example" ||
+			got.Duration != 210.5 || got.Elapsed(time.Unix(101, 0)) != 24.5 || !got.CanSeek() || !got.Toggle || !got.Next || !got.Previous ||
+			got.ArtworkLoader == nil || len(got.Artwork) != 0 {
+			t.Fatalf("incomplete Spotify fallback: %+v", got)
+		}
+	}
+	playing = false
+	if got := resolveDarwinTrack(t.Context(), browser, true); !got.SameSong(browser) || got.Playing {
+		t.Fatal("paused Spotify should not take over another session")
+	}
+	browser.Playing, playing = true, true
+	if got := resolveDarwinTrack(t.Context(), browser, true); !got.SameSong(browser) || reads != 3 {
+		t.Fatal("a playing system session should not be interrupted or trigger Spotify probes")
+	}
+}
+
+func TestSpotifyScriptDurationAndControlTarget(t *testing.T) {
+	// Exercise the embedded script against a local object, never a real player.
+	script := musicScript
+	t.Cleanup(func() { musicScript = script })
+	musicScript = `
+function run(args) {
+    let action = "";
+    const player = {
+        running: () => true, playerState: () => "playing", playerPosition: () => 12.5,
+        currentTrack: { id: () => "example", name: () => "Song", artist: () => "Artist",
+                        album: () => "Album", duration: () => 210500 },
+        playpause: () => action = "toggle-play-pause",
+        previousTrack: () => action = "previous-track",
+        nextTrack: () => action = "next-track"
+    };
+    function Application(bundle) {
+        if (bundle !== "com.spotify.client") throw new Error("wrong player");
+        return player;
+    }
+    const readOrControl = ` + script + `;
+    const result = readOrControl(args);
+    if (args[1] === "seek" && player.playerPosition === 42.25) action = "seek";
+    if (args[1] && action !== args[1]) throw new Error("wrong action");
+    return result;
+}`
+	got := readDarwinPlayer(t.Context(), spotifyBundle)
+	if got.Source != spotifyScriptSource || got.Duration != 210.5 || got.Position != 12.5 || !got.Playing {
+		t.Fatalf("invalid script timeline: %+v", got)
+	}
+	for _, action := range []Action{Toggle, Previous, Next, Seek} {
+		if err := Control(t.Context(), "", Command{Action: action, Source: got.Source, Position: 42.25}); err != nil {
+			t.Fatalf("Spotify %s: %v", action, err)
+		}
+	}
+}
+
+func TestSpotifyChangesWhileSystemStreamStaysPaused(t *testing.T) {
+	stubDarwinPlayers(t, false, true)
+	adapter := filepath.Join(t.TempDir(), "media-control")
+	script := `#!/bin/sh
+browser='{"bundleIdentifier":"com.microsoft.edgemac","title":"网页视频","playing":false}'
+if [ "$1" = get ]; then
+  echo "$browser"
+  exit 0
+fi
+echo '{"type":"data","payload":'"$browser"'}'
+sleep 30
+`
+	if err := os.WriteFile(adapter, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	changed := make(chan struct{}, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	states := []string{"", "第一首", "第二首", "", "第二首"}
+	index := 0
+	readPlayerState = func(context.Context, string) ([]byte, error) {
+		return json.Marshal(map[string]any{"title": states[index], "playing": states[index] != "", "sampled": time.Now()})
+	}
+	got, restart, _ := runDarwinStream(ctx, adapter, changed, func(track Track) {
+		want := states[index]
+		if want != "" && (track.Source != spotifyScriptSource || !track.Playing || track.Title != want) ||
+			want == "" && (track.Playing || track.Title != "网页视频") {
+			t.Fatalf("step %d: unexpected track %+v", index, track)
+		}
+		index++
+		if index == len(states) {
+			cancel()
+		} else {
+			changed <- struct{}{}
+		}
+	})
+	if !got || restart || index != len(states) {
+		t.Fatalf("processed %d of %d updates, restart=%v", index, len(states), restart)
 	}
 }
