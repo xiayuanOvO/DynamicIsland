@@ -11,6 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -21,12 +22,16 @@ func TestProcessUsage(t *testing.T) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	id := currentThreadID()
-	before := samplePerformance()
-	after := samplePerformance()
+	before := samplePerformance(true)
+	after := samplePerformance(true)
 	_, found := after.threads[id]
 	t.Logf("tid=%d threads=%d cpu=%v rss=%d", id, len(after.threads), after.cpu, after.rss)
 	if id == 0 || !found || before.cpu < 0 || after.cpu < before.cpu || after.rss == 0 || after.goroutines == 0 {
 		t.Fatal("native counters unavailable or invalid")
+	}
+	live := samplePerformance(false)
+	if live.threads != nil || live.cpu < after.cpu || live.rss == 0 || live.goroutines == 0 {
+		t.Fatal("live monitor should read process counters without enumerating threads")
 	}
 }
 
@@ -56,8 +61,11 @@ func TestPerformanceSwitch(t *testing.T) {
 		setPerformanceLogging(false)
 		performanceLogs = old
 	}()
-	a := island{settingsPage: settingsPageApp, debugUnlocked: true, statePath: filepath.Join(t.TempDir(), "settings.json")}
-	view := ui.NewTester(a.settingsView, settingsWidth, settingsHeight+240)
+	a := island{settingsPage: settingsPageDebug, statePath: filepath.Join(t.TempDir(), "settings.json")}
+	view := ui.NewTester(a.settingsView, settingsWidth, settingsHeight)
+	if err := view.Click("开启调试模式"); err != nil {
+		t.Fatal(err)
+	}
 	if activePerformance.Load() != nil {
 		t.Fatal("performance logging enabled by default")
 	}
@@ -68,12 +76,104 @@ func TestPerformanceSwitch(t *testing.T) {
 	if activePerformance.Load() == nil || !strings.Contains(performanceLogs.text(), "开始采样") {
 		t.Fatal("debug switch did not start a sampling session")
 	}
+	if err := view.Click("显示性能监控悬浮窗"); err != nil {
+		t.Fatal(err)
+	}
+	if a.monitor != nil || activePerformance.Load() == nil {
+		t.Fatal("hiding the monitor should leave performance logging enabled")
+	}
+	if err := view.Click("显示性能监控悬浮窗"); err != nil {
+		t.Fatal(err)
+	}
 	if err := view.Click("记录性能日志"); err != nil {
 		t.Fatal(err)
+	}
+	if a.monitor == nil {
+		t.Fatal("stopping performance logging should leave the monitor running")
 	}
 	data, err := os.ReadFile(performanceLogs.path)
 	if err != nil || activePerformance.Load() != nil || !bytes.Contains(data, []byte("构建/设置")) || !bytes.Contains(data, []byte("停止采样")) {
 		t.Fatalf("missing final report: %q, %v", data, err)
+	}
+	if err := view.Click("记录性能日志"); err != nil {
+		t.Fatal(err)
+	}
+	if err := view.Click("开启调试模式"); err != nil {
+		t.Fatal(err)
+	}
+	if a.monitor != nil || activePerformance.Load() != nil || strings.Count(performanceLogs.text(), "停止采样") != 2 {
+		t.Fatal("leaving debug mode should stop both the monitor and logging")
+	}
+}
+
+func TestPerformanceMonitorRates(t *testing.T) {
+	m := &performanceMonitor{}
+	prev := performanceSample{at: time.Now(), processUsage: processUsage{cpu: time.Second, rss: 120 * mib}, allocated: 8 * mib, gc: 5}
+	m.sample(prev, false)
+	if len(m.cpu) != 0 || len(m.hz) != 0 || m.alloc != "—" || m.gc != "—" || m.rss[0] != 120 {
+		t.Fatal("only absolute values are available before the first interval")
+	}
+	for i := range 120 {
+		at := prev.at.Add(time.Duration(i) * time.Second / 60)
+		m.frame(at)
+		m.frame(at) // The alert and the root painted in the same frame.
+	}
+	next := performanceSample{
+		at: prev.at.Add(2 * time.Second), processUsage: processUsage{cpu: 4 * time.Second, rss: 128 * mib},
+		heap: 12 * mib, allocated: 11 * mib, gc: 6, goroutines: 34,
+	}
+	m.sample(next, false)
+	if m.hz[0] != 60 || m.cpu[0] != 150 || m.alloc != "1.5 MiB/s" || m.gc != "0.5 次/s" {
+		t.Fatalf("expected rates over the actual elapsed time, got %+v", m)
+	}
+	a := island{monitor: m, debugMode: true}
+	m.nextSample = next.at.Add(time.Second)
+	view := ui.NewTesterWith(func(c *ui.Context) { m.view(c, &a) }, monitorWidth, monitorHeight, ui.TesterOptions{Now: next.at})
+	for _, text := range []string{"主窗重绘", "60.0", "Hz", "CPU", "150.0", "常驻内存", "128.0", "12.0 MiB", "1.5 MiB/s", "34", "0.5 次/s"} {
+		if !view.HasText(text) {
+			t.Fatalf("missing %q in %v", text, view.Texts())
+		}
+	}
+	for range monitorPoints {
+		next.at = next.at.Add(time.Second)
+		m.sample(next, false)
+	}
+	if len(m.hz) != monitorPoints || m.hz[0] != 0 || m.hz[monitorPoints-1] != 0 || len(m.rss) != monitorPoints {
+		t.Fatal("the monitor should bound history and show zero when the window is idle")
+	}
+	next.at = next.at.Add(time.Second)
+	next.processUsage = processUsage{cpu: -1}
+	m.sample(next, true)
+	view.Frame()
+	if !view.HasText("全屏重绘") || len(m.hz) != 0 || len(m.cpu) != 0 || len(m.rss) != 0 {
+		t.Fatalf("stale values after switching windows or losing counters: %v", view.Texts())
+	}
+	if err := view.Click("关闭性能监控"); err != nil {
+		t.Fatal(err)
+	}
+	if a.monitor != nil || !a.debugMode {
+		t.Fatal("closing the floating window should leave debug mode enabled")
+	}
+}
+
+func TestPerformanceMonitorDraws(t *testing.T) {
+	a := island{monitor: &performanceMonitor{}}
+	a.settings.IdleItems = defaultIdleItems
+	for i, item := range a.settings.IdleItems {
+		a.settings.IdleItems[i].Hidden = item.ID != idleItemClock
+	}
+	a.shownFrame = a.targetFrame()
+	a.animation.to = a.shownFrame
+	a.canvas.bounds = mygo.Rectangle{Width: int(a.shownFrame.width), Height: int(a.shownFrame.height)}
+	a.cursorPoint = func() mygo.Point { return mygo.Point{Y: -100} }
+	view := ui.NewTesterWith(a.view, a.canvas.bounds.Width, a.canvas.bounds.Height, ui.TesterOptions{Now: time.Unix(0, 0)})
+	if a.monitor.frames != 1 || view.FramePending() {
+		t.Fatalf("the monitor should count the first paint without requesting another, got %d", a.monitor.frames)
+	}
+	view.Advance(50 * time.Millisecond)
+	view.Frame()
+	if a.monitor.frames != 2 {
+		t.Fatalf("missed the main window repaint: %d", a.monitor.frames)
 	}
 }
 
@@ -141,7 +241,7 @@ func TestPerformanceAndAppLogIsolation(t *testing.T) {
 		t.Fatalf("unexpected log routing: app=%q performance=%q", app, perf)
 	}
 
-	a := island{settingsPage: settingsPageApp, debugUnlocked: true, statePath: filepath.Join(dir, "settings.json")}
+	a := island{settingsPage: settingsPageDebug, debugMode: true, statePath: filepath.Join(dir, "settings.json")}
 	view := ui.NewTester(a.settingsView, settingsWidth, settingsHeight+540)
 	if _, ok := view.Find("打开性能日志目录"); !ok || view.HasText(performanceLogs.text()) {
 		t.Fatal("debug settings should offer the performance log directory without inline logs")
@@ -153,6 +253,9 @@ func TestPerformanceAndAppLogIsolation(t *testing.T) {
 		t.Fatal("clearing performance logs should leave application logs intact")
 	}
 	performanceLogs.Write([]byte("保留的性能记录\n"))
+	if err := view.Click("应用"); err != nil {
+		t.Fatal(err)
+	}
 	if err := view.Click("清理运行日志"); err != nil {
 		t.Fatal(err)
 	}

@@ -41,7 +41,7 @@ func currentThreadID() uint64 {
 	return id
 }
 
-func readProcessUsage() processUsage {
+func readProcessUsage(includeThreads bool) processUsage {
 	d := &perfDarwin
 	d.once.Do(initPerformanceDarwin)
 	u := processUsage{cpu: -1}
@@ -59,6 +59,9 @@ func readProcessUsage() processUsage {
 	size := int32(unsafe.Sizeof(task))
 	if d.pidInfo(int32(os.Getpid()), procPIDTaskInfo, 0, unsafe.Pointer(&task), size) == size {
 		u.rss = task.resident
+	}
+	if !includeThreads {
+		return u
 	}
 	var ports *uint32
 	var count uint32

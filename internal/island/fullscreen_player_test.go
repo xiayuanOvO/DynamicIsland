@@ -312,6 +312,7 @@ func TestPlayerBassDisplacement(t *testing.T) {
 
 func TestPlayerBackgroundDoesNotRebuildContent(t *testing.T) {
 	p, a := testPlayer(t)
+	a.monitor = &performanceMonitor{}
 	builds := 0
 	v := ui.NewTester(func(c *ui.Context) { builds++; p.view(c, a) }, 160, 100)
 	initial, clock := builds, p.clock
@@ -321,6 +322,9 @@ func TestPlayerBackgroundDoesNotRebuildContent(t *testing.T) {
 	}
 	if builds != initial {
 		t.Fatalf("background animation rebuilt foreground %d times", builds-initial)
+	}
+	if a.monitor.frames <= builds {
+		t.Fatal("monitor should count background paints even when the view isn't rebuilt")
 	}
 }
 

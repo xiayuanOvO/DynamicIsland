@@ -114,9 +114,8 @@ type island struct {
 	listDisplays       func() ([]mygo.Display, mygo.Display)
 	appLogErr          string
 	performanceLogErr  string
-	versionClicks      int
-	versionClickAt     time.Time
-	debugUnlocked      bool
+	debugMode          bool
+	monitor            *performanceMonitor
 
 	idleSettingsList ui.ListState
 }

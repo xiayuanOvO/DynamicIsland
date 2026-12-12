@@ -229,6 +229,9 @@ func (p *fullscreenPlayer) view(c *ui.Context, a *island) {
 	}
 	root.Children(func() {
 		bg := ui.Box(c.Key("background")).Fill().Draw(func(painter *ui.Painter, r ui.Rect) {
+			if !hidden {
+				a.monitor.frame(painter.Now())
+			}
 			static := reduce || hidden
 			switch {
 			case hidden && preview.canvas != nil:

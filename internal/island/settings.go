@@ -315,7 +315,6 @@ func (a *island) openSettings() {
 			a.editingHotkey, a.hotkeyProblem = false, ""
 			a.openAtLoginErr = ""
 			a.appLogErr, a.performanceLogErr = "", ""
-			a.versionClicks, a.debugUnlocked = 0, false
 			if a.updates.phase == updateLatest {
 				a.updates.phase = updateIdle
 			}

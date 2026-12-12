@@ -15,7 +15,7 @@ var (
 
 func currentThreadID() uint64 { return uint64(windows.GetCurrentThreadId()) }
 
-func readProcessUsage() processUsage {
+func readProcessUsage(includeThreads bool) processUsage {
 	u := processUsage{cpu: -1}
 	process := windows.CurrentProcess()
 	var created, exited, kernel, user windows.Filetime
@@ -36,6 +36,9 @@ func readProcessUsage() processUsage {
 	memory.size = uint32(unsafe.Sizeof(memory))
 	if ok, _, _ := perfMemory.Call(uintptr(process), uintptr(unsafe.Pointer(&memory)), uintptr(memory.size)); ok != 0 {
 		u.rss = uint64(memory.workingSet)
+	}
+	if !includeThreads {
+		return u
 	}
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPTHREAD, 0)
 	if err != nil {

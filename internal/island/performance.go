@@ -13,7 +13,10 @@ import (
 	"time"
 )
 
-const performanceInterval = 5 * time.Second
+const (
+	performanceInterval = 5 * time.Second
+	mib                 = 1 << 20
+)
 
 // A session is shared by UI callbacks and background work. Only the UI
 // thread starts or stops it. In-flight operations keep their original session.
@@ -93,7 +96,7 @@ type performanceSample struct {
 	heap, allocated, gc, goroutines uint64
 }
 
-func samplePerformance() performanceSample {
+func samplePerformance(includeThreads bool) performanceSample {
 	samples := []metrics.Sample{
 		{Name: "/memory/classes/heap/objects:bytes"},
 		{Name: "/gc/heap/allocs:bytes"},
@@ -102,25 +105,33 @@ func samplePerformance() performanceSample {
 	}
 	metrics.Read(samples)
 	return performanceSample{
-		at: time.Now(), processUsage: readProcessUsage(),
+		at: time.Now(), processUsage: readProcessUsage(includeThreads),
 		heap: samples[0].Value.Uint64(), allocated: samples[1].Value.Uint64(),
 		gc: samples[2].Value.Uint64(), goroutines: samples[3].Value.Uint64(),
 	}
 }
 
+func (next performanceSample) cpuPercent(prev performanceSample) float64 {
+	elapsed := next.at.Sub(prev.at)
+	if prev.at.IsZero() || elapsed <= 0 || prev.cpu < 0 || next.cpu < prev.cpu {
+		return -1
+	}
+	return 100 * float64(next.cpu-prev.cpu) / float64(elapsed)
+}
+
 func (s *performanceSession) run() {
 	defer close(s.done)
-	prev := samplePerformance()
+	prev := samplePerformance(true)
 	ticker := time.NewTicker(performanceInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ticker.C:
-			next := samplePerformance()
+			next := samplePerformance(true)
 			s.report(prev, next)
 			prev = next
 		case <-s.stop:
-			s.report(prev, samplePerformance())
+			s.report(prev, samplePerformance(true))
 			s.logger.Print("[性能] 停止采样")
 			return
 		}
@@ -133,12 +144,11 @@ func (s *performanceSession) report(prev, next performanceSample) {
 	s.timings = make(map[string]performanceTiming)
 	s.mu.Unlock()
 
-	const mib = 1 << 20
 	elapsed := next.at.Sub(prev.at)
 	var summary strings.Builder
 	fmt.Fprintf(&summary, "[性能] %.2fs 主窗构建=%d 次 歌词构建=%d 次", elapsed.Seconds(), timings["构建/主窗"].count, timings["构建/桌面歌词"].count)
-	if prev.cpu >= 0 && next.cpu >= prev.cpu && elapsed > 0 {
-		fmt.Fprintf(&summary, " CPU=%.1f%%", 100*float64(next.cpu-prev.cpu)/float64(elapsed))
+	if cpu := next.cpuPercent(prev); cpu >= 0 {
+		fmt.Fprintf(&summary, " CPU=%.1f%%", cpu)
 	}
 	if next.rss > 0 {
 		fmt.Fprintf(&summary, " RSS=%.1fMiB", float64(next.rss)/mib)

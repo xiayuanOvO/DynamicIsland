@@ -17,6 +17,7 @@ const (
 	settingsPageRecord       = "record"
 	settingsPageTheme        = "theme"
 	settingsPageApp          = "app"
+	settingsPageDebug        = "debug"
 	settingsSidebarWidth     = 182
 	settingsPageInset        = 28
 	settingsCardPadX         = 16
@@ -39,6 +40,7 @@ var settingsPages = [...]struct {
 	{settingsPageRecord, "录屏", svg(`<rect x="3" y="5" width="18" height="14" rx="3"/><circle cx="12" cy="12" r="3.2" fill="currentColor"/>`)},
 	{settingsPageTheme, "主题", svg(`<circle cx="12" cy="12" r="8"/><path d="M12 4v16m0 0a8 8 0 0 0 0-16" fill="currentColor"/>`)},
 	{settingsPageApp, "应用", svg(`<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18m-14 5h5m-5 3h9"/>`)},
+	{settingsPageDebug, "调试模式", svg(`<path d="M2 12h5l3-9 4 18 3-9h5"/>`)},
 }
 
 func settingsCard(c *ui.Context, children func()) {
@@ -176,7 +178,10 @@ func (a *island) settingsView(c *ui.Context) {
 		if a.settingsPage != settingsPageApp {
 			a.editingHotkey, a.hotkeyProblem = false, ""
 			a.openAtLoginErr = ""
-			a.appLogErr, a.performanceLogErr = "", ""
+			a.appLogErr = ""
+		}
+		if a.settingsPage != settingsPageDebug {
+			a.performanceLogErr = ""
 		}
 		ui.Box(c).Width(1).Shrink(0).FillHeight().Background(c.Theme().Border)
 		ui.Column(c.Key("settings-content")).Grow(1).FillHeight().MinWidth(0).Background(settingsTheme.Background).Children(func() {
@@ -272,23 +277,7 @@ func (a *island) settingsView(c *ui.Context) {
 							ui.Column(c).Grow(1).Gap(2).Children(func() {
 								ui.Text(c, "软件更新").FontSize(13).TextColor(c.Theme().Text)
 								if version := mygo.App.Version(); version != "" {
-									ver := ui.ButtonBase(c.Key("app-version")).Row().AlignSelf(ui.Start).Justify(ui.Start).AlignItems(ui.Center).
-										Label("版本 " + version)
-									ver.Children(func() {
-										ui.Text(c, "版本 "+version).FontSize(11).FontFeatures("tnum").TextColor(c.Theme().TextMuted)
-									})
-									if ver.Clicked() {
-										now := c.Now()
-										if now.Sub(a.versionClickAt) > 2*time.Second {
-											a.versionClicks = 0
-										}
-										a.versionClickAt = now
-										a.versionClicks++
-										if a.versionClicks >= 5 {
-											a.debugUnlocked = true
-											a.versionClicks = 0
-										}
-									}
+									ui.Text(c, "版本 "+version).FontSize(11).FontFeatures("tnum").TextColor(c.Theme().TextMuted)
 								}
 							})
 							a.updateControl(c)
@@ -296,9 +285,8 @@ func (a *island) settingsView(c *ui.Context) {
 						settingsDivider(c)
 						appLogs.settings(c.Key("app-log"), "运行日志", &a.appLogErr)
 					})
-					if a.debugUnlocked || activePerformance.Load() != nil {
-						a.appDebugSettings(c)
-					}
+				case settingsPageDebug:
+					a.appDebugSettings(c)
 				}
 			})
 			if changed {
@@ -662,9 +650,35 @@ func (a *island) mediaSettings(c *ui.Context) bool {
 }
 
 func (a *island) appDebugSettings(c *ui.Context) {
-	settingsSection(c.Key("debug-settings"), "调试", func() {
-		performanceLogs.settings(c.Key("performance-log"), "性能日志", &a.performanceLogErr)
+	settingsSection(c.Key("debug-settings"), "通用", func() {
+		settingsRow(c.Key("debug-mode")).Children(func() {
+			const label = "开启调试模式"
+			ui.Text(c, label).Grow(1).FontSize(13).TextColor(c.Theme().Text).AccessHidden(true).IgnoreInput(true)
+			if ui.Switch(c.Key("debug-switch"), &a.debugMode).Label(label).Changed() {
+				if !a.debugMode {
+					setPerformanceLogging(false)
+					a.performanceLogErr = ""
+				}
+				a.showPerformanceMonitor(a.debugMode)
+			}
+		})
+	})
+	if !a.debugMode {
+		return
+	}
+	settingsSection(c.Key("debug-performance"), "性能", func() {
+		settingsRow(c.Key("monitor-settings")).Children(func() {
+			const label = "显示性能监控悬浮窗"
+			ui.Text(c, label).Grow(1).FontSize(13).TextColor(c.Theme().Text).AccessHidden(true).IgnoreInput(true)
+			visible := a.monitor != nil
+			if ui.Switch(c.Key("monitor-switch"), &visible).Label(label).Changed() {
+				a.showPerformanceMonitor(visible)
+			}
+		})
 		settingsDivider(c)
+		performanceLogs.settings(c.Key("performance-log"), "性能日志", &a.performanceLogErr)
+	})
+	settingsSection(c.Key("debug-alerts"), "提醒测试", func() {
 		settingsRow(c.Key("debug-low-battery")).Children(func() {
 			ui.Text(c, "蓝牙低电量提醒").Grow(1).FontSize(13).TextColor(c.Theme().Text)
 			if ui.Button(c.Key("trigger-debug-low-battery"), "模拟触发").Height(settingsControlHeight).FontSize(12).Clicked() {

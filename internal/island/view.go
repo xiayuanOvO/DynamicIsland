@@ -12,6 +12,9 @@ func (a *island) view(c *ui.Context) {
 	defer measurePerformance().finish("构建/主窗")
 	c.SetTheme(islandThemes[a.resolvedTheme()])
 	c.Root().Background(ui.Transparent)
+	if a.monitor != nil {
+		c.Root().DrawOver(func(p *ui.Painter, _ ui.Rect) { a.monitor.frame(p.Now()) })
+	}
 	frame := a.shownFrame
 	w, h := int(frame.width), int(frame.height)
 	notch := frame.notch

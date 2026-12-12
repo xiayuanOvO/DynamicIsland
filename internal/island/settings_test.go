@@ -792,7 +792,7 @@ func TestSearchChinaCitiesFindsCounties(t *testing.T) {
 	}
 }
 
-func TestVersionFiveClicksUnlocksDebugPanel(t *testing.T) {
+func TestDebugModeSettings(t *testing.T) {
 	prevVer := mygo.App.Version()
 	mygo.App.SetVersion("0.3.0")
 	t.Cleanup(func() { mygo.App.SetVersion(prevVer) })
@@ -805,17 +805,28 @@ func TestVersionFiveClicksUnlocksDebugPanel(t *testing.T) {
 			notifyLow: func(battery.Reading) { notified++ },
 		},
 	}
-	view := ui.NewTester(a.settingsView, settingsWidth, settingsHeight+180)
-	if view.HasText("模拟触发") {
-		t.Fatal("debug panel should stay hidden before 5 clicks")
+	view := ui.NewTester(a.settingsView, settingsWidth, settingsHeight)
+	version, ok := view.Find("版本 0.3.0")
+	if !ok {
+		t.Fatal("missing version text")
 	}
 	for range 5 {
-		if err := view.Click("版本 0.3.0"); err != nil {
-			t.Fatal(err)
-		}
+		view.ClickAt(version.X+version.W/2, version.Y+version.H/2)
 	}
-	if !a.debugUnlocked || !view.HasText("模拟触发") || !view.HasText("模拟显示") {
-		t.Fatalf("5 clicks on version should unlock debug panel: unlocked=%v texts=%v", a.debugUnlocked, view.Texts())
+	if a.debugMode || a.monitor != nil || view.HasText("模拟触发") {
+		t.Fatal("clicking the version should have no effect")
+	}
+	if err := view.Click("调试模式"); err != nil {
+		t.Fatal(err)
+	}
+	if !view.HasText("开启调试模式") || view.HasText("模拟触发") || view.HasText("性能日志") {
+		t.Fatalf("only the debug switch should be shown: %v", view.Texts())
+	}
+	if err := view.Click("开启调试模式"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.debugMode || a.monitor == nil || activePerformance.Load() != nil || !view.HasText("模拟触发") || !view.HasText("模拟显示") {
+		t.Fatalf("debug mode should open the monitor and show debug actions without logging: %v", view.Texts())
 	}
 	if err := view.Click("模拟触发"); err != nil {
 		t.Fatal(err)
@@ -840,6 +851,12 @@ func TestVersionFiveClicksUnlocksDebugPanel(t *testing.T) {
 	}
 	if a.alert.kind != capsuleAlertNone {
 		t.Fatal("reset should clear debug states")
+	}
+	if err := view.Click("开启调试模式"); err != nil {
+		t.Fatal(err)
+	}
+	if a.debugMode || a.monitor != nil || view.HasText("模拟触发") || view.HasText("性能日志") {
+		t.Fatal("disabling debug mode should close the monitor and hide debug tools")
 	}
 }
 

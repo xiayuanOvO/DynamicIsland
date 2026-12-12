@@ -397,6 +397,7 @@ func (a *island) capsuleAlertView(c *ui.Context, opacity, progress float32, exit
 				}
 				ui.Box(c.Key("rain-anim-icon")).Size(22, 22).Shrink(0).Label("下雨动画").
 					Draw(func(p *ui.Painter, r ui.Rect) {
+						a.monitor.frame(p.Now())
 						paintAnimatedRainIcon(p, r, p.Now(), dropColor)
 					})
 				ui.Text(c.Key("rain-alert-text"), "明日有雨").Shrink(0).SingleLine().
@@ -411,6 +412,7 @@ func (a *island) capsuleAlertView(c *ui.Context, opacity, progress float32, exit
 				startedAt := a.alert.startedAt
 				ui.Box(c.Key("battery-anim-icon")).Size(24, 16).Shrink(0).Label("低电量动画").
 					Draw(func(p *ui.Painter, r ui.Rect) {
+						a.monitor.frame(p.Now())
 						paintDepletingBatteryIcon(p, r, p.Now().Sub(startedAt), lowColor, frameColor)
 					})
 				ui.Text(c.Key("low-battery-name"), batteryDeviceName(alert)).Grow(1).MinWidth(0).
