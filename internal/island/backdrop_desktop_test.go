@@ -267,5 +267,26 @@ func checkIdleExpansion(win *mygo.Window, refresh func(mygo.Rectangle)) error {
 	if a.centerX != b.X+b.Width/2+30 || a.top != b.Y+10 {
 		return fmt.Errorf("drag moved the capsule anchor to (%d, %d)", a.centerX, a.top)
 	}
+
+	// A bottom taskbar keeps the compact capsule near the bottom of its
+	// backing canvas so the panel has space to open upward.
+	display := mygo.Display{
+		Bounds:   mygo.Rectangle{X: b.X - 100, Y: b.Y - 200, Width: 800, Height: 600},
+		WorkArea: mygo.Rectangle{X: b.X - 100, Y: b.Y - 200, Width: 800, Height: 552},
+	}
+	a.moving = false
+	a.dock = edgeDock{side: dockTaskbar, display: display}
+	a.top = display.WorkArea.Y + display.WorkArea.Height + 24
+	a.applyWindowFrame(compact, false)
+	visible := a.windowBounds(int(compact.width), int(compact.height))
+	canvas = win.Bounds()
+	if canvas.Y >= visible.Y {
+		return fmt.Errorf("taskbar canvas %v has no space above the capsule %v", canvas, visible)
+	}
+	win.SetPosition(canvas.X+30, canvas.Y-80)
+	a.windowMoved()
+	if a.dock.side != dockNone || a.centerX != visible.X+visible.Width/2+30 || a.top != visible.Y-80 {
+		return fmt.Errorf("drag from the taskbar moved the capsule anchor to (%d, %d) with dock %d", a.centerX, a.top, a.dock.side)
+	}
 	return nil
 }

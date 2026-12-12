@@ -12,11 +12,12 @@ import (
 type dockSide int
 
 const (
-	dockLeft  dockSide = -1
-	dockNone  dockSide = 0
-	dockRight dockSide = 1
-	dockTop   dockSide = 2
-	dockTuck           = compactHeight / 2
+	dockLeft    dockSide = -1
+	dockNone    dockSide = 0
+	dockRight   dockSide = 1
+	dockTop     dockSide = 2
+	dockTaskbar dockSide = 3
+	dockTuck             = compactHeight / 2
 )
 
 func (s dockSide) isSide() bool {
@@ -115,6 +116,14 @@ func (a *island) windowBounds(width, height int) mygo.Rectangle {
 		return bounds
 	}
 	display, work := a.dock.display.Bounds, a.dock.display.WorkArea
+	if a.dock.side == dockTaskbar {
+		bounds.Y = a.top - height/2
+		// Center the capsule, then keep taller frames on the display as they open.
+		if height > compactHeight {
+			bounds.Y = max(display.Y, min(bounds.Y, display.Y+display.Height-height))
+		}
+		return bounds
+	}
 	if a.dock.side.isTop() {
 		bounds.Y = work.Y
 		if a.dock.hasTopFrom && a.shownFrame.notch < 1 {
@@ -142,21 +151,27 @@ func (a *island) windowMoved() {
 	}
 	bounds := a.win.Bounds()
 	expected := a.windowBounds(bounds.Width, bounds.Height)
+	hasCanvas := a.refreshWindowRegion != nil && a.canvas.bounds.Width > 0
+	if hasCanvas {
+		expected = a.canvas.bounds
+	}
 	if bounds.X == expected.X && bounds.Y == expected.Y {
 		return
 	}
-	if a.refreshWindowRegion != nil && a.canvas.bounds.Width > 0 {
+	top := bounds.Y
+	if hasCanvas {
 		// The canvas may be clamped to the work area. Move the visible
-		// capsule by the actual drag distance when leaving the top edge.
+		// capsule by the actual drag distance when leaving a dock.
 		visible := a.windowBounds(int(a.shownFrame.width), int(a.shownFrame.height))
 		a.centerX = visible.X + visible.Width/2 + bounds.X - a.canvas.bounds.X
+		top = visible.Y + bounds.Y - a.canvas.bounds.Y
 	} else {
 		a.centerX = bounds.X + bounds.Width/2
 	}
 	wasTop := a.dock.side.isTop() || a.shownFrame.notch > 0
 	a.hoverGraceBounds = mygo.Rectangle{}
 	a.dock = edgeDock{}
-	a.top = bounds.Y
+	a.top = top
 	if !a.moving && (runtime.GOOS == "darwin" || runtime.GOOS == "windows") {
 		a.moving = true
 		a.animation.pause(time.Now())
@@ -191,12 +206,23 @@ func (a *island) finishMove(c *ui.Context) {
 		bounds = a.windowBounds(int(a.shownFrame.width), int(a.shownFrame.height))
 	}
 	display := mygo.Screen.DisplayMatching(bounds)
-	if side := dockFor(bounds, display); side != dockNone {
+	side := dockFor(bounds, display)
+	if runtime.GOOS == "windows" {
+		drop := mygo.Screen.CursorScreenPoint()
+		dropDisplay := mygo.Screen.DisplayNearestPoint(drop)
+		if center, ok := taskbarCenterAt(dropDisplay, drop); ok {
+			display, side, a.top = dropDisplay, dockTaskbar, center
+		}
+	}
+	if side != dockNone {
 		a.dock = edgeDock{side: side, display: display}
-		if side.isSide() {
+		switch {
+		case side == dockTaskbar:
+			a.win.Update(func() { a.applyWindowFrame(a.shownFrame, false) })
+		case side.isSide():
 			a.setExpanded(false)
 			a.win.Update(func() { a.applyWindowFrame(a.shownFrame, false) })
-		} else if side.isTop() {
+		case side.isTop():
 			a.dock.topFrom = bounds.Y
 			a.dock.hasTopFrom = true
 			a.top = display.WorkArea.Y
@@ -204,6 +230,9 @@ func (a *island) finishMove(c *ui.Context) {
 			a.scheduleWindowFrame(time.Now())
 			a.win.Invalidate()
 		}
+	} else if a.refreshWindowRegion != nil && a.canvas.bounds.Width > 0 && a.canvas.bounds.Y != a.top {
+		// A drag from the taskbar retains the old canvas offset until release.
+		a.win.Update(func() { a.applyWindowFrame(a.shownFrame, false) })
 	}
 	a.saveCurrentPosition(display)
 }

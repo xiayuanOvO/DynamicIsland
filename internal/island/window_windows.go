@@ -106,6 +106,7 @@ func pointerOverWindow(win *mygo.Window, fallback bool) bool {
 
 func configureWindowGlass(win *mygo.Window, radius int, notchProgress func() float32) (bool, func(mygo.Rectangle)) {
 	resizeBackdrop := startWindowBackdrop(win)
+	wakeTaskbarCheck := watchTaskbarOverlap(win)
 	type windowShape struct {
 		x, y, width, height, diameter int32
 		dpi                           uintptr
@@ -198,6 +199,7 @@ func configureWindowGlass(win *mygo.Window, radius int, notchProgress func() flo
 			lastBands = lastBands[:0]
 			return
 		}
+		wakeTaskbarCheck()
 		if resizeBackdrop != nil && (x != previous.x || y != previous.y || width != previous.width || height != previous.height || diameter != previous.diameter) {
 			// In the notch morph, the HWND region clips both the UI and its
 			// child blur visual. A second rounded clip would cut off the ears.

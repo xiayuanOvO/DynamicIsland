@@ -13,6 +13,8 @@ func configureWindowGlass(*mygo.Window, int, func() float32) (bool, func(mygo.Re
 }
 func configureFloatingWindow(*mygo.Window) {}
 
+func horizontalTaskbar(mygo.Display) mygo.Rectangle { return mygo.Rectangle{} }
+
 // On macOS the window can resize beneath a stationary pointer.
 func pointerOverWindow(win *mygo.Window, fallback bool) bool {
 	if runtime.GOOS != "darwin" {

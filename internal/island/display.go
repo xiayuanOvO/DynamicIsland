@@ -52,6 +52,12 @@ func displayName(d mygo.Display, index int, duplicate bool) string {
 	return name
 }
 
+func taskbarCenterAt(display mygo.Display, point mygo.Point) (int, bool) {
+	bar := horizontalTaskbar(display)
+	inside := point.X >= bar.X && point.X < bar.X+bar.Width && point.Y >= bar.Y && point.Y < bar.Y+bar.Height
+	return bar.Y + bar.Height/2, inside
+}
+
 func resolvePlacement(settings appSettings, displays []mygo.Display, primary mygo.Display) (centerX, top int, dock edgeDock) {
 	preferred := primary
 	if d, ok := findDisplayByID(displays, settings.DisplayID); ok {
@@ -76,7 +82,13 @@ func resolvePlacement(settings appSettings, displays []mygo.Display, primary myg
 	maxTop := area.Y + max(0, area.Height-idleCapsuleHeight)
 	top = min(max(top, area.Y), maxTop)
 
-	if side := dockSide(settings.Position.DockSide); side.isSide() || side.isTop() {
+	side := dockSide(settings.Position.DockSide)
+	if side == dockTaskbar {
+		if bar := horizontalTaskbar(target); bar.Height > 0 {
+			return centerX, bar.Y + bar.Height/2, edgeDock{side: dockTaskbar, display: target}
+		}
+	}
+	if side.isSide() || side.isTop() {
 		dock = edgeDock{side: side, display: target}
 		if side.isTop() {
 			top = area.Y
