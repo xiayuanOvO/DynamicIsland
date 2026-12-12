@@ -9,7 +9,7 @@
       "NSMicrophoneUsageDescription": "灵动岛在录屏时用于录制你选择的麦克风音频。",
       "NSScreenCaptureUsageDescription": "灵动岛需要屏幕录制权限以录制屏幕内容。",
       "NSBluetoothAlwaysUsageDescription": "灵动岛读取已连接蓝牙设备的电量。",
-      "NSAppleEventsUsageDescription": "灵动岛需要读取 Apple Music 的曲目信息，并在你使用播放控件时控制播放。"
+      "NSAppleEventsUsageDescription": "灵动岛需要读取 Apple Music 和 Spotify 的曲目信息，并在你使用播放控件时控制播放。"
     }
   }
 }

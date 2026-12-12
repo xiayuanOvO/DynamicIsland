@@ -15,7 +15,7 @@
 
 - `main.go`：程序入口，启动 `internal/island`
 - `internal/island/`：主界面、窗口与布局、状态机、设置、主题、动画及各业务卡片
-- `internal/nowplaying/`：系统媒体会话与播放控制（含 Windows 网易云音乐日志同步）
+- `internal/nowplaying/`：系统媒体会话与播放控制（含 Windows 网易云音乐日志同步）。macOS 优先使用正在播放的系统会话。系统会话为空或已暂停时，若 Spotify 正在播放，直接读取其曲目与进度，并将控制命令发给 Spotify。`media_darwin.go` 监听 Spotify 的播放状态通知，系统媒体流没有更新时也能识别播放变化。`music_darwin.js` 将 Spotify 的毫秒时长换算为秒。
 - `internal/audiolevel/`：系统音频频谱采集
 - `internal/audioout/`：系统音频输出设备枚举与切换。macOS 监听 Core Audio 的默认设备、音量和静音变化，切换设备时重新绑定。监听注册失败或其他平台沿用轮询。
 - `internal/lyrics/`：歌词加载、缓存、在线多源搜索与逐字/QRC 解析

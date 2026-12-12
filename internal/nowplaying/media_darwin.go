@@ -2,7 +2,6 @@ package nowplaying
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	_ "embed"
 	"encoding/hex"
@@ -15,7 +14,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -35,15 +33,11 @@ var (
 	selInit                = objc.RegisterName("init")
 	selDrain               = objc.RegisterName("drain")
 
-	musicBundleCF objc.ID
+	musicBundleCF, spotifyBundleCF, spotifyChangedCF objc.ID
 
-	// isMusicRunning is a variable so tests can stub NSWorkspace checks.
-	isMusicRunning  = isAppleMusicRunning
+	runningPlayers  = runningDarwinPlayers
 	readPlayerState = func(ctx context.Context, source string) ([]byte, error) {
-		if source == "com.spotify.client" {
-			return runMusicScript(ctx, "spotify-state")
-		}
-		return runMusicScript(ctx)
+		return runMusicScript(ctx, source)
 	}
 
 	// Watchdog intervals for detecting silent/stale MediaRemote streams (overridable in tests).
@@ -60,16 +54,18 @@ func init() {
 	var stringCF func(uintptr, string, uint32) objc.ID
 	purego.RegisterLibFunc(&stringCF, cf, "CFStringCreateWithCString")
 	const utf8 = 0x08000100
-	musicBundleCF = stringCF(0, "com.apple.Music", utf8)
+	musicBundleCF = stringCF(0, musicBundle, utf8)
+	spotifyBundleCF = stringCF(0, spotifyBundle, utf8)
+	spotifyChangedCF = stringCF(0, "com.spotify.client.PlaybackStateChanged", utf8)
 }
 
-func isAppleMusicRunning() bool {
+func runningDarwinPlayers() (music, spotify bool) {
 	if musicBundleCF == 0 {
-		return false
+		return false, false
 	}
 	wsClass := objc.GetClass("NSWorkspace")
 	if wsClass == 0 {
-		return false
+		return false, false
 	}
 	// NSAutoreleasePool is thread-local; pin the goroutine to one OS thread
 	// so drain always runs on the same thread that created the pool.
@@ -82,11 +78,11 @@ func isAppleMusicRunning() bool {
 	}
 	workspace := objc.ID(wsClass).Send(selSharedWorkspace)
 	if workspace == 0 {
-		return false
+		return false, false
 	}
 	apps := workspace.Send(selRunningApplications)
 	if apps == 0 {
-		return false
+		return false, false
 	}
 	count := objc.Send[uint](apps, selArrayCount)
 	for i := range count {
@@ -95,11 +91,12 @@ func isAppleMusicRunning() bool {
 			continue
 		}
 		bid := app.Send(selBundleIdentifier)
-		if bid != 0 && objc.Send[bool](bid, selIsEqualToString, musicBundleCF) {
-			return true
+		if bid != 0 {
+			music = music || objc.Send[bool](bid, selIsEqualToString, musicBundleCF)
+			spotify = spotify || objc.Send[bool](bid, selIsEqualToString, spotifyBundleCF)
 		}
 	}
-	return false
+	return music, spotify
 }
 
 func Adapter() string {
@@ -117,7 +114,12 @@ var musicScript string
 //go:embed artwork_darwin.applescript
 var musicArtworkScript string
 
-const musicScriptSource = "applescript:com.apple.Music"
+const (
+	musicBundle         = "com.apple.Music"
+	spotifyBundle       = "com.spotify.client"
+	musicScriptSource   = "applescript:" + musicBundle
+	spotifyScriptSource = "applescript:" + spotifyBundle
+)
 
 func Read(ctx context.Context, adapter string, withArtwork bool) (Track, error) {
 	track, hasTimeline, err := readSystemMedia(ctx, adapter, withArtwork)
@@ -129,58 +131,76 @@ func Read(ctx context.Context, adapter string, withArtwork bool) (Track, error) 
 }
 
 func resolveDarwinTrack(ctx context.Context, track Track, hasTimeline bool) Track {
-	isMusic := track.Source == "com.apple.Music"
-	isSpotify := track.Source == "com.spotify.client"
+	isMusic := track.Source == musicBundle
+	isSpotify := track.Source == spotifyBundle
 	if isSpotify && track.Title != "" && len(track.Artwork) == 0 {
 		track.ArtworkLoader = spotifyArtworkLoader(track)
 	}
-	systemPlaying := track.Title != "" && track.Playing && hasTimeline && (isMusic || isSpotify)
-	if track.Title != "" && track.Playing && !isMusic && !systemPlaying {
-		return track
-	}
-	if systemPlaying {
-		if isMusic && len(track.Artwork) == 0 {
-			track.ArtworkLoader = musicArtworkLoader("", track)
-		}
-		if track.Rate != 1 {
+	if track.Title != "" && track.Playing {
+		if !isMusic && !isSpotify {
 			return track
 		}
-	}
-	source := "com.apple.Music"
-	if systemPlaying && isSpotify {
-		source = track.Source
-	} else if !isMusicRunning() {
-		return track
-	}
-	data, musicErr := readPlayerState(ctx, source)
-	if musicErr == nil && len(data) > 0 {
-		var music Track
-		if json.Unmarshal(data, &music) == nil && music.Title != "" {
-			if systemPlaying {
-				music.Source = source
-				// MediaRemote can lead or lag the player clock. Keep transport
-				// identity and artwork, and use the position at its actual sample time.
-				if music.Playing && music.ArtworkKey() == track.ArtworkKey() && !music.Sampled.IsZero() {
-					track.Position, track.Sampled = music.Position, music.Sampled
-				}
+		if isMusic && hasTimeline && len(track.Artwork) == 0 {
+			track.ArtworkLoader = musicArtworkLoader("", track)
+		}
+		if hasTimeline && track.Rate != 1 {
+			return track
+		}
+		if isMusic {
+			if music, _ := runningPlayers(); !music {
 				return track
 			}
-			music.Source = musicScriptSource
-			if music.Sampled.IsZero() {
-				music.Sampled = time.Now()
+		}
+		player := readDarwinPlayer(ctx, track.Source)
+		if !player.Playing || player.ArtworkKey() != track.ArtworkKey() {
+			return track
+		}
+		if !hasTimeline {
+			player.Artwork = track.Artwork
+			return player
+		}
+		// Correct a drifting system clock without replacing its controls or artwork.
+		track.Position, track.Sampled = player.Position, player.Sampled
+		return track
+	}
+
+	// A paused browser can remain the system's current session while
+	// Spotify is playing. Don't replace it with a paused Spotify track.
+	music, spotify := runningPlayers()
+	if spotify {
+		if player := readDarwinPlayer(ctx, spotifyBundle); player.Playing {
+			return player
+		}
+	}
+	if music {
+		if player := readDarwinPlayer(ctx, musicBundle); player.Title != "" {
+			if isMusic && track.Title == player.Title && track.Artist == player.Artist {
+				player.Artwork = track.Artwork
 			}
-			music.Rate = 1
-			music.Previous, music.Next, music.Toggle, music.Seek = true, true, true, true
-			if isMusic && track.Title == music.Title && track.Artist == music.Artist {
-				music.Artwork = track.Artwork
-			}
-			if music.ID != "" {
-				music.ArtworkLoader = musicArtworkLoader(music.ID, music)
-			}
-			return music
+			return player
 		}
 	}
 	return track
+}
+
+func readDarwinPlayer(ctx context.Context, source string) Track {
+	data, err := readPlayerState(ctx, source)
+	var player Track
+	if err != nil || json.Unmarshal(data, &player) != nil || player.Title == "" {
+		return Track{}
+	}
+	player.Source = "applescript:" + source
+	if player.Sampled.IsZero() {
+		player.Sampled = time.Now()
+	}
+	player.Rate = 1
+	player.Previous, player.Next, player.Toggle, player.Seek = true, true, true, true
+	if source == spotifyBundle {
+		player.ArtworkLoader = spotifyArtworkLoader(player)
+	} else if player.ID != "" {
+		player.ArtworkLoader = musicArtworkLoader(player.ID, player)
+	}
+	return player
 }
 
 func Watch(ctx context.Context, adapter string, onTrack func(Track)) {
@@ -191,10 +211,13 @@ func Watch(ctx context.Context, adapter string, onTrack func(Track)) {
 		minBackoff = 500 * time.Millisecond
 		maxBackoff = 10 * time.Second
 	)
+	spotifyChanged := make(chan struct{}, 1)
+	stop := observeSpotifyChanges(spotifyChanged)
+	defer stop()
 	backoff := minBackoff
 	for ctx.Err() == nil {
 		started := time.Now()
-		gotEvent, wakeRestart, err := runDarwinStream(ctx, adapter, onTrack)
+		gotEvent, wakeRestart, err := runDarwinStream(ctx, adapter, spotifyChanged, onTrack)
 		if ctx.Err() != nil {
 			return
 		}
@@ -221,10 +244,29 @@ func Watch(ctx context.Context, adapter string, onTrack func(Track)) {
 
 func Close() {}
 
-func runDarwinStream(ctx context.Context, adapter string, onTrack func(Track)) (gotEvent bool, wakeRestart bool, err error) {
-	streamCtx, cancelStream := context.WithCancel(ctx)
-	defer cancelStream()
+// Spotify posts its own notifications even when MediaRemote keeps a
+// paused browser selected. The notification only wakes the reader.
+func observeSpotifyChanges(changed chan<- struct{}) func() {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	pool := objc.ID(objc.GetClass("NSAutoreleasePool")).Send(selAlloc).Send(selInit)
+	defer pool.Send(selDrain)
 
+	center := objc.ID(objc.GetClass("NSDistributedNotificationCenter")).Send(objc.RegisterName("defaultCenter"))
+	block := objc.NewBlock(func(_ objc.Block, _ objc.ID) {
+		select {
+		case changed <- struct{}{}:
+		default:
+		}
+	})
+	observer := center.Send(objc.RegisterName("addObserverForName:object:queue:usingBlock:"), spotifyChangedCF, objc.ID(0), objc.ID(0), block)
+	return func() {
+		center.Send(objc.RegisterName("removeObserver:"), observer)
+		block.Release()
+	}
+}
+
+func runDarwinStream(ctx context.Context, adapter string, spotifyChanged <-chan struct{}, onTrack func(Track)) (gotEvent bool, wakeRestart bool, err error) {
 	cmd := exec.Command(adapter, "stream", "--no-diff", "--debounce=50")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stdout, err := cmd.StdoutPipe()
@@ -235,124 +277,118 @@ func runDarwinStream(ctx context.Context, adapter string, onTrack func(Track)) (
 		return false, false, err
 	}
 
-	var restart bool
-	var replacement *Track
-	var stateMu sync.Mutex
-	var lastTrack Track
-	var lastEventAt time.Time
-	interval := staleCheckInterval
-	silenceThreshold := staleSilenceThreshold
-	// Only signal the process group while its leader is still unreaped.
-	var bg sync.WaitGroup
-	bg.Go(func() {
-		<-streamCtx.Done()
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		_ = cmd.Process.Kill()
-		_ = stdout.Close()
-	})
-
-	bg.Go(func() {
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		lastTick := time.Now()
+	// Keep notifications, stream events and watchdog probes on one
+	// goroutine so callbacks always see updates in order.
+	events := make(chan json.RawMessage)
+	var readErr error
+	go func() {
+		defer close(events)
+		reader := bufio.NewReaderSize(stdout, 64*1024)
 		for {
-			select {
-			case <-streamCtx.Done():
-				return
-			case now := <-ticker.C:
-				if sleepWakeDetected(lastTick, now, interval) {
-					restart = true
-					cancelStream()
-					return
-				}
-				lastTick = now
-
-				stateMu.Lock()
-				cur := lastTrack
-				observed := lastEventAt
-				sinceEvent := now.Sub(observed)
-				hasEvent := !lastEventAt.IsZero()
-				stateMu.Unlock()
-
-				if !hasEvent || !cur.Playing || sinceEvent < min(2*time.Second, interval) {
-					continue
-				}
-				ended := cur.Duration > 0 && cur.Elapsed(now) >= cur.Duration+1.5
-				silent := sinceEvent >= silenceThreshold
-				if !ended && !silent {
-					continue
-				}
-
-				probeCtx, cancelProbe := context.WithTimeout(streamCtx, 3*time.Second)
-				probed, probeErr := Read(probeCtx, adapter, false)
-				cancelProbe()
-				if probeErr != nil || streamCtx.Err() != nil {
-					continue
-				}
-				if trackChangedForWatchdog(cur, probed) {
-					fullCtx, cancelFull := context.WithTimeout(streamCtx, 3*time.Second)
-					if full, err := Read(fullCtx, adapter, true); err == nil {
-						probed = full
-					}
-					cancelFull()
-					stateMu.Lock()
-					if lastEventAt != observed || streamCtx.Err() != nil {
-						stateMu.Unlock()
-						continue
-					}
-					replacement = &probed
-					restart = true
-					cancelStream()
-					stateMu.Unlock()
-					return
-				}
-				stateMu.Lock()
-				if lastEventAt == observed {
-					lastEventAt = now
-				}
-				stateMu.Unlock()
-			}
-		}
-	})
-
-	reader := bufio.NewReaderSize(stdout, 64*1024)
-	for {
-		line, readErr := reader.ReadBytes('\n')
-		line = bytes.TrimSpace(line)
-		if len(line) > 0 {
+			line, err := reader.ReadBytes('\n')
 			var event struct {
 				Type    string          `json:"type"`
 				Payload json.RawMessage `json:"payload"`
 			}
 			if json.Unmarshal(line, &event) == nil && event.Type == "data" && len(event.Payload) > 0 {
-				if track, hasTimeline, decodeErr := decodeSystemMediaPayload(event.Payload); decodeErr == nil {
-					gotEvent = true
-					resolved := resolveDarwinTrack(streamCtx, track, hasTimeline)
-					stateMu.Lock()
-					lastTrack = resolved
-					lastEventAt = time.Now()
-					stateMu.Unlock()
-					if streamCtx.Err() == nil {
-						onTrack(resolved)
-					}
+				select {
+				case events <- event.Payload:
+				case <-ctx.Done():
+					return
 				}
 			}
+			if err != nil {
+				if err != io.EOF {
+					readErr = err
+				}
+				return
+			}
 		}
-		if readErr != nil {
-			if readErr == io.EOF {
-				readErr = nil
+	}()
+	defer func() {
+		// Only signal the process group while its leader is unreaped.
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		_ = cmd.Process.Kill()
+		_ = stdout.Close()
+		for range events { // Wait for the pipe reader before calling Wait.
+		}
+		if waitErr := cmd.Wait(); err == nil {
+			err = waitErr
+		}
+	}()
+
+	interval, silence := staleCheckInterval, staleSilenceThreshold
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	lastTick := time.Now()
+	var lastTrack Track
+	var lastEventAt time.Time
+	for {
+		var next Track
+		select {
+		case <-ctx.Done():
+			return gotEvent, false, nil
+		case payload, ok := <-events:
+			if !ok {
+				return gotEvent, false, readErr
 			}
-			cancelStream()
-			bg.Wait()
-			waitErr := cmd.Wait()
-			// Deliver watchdog updates on the same goroutine as stream events.
-			if replacement != nil && ctx.Err() == nil {
-				onTrack(*replacement)
+			track, timeline, decodeErr := decodeSystemMediaPayload(payload)
+			if decodeErr != nil {
+				continue
 			}
-			if readErr != nil {
-				return gotEvent, restart, readErr
+			next = resolveDarwinTrack(ctx, track, timeline)
+		case <-spotifyChanged:
+			if lastTrack.Playing && lastTrack.Source != spotifyScriptSource {
+				continue
 			}
-			return gotEvent, restart, waitErr
+			probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			track, probeErr := Read(probeCtx, adapter, false)
+			cancel()
+			if probeErr != nil || (!track.Playing && lastTrack.Source != spotifyScriptSource) {
+				continue
+			}
+			next = track
+		case now := <-ticker.C:
+			if sleepWakeDetected(lastTick, now, interval) {
+				return gotEvent, true, nil
+			}
+			lastTick = now
+			sinceEvent := now.Sub(lastEventAt)
+			if !lastTrack.Playing || sinceEvent < min(2*time.Second, interval) {
+				continue
+			}
+			ended := lastTrack.Duration > 0 && lastTrack.Elapsed(now) >= lastTrack.Duration+1.5
+			if !ended && sinceEvent < silence {
+				continue
+			}
+			probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			probed, probeErr := Read(probeCtx, adapter, false)
+			cancel()
+			if probeErr != nil {
+				continue
+			}
+			if !trackChangedForWatchdog(lastTrack, probed) {
+				lastEventAt = now
+				continue
+			}
+			if probed.Source == spotifyScriptSource || lastTrack.Source == spotifyScriptSource {
+				next = probed
+			} else {
+				fullCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+				if full, err := Read(fullCtx, adapter, true); err == nil {
+					probed = full
+				}
+				cancel()
+				if ctx.Err() == nil {
+					onTrack(probed)
+				}
+				return gotEvent, true, nil
+			}
+		}
+		if ctx.Err() == nil {
+			gotEvent = true
+			lastTrack, lastEventAt = next, time.Now()
+			onTrack(next)
 		}
 	}
 }
@@ -481,8 +517,8 @@ func decodeSystemMediaPayload(data []byte) (Track, bool, error) {
 }
 
 func Control(ctx context.Context, adapter string, command Command) error {
-	if command.Source == musicScriptSource {
-		_, err := runMusicScript(ctx, string(command.Action), strconv.FormatFloat(command.Position, 'f', 3, 64))
+	if command.Source == musicScriptSource || command.Source == spotifyScriptSource {
+		_, err := runMusicScript(ctx, strings.TrimPrefix(command.Source, "applescript:"), string(command.Action), strconv.FormatFloat(command.Position, 'f', 3, 64))
 		return err
 	}
 	args := []string{string(command.Action)}
@@ -493,7 +529,7 @@ func Control(ctx context.Context, adapter string, command Command) error {
 }
 
 func trackChangedForWatchdog(prev, next Track) bool {
-	if prev.Title != next.Title || prev.Artist != next.Artist || prev.Album != next.Album || prev.Playing != next.Playing {
+	if prev.Source != next.Source || prev.Title != next.Title || prev.Artist != next.Artist || prev.Album != next.Album || prev.Playing != next.Playing {
 		return true
 	}
 	// Detect single-track repeat or large seek missed by a stale stream.
