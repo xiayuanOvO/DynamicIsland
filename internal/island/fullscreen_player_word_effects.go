@@ -96,7 +96,7 @@ func renderPlayerWordEffect(c *ui.Context, row cachedWordRow, l playerLyricState
 		left = max(0, width-row.lineW)
 	}
 	front, strength := row.wordFront(l.pos, h)
-	mode := float32(0)
+	var mode float32
 	switch l.effect {
 	case wordLens:
 		mode = 1
@@ -111,6 +111,8 @@ func renderPlayerWordEffect(c *ui.Context, row cachedWordRow, l playerLyricState
 		}
 	case wordPrism:
 		mode = 2
+	default:
+		mode = 0
 	}
 	ink := ui.Text(c.Key("ink"), row.text).Absolute().Left(left).Top(y).Width(row.lineW + 1).Height(h).
 		SingleLine().NoWrap().TextColor(color).AccessHidden(true)
@@ -230,11 +232,10 @@ func renderSustainedWords(c *ui.Context, el ui.Element, row cachedWordRow, l pla
 			fit = clamp32((r.W-row.lineW)/extra, 0, 1)
 		}
 		x, shift := r.X, float32(0)
-		switch align {
-		case ui.Center:
+		if align == ui.Center {
 			x += (r.W - row.lineW) / 2
 			shift = -extra * fit / 2
-		case ui.End:
+		} else if align == ui.End {
 			x += r.W - row.lineW
 			shift = -extra * fit
 		}

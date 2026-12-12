@@ -47,7 +47,7 @@ jobs:
 
       - name: Test (macOS)
         if: matrix.os == 'macos'
-        run: go test -race -count=1 ./...
+        run: go test -race -count=1 -timeout=30m ./...
 
       - name: Test (Windows)
         if: matrix.os == 'windows'

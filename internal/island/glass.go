@@ -158,10 +158,6 @@ func configureGlassSurface(c *ui.Context, element ui.Element, vibrant, movingGla
 	return draw
 }
 
-func fadeColor(c ui.Color, factor float32) ui.Color {
-	return c.Alpha(float32(c.A) / 255 * factor)
-}
-
 func styleWidgetCard(c *ui.Context, el ui.Element) ui.Element {
 	return el.Clip()
 }

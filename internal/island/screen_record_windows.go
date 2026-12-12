@@ -43,7 +43,9 @@ var (
 			return 1
 		}
 		var class [256]uint16
-		windows.GetClassName(hwnd, &class[0], int32(len(class)))
+		if _, err := windows.GetClassName(hwnd, &class[0], int32(len(class))); err != nil {
+			return 1
+		}
 		switch windows.UTF16ToString(class[:]) {
 		case "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd":
 			return 1
@@ -60,7 +62,9 @@ var (
 func recordWindowTargets(display mygo.Display) []recordWindowTarget {
 	list := recordWindowList{monitor: monitorBounds(uintptr(display.ID)), display: display.Bounds}
 	list.shell, _, _ = getShellWindow.Call()
-	windows.EnumWindows(enumRecordWindow, unsafe.Pointer(&list))
+	if err := windows.EnumWindows(enumRecordWindow, unsafe.Pointer(&list)); err != nil {
+		return nil
+	}
 	return list.targets
 }
 
@@ -89,7 +93,9 @@ func windowsRecordRegions(root uintptr, monitor, display mygo.Rectangle) func(in
 				break
 			}
 			var class [256]uint16
-			windows.GetClassName(windows.HWND(child), &class[0], int32(len(class)))
+			if _, err := windows.GetClassName(windows.HWND(child), &class[0], int32(len(class))); err != nil {
+				break
+			}
 			switch windows.UTF16ToString(class[:]) {
 			case "Button", "ScrollBar", "SysLink", "msctls_trackbar32":
 				return regions

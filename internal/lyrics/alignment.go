@@ -68,7 +68,7 @@ func withTimingReferences(best scoredLyrics, candidates []scoredLyrics) Lines {
 
 type onsetWindow [2*alignRadius + 1]float64
 
-// Only keep onset strengths. With anchors at least 120 ms apart, at most
+// Alignment keeps only onset strengths. With anchors at least 120 ms apart, at most
 // 14 windows overlap within the 1.6 s search interval.
 type Alignment struct {
 	anchors                     []float64

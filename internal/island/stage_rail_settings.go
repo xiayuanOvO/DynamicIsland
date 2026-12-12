@@ -161,8 +161,9 @@ func (a *island) stageRailOrderTags(c *ui.Context) (stageRailOrder, bool) {
 						drag.id, drag.dropped = "", true
 					}
 					return true
+				default:
+					return false
 				}
-				return false
 			}).ContextMenu(func(menu *ui.Menu) {
 				if menu.Item("左移").Disabled(index == 0).Chosen() {
 					edited.move(index, index-1)

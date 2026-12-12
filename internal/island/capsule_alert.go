@@ -93,10 +93,6 @@ func (a *island) showTodoCapsuleAlert(item todoItem, now time.Time) {
 	a.presentCapsuleAlert(capsuleAlert{kind: capsuleAlertTodo, todo: item}, now)
 }
 
-func (a *island) showTimerCapsuleAlert(title, label string, now time.Time) {
-	a.presentCapsuleAlert(capsuleAlert{kind: capsuleAlertTimer, timerTitle: title, timerLabel: label}, now)
-}
-
 func (a *island) presentCapsuleAlert(alert capsuleAlert, now time.Time) {
 	alert.startedAt = now
 	alert.until = now.Add(capsuleAlertDuration)

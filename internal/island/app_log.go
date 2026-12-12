@@ -175,21 +175,21 @@ func (l *appLogStore) clear() error {
 	return nil
 }
 
-func (store *appLogStore) openDirectory(reveal func(string), open func(string) error) error {
-	store.flush()
-	if _, err := os.Stat(store.path); err == nil {
-		reveal(store.path)
+func (l *appLogStore) openDirectory(reveal func(string), open func(string) error) error {
+	l.flush()
+	if _, err := os.Stat(l.path); err == nil {
+		reveal(l.path)
 		return nil
 	}
-	dir := filepath.Dir(store.path)
+	dir := filepath.Dir(l.path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
 	return open(dir)
 }
 
-func (store *appLogStore) settings(c *ui.Context, title string, actionErr *string) {
-	count, failed := store.status()
+func (l *appLogStore) settings(c *ui.Context, title string, actionErr *string) {
+	count, failed := l.status()
 	settingsRow(c.Key("log-settings")).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 			ui.Text(c, title).FontSize(13).TextColor(c.Theme().Text)
@@ -201,20 +201,20 @@ func (store *appLogStore) settings(c *ui.Context, title string, actionErr *strin
 		})
 		if ui.Button(c.Key("open-log-directory"), "打开日志目录").Label("打开" + title + "目录").Height(settingsControlHeight).FontSize(12).Clicked() {
 			*actionErr = ""
-			if err := store.openDirectory(mygo.Shell.ShowItemInFolder, mygo.Shell.OpenPath); err != nil {
+			if err := l.openDirectory(mygo.Shell.ShowItemInFolder, mygo.Shell.OpenPath); err != nil {
 				*actionErr = "无法打开日志目录，请检查目录权限"
 				c.Announce(*actionErr)
 			}
 		}
 		if ui.Button(c.Key("clear-logs"), "清理日志").Label("清理" + title).Height(settingsControlHeight).FontSize(12).Disabled(count == 0).Clicked() {
-			if err := store.clear(); err != nil {
+			if err := l.clear(); err != nil {
 				*actionErr = "清理日志失败"
 			} else {
 				*actionErr = ""
 				c.Announce(title + "已清理")
 			}
 		}
-		if store == performanceLogs {
+		if l == performanceLogs {
 			enabled := activePerformance.Load() != nil
 			if ui.Switch(c.Key("performance-switch"), &enabled).Label("记录性能日志").Changed() {
 				setPerformanceLogging(enabled)

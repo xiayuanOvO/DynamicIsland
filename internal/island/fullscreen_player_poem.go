@@ -382,12 +382,13 @@ func (p *fullscreenPlayer) poemLayout(c *ui.Context, a *island, w, h float32) ui
 				return min(span/(float32(n)*1.29), height*0.085)
 			case poemCouplet:
 				return min(span/(float32(count)*1.38+1), height*0.112)
+			default:
+				size := min(height*0.074, span/(float32(count)+1)*0.96)
+				if split {
+					size = min(size, span*0.45/(float32(count)+0.6))
+				}
+				return size
 			}
-			size := min(height*0.074, span/(float32(count)+1)*0.96)
-			if split {
-				size = min(size, span*0.45/(float32(count)+0.6))
-			}
-			return size
 		}
 		size := sizeAt(stage)
 		fontSize := size
@@ -427,6 +428,8 @@ func (p *fullscreenPlayer) poemLayout(c *ui.Context, a *island, w, h float32) ui
 				mark := size * 0.13
 				ui.Box(c.Key("point")).Absolute().Left(left+pitch*shown-mark/2).Top(y-mark/2).Size(mark, mark).Rotate(45).Background(gold).Opacity(progress[0])
 			}
+		case poemStagger, poemColumn, poemInitial, poemSlope, poemCouplet:
+			// These layouts use the glyphs alone.
 		}
 		// Keep the accessible lyric whole while laying out individual glyphs.
 		ui.Box(c.Key("glyphs")).Absolute().Size(w, stage).Role(ui.RoleText).Label(line.Text).Children(func() {

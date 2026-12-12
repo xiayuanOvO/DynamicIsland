@@ -318,7 +318,7 @@ func paintIdleFaceWithEffects(p *ui.Painter, r ui.Rect, mood idleMood, amount, e
 			lowerCurve += eyeHeight * 0.19 * hoverSmile
 		} else {
 			switch mood {
-			case moodNeutral:
+			case moodNeutral, idleMoodCount:
 			case moodSleepy:
 				upper -= eyeHeight * 0.445 * amount
 				lower -= eyeHeight * 0.27 * amount
