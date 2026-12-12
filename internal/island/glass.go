@@ -35,6 +35,10 @@ func glassGradientColors(dark, vibrant bool) (start, end ui.Color) {
 }
 
 func glassNotchSurface(c *ui.Context, element ui.Element, vibrant bool, notch float32) {
+	element.Draw(glassNotchPainter(c, vibrant, notch))
+}
+
+func glassNotchPainter(c *ui.Context, vibrant bool, notch float32) func(*ui.Painter, ui.Rect) {
 	start, end := glassGradientColors(c.Theme().Dark, vibrant)
 	edge, middle, bottom := white.Alpha(0.84), white.Alpha(0.28), white.Alpha(0.58)
 	if c.Theme().Dark {
@@ -42,7 +46,7 @@ func glassNotchSurface(c *ui.Context, element ui.Element, vibrant bool, notch fl
 	}
 	dark := c.Theme().Dark
 	drawFrost := runtime.GOOS != "windows" || !vibrant
-	element.Draw(func(p *ui.Painter, r ui.Rect) {
+	return func(p *ui.Painter, r ui.Rect) {
 		fillPath := notchOutlinePath(r, 0, notch, true)
 		p.FillPathGradient(fillPath, ui.LinearGradient{
 			Angle: 160,
@@ -88,10 +92,16 @@ func glassNotchSurface(c *ui.Context, element ui.Element, vibrant bool, notch fl
 				},
 			})
 		})
-	})
+	}
 }
 
 func glassSurface(c *ui.Context, element ui.Element, vibrant, movingGlass bool) {
+	if draw := configureGlassSurface(c, element, vibrant, movingGlass); draw != nil {
+		element.Draw(draw)
+	}
+}
+
+func configureGlassSurface(c *ui.Context, element ui.Element, vibrant, movingGlass bool) func(*ui.Painter, ui.Rect) {
 	start, end := glassGradientColors(c.Theme().Dark, vibrant)
 	edge, middle, bottom, shine := white.Alpha(0.84), white.Alpha(0.30), white.Alpha(0.58), white.Alpha(0.56)
 	if c.Theme().Dark {
@@ -106,13 +116,18 @@ func glassSurface(c *ui.Context, element ui.Element, vibrant, movingGlass bool) 
 	backdrop.Gradient(start, end, 160)
 	// Keep the same content inset when the native glass draws the rim.
 	element.BorderWidth(0.75)
+	var draw func(*ui.Painter, ui.Rect)
 	if runtime.GOOS != "windows" || !vibrant {
-		backdrop.Draw(paintFrost)
+		if movingGlass {
+			backdrop.Draw(paintFrost)
+		} else {
+			draw = paintFrost
+		}
 	}
 	if movingGlass {
 		// The native glass rim follows the mask. A rim in the last Metal
 		// frame can sit a refresh behind it and look like a second outline.
-		return
+		return nil
 	}
 	element.BorderColor(edge).BorderLinearGradient(ui.LinearGradient{
 		Angle: 160, Stops: []ui.GradientStop{
@@ -122,6 +137,7 @@ func glassSurface(c *ui.Context, element ui.Element, vibrant, movingGlass bool) 
 		},
 	}).InsetShadow(0, 1, 1, 0, shine).
 		InsetShadow(0, -1, 2, 0, ink.Alpha(0.045))
+	return draw
 }
 
 func fadeColor(c ui.Color, factor float32) ui.Color {

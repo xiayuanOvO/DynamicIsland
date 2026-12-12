@@ -162,7 +162,7 @@ func (s appSettings) hasPlaybackRim() bool {
 	return s.RimGlow == rimGlowReactive || s.RimGlow == rimGlowFlow || s.RimGlow == rimGlowGradientWave
 }
 
-func (a *island) paintPlaybackRimGlow(c *ui.Context, root ui.Element, notch float32) {
+func (a *island) paintPlaybackRimGlow(c *ui.Context, root ui.Element, notch float32) func(*ui.Painter, ui.Rect) {
 	visible := a.win != nil && a.win.IsVisible()
 	mode := a.settings.RimGlow
 	isWave := mode == rimGlowGradientWave
@@ -183,7 +183,7 @@ func (a *island) paintPlaybackRimGlow(c *ui.Context, root ui.Element, notch floa
 		scheduleWaveFrame(c, interval-c.Now().Sub(a.media.rimGlow.frameAt))
 	}
 	if !show {
-		return
+		return nil
 	}
 
 	intensity := a.media.rimGlow.intensity
@@ -198,18 +198,18 @@ func (a *island) paintPlaybackRimGlow(c *ui.Context, root ui.Element, notch floa
 		if reduceMotion {
 			phase = 0
 		}
-		root.Draw(func(p *ui.Painter, r ui.Rect) {
+		return func(p *ui.Painter, r ui.Rect) {
 			paintBottomGradientWave(p, r, notch, topNotch, dark, intensity, pulse, phase, palette, wave)
-		})
-		return
+		}
 	}
 	if a.canvas.restore != nil {
-		return
+		return nil
 	}
 
 	root.DrawOver(func(p *ui.Painter, r ui.Rect) {
 		paintRimGlowLayers(p, r, notch, topNotch, dark, intensity, angle, pulse, palette)
 	})
+	return nil
 }
 
 func paintBottomGradientWave(p *ui.Painter, r ui.Rect, notch float32, topNotch, dark bool, intensity, pulse float32, phase float64, palette [3]ui.Color, wave audiolevel.Bars) {
