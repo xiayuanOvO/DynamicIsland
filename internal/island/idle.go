@@ -134,7 +134,7 @@ func (a *island) weatherVisible() bool {
 	if showIdle || (a.expanded && a.resolvedStage() == widgetWeather) {
 		return true
 	}
-	if !a.expanded || a.todos.open || a.clipboard.open {
+	if !a.expanded || a.todos.open || a.clipboard.open || a.settings.StageRailHidden[widgetWeather] {
 		return false
 	}
 	for _, item := range a.settings.LegacyPanelWidgets {

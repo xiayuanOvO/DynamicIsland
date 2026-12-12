@@ -19,6 +19,7 @@ const (
 )
 
 type stageRailOrder [5]panelWidgetID
+type hiddenStages map[panelWidgetID]bool
 
 var defaultStageRailOrder = stageRailOrder{widgetMedia, widgetTodo, widgetTimer, widgetClipboard, widgetWeather}
 
@@ -86,9 +87,9 @@ func (a *island) stageRailSettings(c *ui.Context) bool {
 			FillEqually().Width(settingsControlWidth).Height(settingsControlHeight).FontSize(12).Label(label).Changed()
 	})
 	settingsDivider(c)
-	items, reordered := a.stageRailOrderTags(c)
+	items, tagsChanged := a.stageRailOrderTags(c)
 	preview.Children(func() { a.stageRailPreview(c, items) })
-	return changed || reordered
+	return changed || tagsChanged
 }
 
 type stageRailDrag struct {
@@ -99,7 +100,7 @@ type stageRailDrag struct {
 }
 
 func (a *island) stageRailOrderTags(c *ui.Context) (stageRailOrder, bool) {
-	const chipWidth, chipGap = 70, 7
+	const chipWidth, chipGap, toggleWidth = 72, 5, 19
 	const step = chipWidth + chipGap
 	theme := c.Theme()
 	colors := colorsFor(theme.Dark)
@@ -113,11 +114,14 @@ func (a *island) stageRailOrderTags(c *ui.Context) (stageRailOrder, bool) {
 	}
 	drag.dropped = false
 	edited := items
+	hidden := a.settings.StageRailHidden
+	var toggle panelWidgetID
 	row.Children(func() {
 		for index, id := range items {
 			item := stageRailSpecs[id]
 			chip := ui.Box(c.Key(id)).Size(chipWidth, 30).Shrink(0).Radius(8).
 				Cursor(ui.CursorGrab).Focusable().Role(ui.RoleListItem).Label(item.label)
+			canToggle := hidden[id] || len(hidden) < len(items)-1
 			dragging := drag.id == id
 			if dragging {
 				chip.Cursor(ui.CursorGrabbing).ZIndex(1)
@@ -128,6 +132,9 @@ func (a *island) stageRailOrderTags(c *ui.Context) (stageRailOrder, bool) {
 				}
 				switch ev.Kind {
 				case ui.InputPointerDown:
+					if canToggle && ev.X >= chipWidth-toggleWidth {
+						return false
+					}
 					*drag = stageRailDrag{id: id, order: items, x: float32(index*step) + ev.X, grabX: ev.X}
 					return true
 				case ui.InputPointerMove, ui.InputPointerUp:
@@ -165,7 +172,7 @@ func (a *island) stageRailOrderTags(c *ui.Context) (stageRailOrder, bool) {
 				}
 			}).Children(func() {
 				surface := ui.Row(c).Fill().Radius(8).Border(1, colors.pillBorder).Background(colors.pillBg).
-					Gap(5).Justify(ui.Center).AlignItems(ui.Center).IgnoreInput(true).AccessHidden(true)
+					AlignItems(ui.Center).IgnoreInput(dragging)
 				if dragging {
 					left := min(max(0, drag.x-drag.grabX), float32((len(items)-1)*step))
 					surface.Translate(left-float32(index*step), 0).
@@ -175,8 +182,22 @@ func (a *island) stageRailOrderTags(c *ui.Context) (stageRailOrder, bool) {
 					surface.Background(colors.pillHover)
 				}
 				surface.Children(func() {
-					ui.Icon(c, item.icon).Size(13, 13).Shrink(0).TextColor(theme.TextMuted)
-					ui.Text(c, item.label).SingleLine().FontSize(12).TextColor(theme.Text)
+					labelColor := theme.Text
+					action, icon := "关闭", playerCloseIcon
+					if hidden[id] {
+						labelColor = theme.TextMuted
+						action, icon = "开启", plusIcon
+					}
+					ui.Row(c).Grow(1).Gap(2).Center().IgnoreInput(true).AccessHidden(true).Children(func() {
+						ui.Icon(c, item.icon).Size(12, 12).Shrink(0).TextColor(theme.TextMuted)
+						ui.Text(c, item.label).SingleLine().FontSize(11.5).TextColor(labelColor)
+					})
+					if canToggle {
+						button := iconButton(c.Key("toggle"), icon, action+item.label).Size(toggleWidth, 24).Radius(6)
+						if button.Clicked() {
+							toggle = id
+						}
+					}
 				})
 			})
 			if drag.id == "" {
@@ -188,12 +209,29 @@ func (a *island) stageRailOrderTags(c *ui.Context) (stageRailOrder, bool) {
 			}
 		}
 	})
-	if drag.id == "" && edited != saved {
-		a.settings.StageRailOrder = edited
-		c.AnimationFrame()
-		return edited, true
+	if drag.id != "" || (edited == saved && toggle == "") {
+		return edited, false
 	}
-	return edited, false
+	if edited != saved {
+		a.settings.StageRailOrder = edited
+	}
+	if toggle != "" {
+		if hidden[toggle] {
+			delete(hidden, toggle)
+		} else {
+			if hidden == nil {
+				hidden = make(hiddenStages)
+				a.settings.StageRailHidden = hidden
+			}
+			hidden[toggle] = true
+			if a.activeStage == toggle {
+				a.activeStage = ""
+				a.idle.citySearch = nil
+			}
+		}
+	}
+	c.AnimationFrame()
+	return edited, true
 }
 
 //go:embed stage_rail_preview_cover.jpg
@@ -267,8 +305,7 @@ func (a *island) stageRailPreview(c *ui.Context, items stageRailOrder) {
 		// Theme page so hover and drag repaints never cause visual jumps.
 		track := frozen.sync(a.media.track, a.media.vinylAngle, c.Now())
 		snapshot := island{
-			activeStage: widgetMedia,
-			settings:    a.settings,
+			settings: a.settings,
 			media: islandMedia{
 				track: track, catalogDuration: a.media.catalogDuration,
 				artwork: a.media.artwork, artworkColor: a.media.artworkColor,
@@ -280,6 +317,7 @@ func (a *island) stageRailPreview(c *ui.Context, items stageRailOrder) {
 			audioOut: audioOutputComponent{volume: a.audioOut.volume},
 		}
 		snapshot.settings.StageRailOrder = items
+		snapshot.clipboard.Recording = true
 		if snapshot.media.track.Title == "" {
 			snapshot.media.track = nowplaying.Track{
 				Title: "雾海来信", Artist: "北岸电台", Position: 83, Duration: 228,
@@ -295,14 +333,17 @@ func (a *island) stageRailPreview(c *ui.Context, items stageRailOrder) {
 		if snapshot.idle.weather.condition == "" {
 			snapshot.settings.WeatherCity = weatherCity{Name: "上海"}
 			snapshot.idle.weather = idleWeather{condition: "晴", temperature: 22, icon: weatherSunIcon}
-			snapshot.idle.cache = weatherCache{Days: []weatherCacheDay{{Temperature: 24, MinTemp: 16, HasMin: true}}}
+			snapshot.idle.cache = weatherCache{
+				Current: weatherCacheDay{Temperature: 22, Condition: "晴"},
+				Days:    []weatherCacheDay{{Temperature: 24, MinTemp: 16, HasMin: true}},
+			}
 		}
 		if len(snapshot.battery.readings) == 0 {
 			snapshot.battery.readings = []battery.Reading{{ID: "computer", Kind: battery.Computer, Percent: 84}}
 		}
 
-		const scale = 0.67
-		h := float32(snapshot.stageOverviewHeight())
+		h := float32(snapshot.panelHeight())
+		scale := min(0.67, 156/h)
 		ui.Box(c).Size(panelWidth*scale, h*scale).Shrink(0).IgnoreInput(true).AccessHidden(true).Children(func() {
 			panel := ui.Themed(c.Key("panel"), theme).Absolute().
 				Left(-panelWidth*(1-scale)/2).Top(-h*(1-scale)/2).Size(panelWidth, h).

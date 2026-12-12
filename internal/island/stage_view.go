@@ -50,17 +50,34 @@ func (a *island) resolvedStage() panelWidgetID {
 	if a.activeStage != "" && a.stageAvailable(a.activeStage) {
 		return a.activeStage
 	}
-	if a.media.track.Title != "" {
+	hidden := a.settings.StageRailHidden
+	if !hidden[widgetMedia] && a.stageAvailable(widgetMedia) {
 		return widgetMedia
 	}
-	if a.timer.active() || a.timer.phase == timerDone {
+	if !hidden[widgetTimer] && (a.timer.active() || a.timer.phase == timerDone) {
 		return widgetTimer
 	}
-	return widgetTodo
+	if !hidden[widgetTodo] {
+		return widgetTodo
+	}
+	// Keep one tab even when only media or clipboard is enabled but has no content.
+	var first panelWidgetID
+	for _, id := range a.settings.stageRailItems() {
+		if hidden[id] {
+			continue
+		}
+		if a.stageAvailable(id) {
+			return id
+		}
+		if first == "" {
+			first = id
+		}
+	}
+	return first
 }
 
-func (a *island) stageHasRightColumn() bool {
-	return len(a.battery.readings) > 0 || a.idle.weather.condition != ""
+func (a *island) stageShowsWeather() bool {
+	return !a.settings.StageRailHidden[widgetWeather] && a.idle.weather.condition != ""
 }
 
 func (a *island) stageBottomInset() int {
@@ -122,28 +139,30 @@ func (a *island) idleCapsuleHitItem(localX float32) idleItemID {
 }
 
 func (a *island) openFromCapsuleClick(localX float32) {
+	var stage panelWidgetID
 	switch a.mode() {
 	case islandModePlayback:
-		a.activeStage = widgetMedia
-		a.setExpanded(true)
+		stage = widgetMedia
 	case islandModeTimer:
-		a.activeStage = widgetTimer
-		a.setExpanded(true)
+		stage = widgetTimer
 	case islandModeTodo:
-		a.activeStage = widgetTodo
-		a.setExpanded(true)
+		stage = widgetTodo
 	default:
 		if a.idleCapsuleHitItem(localX) == idleItemWeather && a.idle.weather.condition != "" {
 			a.openWeather()
 			return
 		}
 		if a.media.track.Title != "" {
-			a.activeStage = widgetMedia
+			stage = widgetMedia
 		} else {
-			a.activeStage = widgetTodo
+			stage = widgetTodo
 		}
-		a.setExpanded(true)
 	}
+	if a.settings.StageRailHidden[stage] {
+		stage = ""
+	}
+	a.activeStage = stage
+	a.setExpanded(true)
 }
 
 func (a *island) extendHoverGrace() {
@@ -199,7 +218,7 @@ func (a *island) renderStageBody(c *ui.Context, frame islandFrame, preview bool)
 
 		stage := a.resolvedStage()
 		var lyricState playerLyricState
-		if stage == widgetMedia && (a.expanded || opacity > 0) {
+		if stage == widgetMedia && a.stageAvailable(stage) && (a.expanded || opacity > 0) {
 			lyricState = a.playerLyricsForDisplay(c, !preview && a.expanded)
 		}
 		showRail := func() {
@@ -229,6 +248,16 @@ func (a *island) renderStageBody(c *ui.Context, frame islandFrame, preview bool)
 			ui.Row(c.Key("stage-overview")).FillWidth().Height(mainHeight).Shrink(0).
 				Padding(stageMainPadTop, 18, float32(stageMainPadBottom+bottomInset)).Gap(stageSplitGap).AlignItems(ui.Stretch).Children(func() {
 				ui.Box(c.Key("stage-left")).Grow(1).MinWidth(0).FillHeight().Clip().Children(func() {
+					if !a.stageAvailable(stage) {
+						status := "暂无媒体播放"
+						if stage == widgetClipboard {
+							status = "未开启剪贴板记录"
+						}
+						ui.Box(c).Fill().Center().Children(func() {
+							ui.Text(c, status).FontSize(12).TextColor(c.Theme().TextMuted)
+						})
+						return
+					}
 					switch stage {
 					case widgetMedia:
 						showWave = a.stageMediaPanel(c, !preview && opacity > 0)
@@ -242,7 +271,7 @@ func (a *island) renderStageBody(c *ui.Context, frame islandFrame, preview bool)
 				})
 				if len(lyricState.lines) > 0 {
 					a.stageLyrics(c, lyricState, !preview)
-				} else if a.stageHasRightColumn() {
+				} else if len(a.battery.readings) > 0 || a.stageShowsWeather() {
 					ui.Column(c.Key("stage-right")).Width(stageRightWidth).Shrink(0).FillHeight().
 						Justify(ui.SpaceBetween).Gap(6).Children(func() {
 						a.stageRightColumn(c)
@@ -393,7 +422,7 @@ func (a *island) stageRightColumn(c *ui.Context) {
 	colors := colorsFor(c.Theme().Dark)
 	text := c.Theme().Text
 	mutedText := c.Theme().TextMuted
-	hasWeather := a.idle.weather.condition != ""
+	hasWeather := a.stageShowsWeather()
 	hasBattery := len(a.battery.readings) > 0
 
 	if hasWeather {
@@ -514,7 +543,7 @@ func (a *island) renderStageRail(c *ui.Context, order stageRailOrder, active pan
 	ui.Row(c.Key("overview-footer")).Fill().Justify(ui.Center).AlignItems(ui.Center).Gap(8).
 		Children(func() {
 			for _, id := range order {
-				if !preview && !a.stageAvailable(id) {
+				if a.settings.StageRailHidden[id] || (!preview && id != active && !a.stageAvailable(id)) {
 					continue
 				}
 				item := stageRailSpecs[id]

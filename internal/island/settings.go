@@ -89,6 +89,7 @@ type appSettings struct {
 	IdleItems            idleItemSettings    `json:"idleItems,omitzero"`
 	StageRailPosition    int                 `json:"stageRailPosition,omitempty"`
 	StageRailOrder       stageRailOrder      `json:"stageRailOrder,omitempty"`
+	StageRailHidden      hiddenStages        `json:"stageRailHidden,omitempty"`
 	LegacyPanelWidgets   legacyPanelSettings `json:"panelWidgets,omitzero"`
 	MediaCardStyle       int                 `json:"mediaCardStyle,omitempty"`
 	CompactMediaStyle    int                 `json:"compactMediaStyle,omitempty"`
@@ -226,6 +227,14 @@ func loadSettings(path string) (appSettings, error) {
 		settings.StageRailPosition = stageRailBottom
 	}
 	settings.StageRailOrder = settings.StageRailOrder.normalized()
+	for id, hidden := range settings.StageRailHidden {
+		if _, known := stageRailSpecs[id]; !known || !hidden {
+			delete(settings.StageRailHidden, id)
+		}
+	}
+	if len(settings.StageRailHidden) == len(stageRailSpecs) {
+		delete(settings.StageRailHidden, settings.stageRailItems()[0])
+	}
 	if settings.MediaCardStyle != mediaCardLargeCover {
 		settings.MediaCardStyle = mediaCardDefault
 	}

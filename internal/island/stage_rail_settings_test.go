@@ -1,6 +1,7 @@
 package island
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
@@ -48,6 +49,74 @@ func TestStageRailSettingsLoad(t *testing.T) {
 				t.Fatalf("an unset order should display the default order, got %v", s.stageRailItems())
 			}
 		})
+	}
+}
+
+func TestStageRailToggleKeepsLastItemAndOrder(t *testing.T) {
+	a := island{settingsPage: settingsPageTheme, statePath: filepath.Join(t.TempDir(), "settings.json"), activeStage: widgetMedia}
+	a.media.track = nowplaying.Track{Title: "测试曲目", Playing: true}
+	a.clipboard.Recording = true
+	a.settings.StageRailOrder = stageRailOrder{widgetWeather, widgetTimer, widgetTodo, widgetMedia, widgetClipboard}
+	order := a.settings.StageRailOrder
+	settings := ui.NewTester(a.settingsView, settingsWidth, settingsHeight)
+	panel := ui.NewTester(a.stageIconRail, panelWidth, stageFooterHeight)
+	for _, id := range []panelWidgetID{widgetMedia, widgetClipboard, widgetTodo, widgetTimer} {
+		label := stageRailSpecs[id].label
+		if err := settings.Click("关闭" + label); err != nil {
+			t.Fatal(err)
+		}
+		settings.Frame()
+		panel.Frame()
+		if panel.HasText(label) || !settings.HasText("开启"+label) || a.resolvedStage() == id {
+			t.Fatalf("closing %s left stage %q and rail %v", label, a.resolvedStage(), panel.Texts())
+		}
+	}
+	if settings.HasText("关闭天气") || !settings.HasText("城市") || settings.HasText("媒体卡片") || !panel.HasText("天气") {
+		t.Fatalf("expected only weather in the preview and panel: %v, %v", settings.Texts(), panel.Texts())
+	}
+	a.openFromCapsuleClick(0)
+	if a.resolvedStage() != widgetWeather || !a.clipboard.Recording {
+		t.Fatal("opening the panel should skip hidden media and preserve clipboard recording")
+	}
+	settings.Advance(time.Second)
+	saved, err := loadSettings(a.settingsPath())
+	if err != nil || saved.StageRailOrder != order || !maps.Equal(saved.StageRailHidden, a.settings.StageRailHidden) {
+		t.Fatalf("saved order=%v hidden=%v err=%v", saved.StageRailOrder, saved.StageRailHidden, err)
+	}
+	if err := settings.Click("开启媒体"); err != nil {
+		t.Fatal(err)
+	}
+	settings.Frame()
+	panel.Frame()
+	if !settings.HasText("关闭天气") || !settings.HasText("媒体卡片") || !panel.HasText("媒体") || a.settings.StageRailOrder != order {
+		t.Fatalf("restoring media did not restore the rail: %v, %v", settings.Texts(), panel.Texts())
+	}
+}
+
+func TestStageRailOnlyUnavailableItem(t *testing.T) {
+	for _, tc := range []struct {
+		id     panelWidgetID
+		status string
+	}{{widgetMedia, "暂无媒体播放"}, {widgetClipboard, "未开启剪贴板记录"}} {
+		path := filepath.Join(t.TempDir(), "settings.json")
+		s := appSettings{StageRailOrder: stageRailOrder{tc.id}, StageRailHidden: hiddenStages{"unknown": true}}
+		for _, id := range defaultStageRailOrder {
+			s.StageRailHidden[id] = true
+		}
+		if err := s.save(path); err != nil {
+			t.Fatal(err)
+		}
+		settings, err := loadSettings(path)
+		if err != nil || len(settings.StageRailHidden) != 4 || settings.StageRailHidden[tc.id] {
+			t.Fatalf("loading an all-hidden rail should restore the first item: %v, %v", settings.StageRailHidden, err)
+		}
+		a := island{settings: settings, expanded: true}
+		panel := ui.NewTester(func(c *ui.Context) {
+			a.stageBody(c, islandFrame{width: panelWidth, height: float32(a.panelHeight()), open: 1, content: 1})
+		}, panelWidth, a.panelHeight())
+		if !panel.HasText(stageRailSpecs[tc.id].label) || !panel.HasText(tc.status) || panel.HasText("查看待办事项") {
+			t.Fatalf("unexpected empty stage %s: %v", tc.id, panel.Texts())
+		}
 	}
 }
 
