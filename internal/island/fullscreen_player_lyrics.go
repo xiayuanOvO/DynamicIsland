@@ -37,6 +37,7 @@ type playerLyricState struct {
 	lines        lyrics.Lines
 	index        int
 	pos, offset  float64
+	rate         float64
 	playing      bool
 	hideUpcoming bool
 	effect       wordEffect
@@ -67,7 +68,7 @@ func (a *island) playerLyricsForDisplay(c *ui.Context, active bool) playerLyricS
 	if active && track.Playing && track.Rate > 0 && next > pos {
 		c.After(time.Duration((next - pos) / track.Rate * float64(time.Second)))
 	}
-	return playerLyricState{lines: lines, index: index, pos: pos, offset: offset, playing: track.Playing, effect: a.settings.PlayerWordEffect}
+	return playerLyricState{lines: lines, index: index, pos: pos, offset: offset, rate: track.Rate, playing: track.Playing, effect: a.settings.PlayerWordEffect}
 }
 
 func (a *island) playerTranslation(c *ui.Context, translation string, width, size float32, align ui.Align, color ui.Color) {
@@ -117,6 +118,15 @@ func (p *fullscreenPlayer) timedLyric(c *ui.Context, line lyrics.Line, l playerL
 	rowH := size * 1.32
 	ui.Box(c.Key("words")).Width(width).Height(rowH * float32(len(rows))).FontSize(size).FontWeight(weight).Role(ui.RoleText).Label(line.Text).Children(func() {
 		for i, row := range rows {
+			if l.effect == wordSustain {
+				el := ui.Box(c.Key(i)).Absolute().Left(0).Top(float32(i)*rowH).Size(width, rowH)
+				style := ui.Span{Size: size, Weight: weight, Color: color}
+				if playerLayouts[p.layout].id == "poem" {
+					style.Font = poemFont
+				}
+				renderSustainedWords(c, el, row, l, align, style)
+				continue
+			}
 			if l.hideUpcoming {
 				// Keep the measured row width so revealing words never recenters it.
 				visible, bytes := 0, 0
@@ -145,27 +155,10 @@ func (p *fullscreenPlayer) timedLyric(c *ui.Context, line lyrics.Line, l playerL
 			}
 		}
 	})
-	if !l.playing {
+	if !l.playing || l.effect == wordSustain {
 		return true
 	}
 	end := line.Words[len(line.Words)-1].End
-	if l.effect == wordSustain {
-		// Follow display refresh throughout the sweep, including handoffs
-		// between short and sustained notes. Poll more slowly in gaps.
-		for _, word := range line.Words {
-			if l.pos < word.Start {
-				break
-			}
-			until := word.End
-			if word.End-word.Start > sustainThreshold {
-				until += wordRelease
-			}
-			if l.pos < until {
-				c.AnimationFrame()
-				return true
-			}
-		}
-	}
 	if l.effect == wordDefault {
 		if l.pos < end {
 			c.After(time.Second / 24)
@@ -256,6 +249,11 @@ func (p *fullscreenPlayer) scrollingLyrics(c *ui.Context, a *island, l playerLyr
 		return true
 	})
 	l = scroll.words.display(l, int(scroll.focus), track.Sampled, c.Now(), track.Rate)
+	if l.effect == wordSustain && l.playing && l.rate > 0 && scroll.words.line != nil {
+		// The seek preview may hold the first word or ease back to the
+		// media clock. Let display own that time until playback catches up.
+		c.AnimationFrame()
+	}
 	focus := scroll.focus
 	anchor := box.H * 0.43
 	first := max(0, int(focus-anchor/pitch)-1)
