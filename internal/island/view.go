@@ -53,7 +53,7 @@ func (a *island) view(c *ui.Context) {
 		}
 		auraColor := a.media.artworkColor.Alpha(auraAlpha)
 		auraDraw = func(p *ui.Painter, r ui.Rect) {
-			paintVinylAura(p, r, auraColor, notch, topNotch)
+			paintVinylAura(p, r, auraColor)
 		}
 	}
 	a.finishMove(c)
@@ -83,56 +83,21 @@ func (a *island) view(c *ui.Context) {
 	needWave := showWave || (a.mode() == islandModePlayback && (a.settings.RimGlow == rimGlowReactive || a.settings.RimGlow == rimGlowGradientWave) && !c.Preferences().ReduceMotion)
 	a.updateWave(c, needWave && a.win != nil && a.win.IsVisible())
 	waveDraw := a.paintPlaybackRimGlow(c, root, notch)
-	setCombinedDraw(root, baseDraw, auraDraw, waveDraw)
+	if baseDraw != nil || auraDraw != nil || waveDraw != nil {
+		setSurfaceDraw(root, notch, a.canvas.restore != nil, baseDraw, auraDraw, waveDraw)
+	}
 	a.shortcuts(c)
 }
 
-func paintVinylAura(p *ui.Painter, r ui.Rect, auraColor ui.Color, notch float32, topNotch bool) {
-	grad := ui.RadialGradient{
+func paintVinylAura(p *ui.Painter, r ui.Rect, auraColor ui.Color) {
+	p.FillRadialGradient(r, ui.RadialGradient{
 		Center: ui.Point{X: 0.14, Y: 0.36},
 		Radius: r.W * 0.68,
 		Stops: []ui.GradientStop{
 			{Color: auraColor, At: 0},
 			{Color: ui.Transparent, At: 1},
 		},
-	}
-	if topNotch {
-		p.ClipPath(notchOutlinePath(r, 0, notch, true), func() {
-			p.FillRadialGradient(r, grad, 0)
-		})
-		return
-	}
-	rad := islandCornerRadius(r.H)
-	p.Clip(r, rad, func() {
-		p.FillRadialGradient(r, grad, rad)
-	})
-}
-
-func setCombinedDraw(el ui.Element, layers ...func(*ui.Painter, ui.Rect)) {
-	var first func(*ui.Painter, ui.Rect)
-	count := 0
-	for _, fn := range layers {
-		if fn != nil {
-			if count == 0 {
-				first = fn
-			}
-			count++
-		}
-	}
-	if count == 0 {
-		return
-	}
-	if count == 1 {
-		el.Draw(first)
-		return
-	}
-	el.Draw(func(p *ui.Painter, r ui.Rect) {
-		for _, fn := range layers {
-			if fn != nil {
-				fn(p, r)
-			}
-		}
-	})
+	}, 0)
 }
 
 func (a *island) cursorScreenPoint() mygo.Point {

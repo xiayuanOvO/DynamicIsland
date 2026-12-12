@@ -199,7 +199,7 @@ func (a *island) paintPlaybackRimGlow(c *ui.Context, root ui.Element, notch floa
 			phase = 0
 		}
 		return func(p *ui.Painter, r ui.Rect) {
-			paintBottomGradientWave(p, r, notch, topNotch, dark, intensity, pulse, phase, palette, wave)
+			paintBottomGradientWave(p, r, dark, intensity, pulse, phase, palette, wave)
 		}
 	}
 	if a.canvas.restore != nil {
@@ -212,7 +212,7 @@ func (a *island) paintPlaybackRimGlow(c *ui.Context, root ui.Element, notch floa
 	return nil
 }
 
-func paintBottomGradientWave(p *ui.Painter, r ui.Rect, notch float32, topNotch, dark bool, intensity, pulse float32, phase float64, palette [3]ui.Color, wave audiolevel.Bars) {
+func paintBottomGradientWave(p *ui.Painter, r ui.Rect, dark bool, intensity, pulse float32, phase float64, palette [3]ui.Color, wave audiolevel.Bars) {
 	defer measurePerformance().finish("绘制/渐变波")
 	if r.W <= 4 || r.H <= 4 || intensity <= 0.005 {
 		return
@@ -235,62 +235,53 @@ func paintBottomGradientWave(p *ui.Painter, r ui.Rect, notch float32, topNotch, 
 		floorAlpha = (0.12 + 0.07*pulse) * intensity
 	}
 
-	drawWaves := func() {
-		// Layer 1: wide, tall, low-alpha outer mist wave for soft defocused blur.
-		haloPath := buildBottomWavePath(r, smoothed, maxBandH*1.12, maxBandH*0.30, phase*0.75, 2.2, 0.35)
-		p.FillPathGradient(haloPath, ui.LinearGradient{
-			Angle: 0,
-			Oklab: true,
-			Stops: []ui.GradientStop{
-				{Color: c0.Alpha(haloAlpha), At: 0},
-				{Color: c1.Alpha(haloAlpha * 0.55), At: 0.52},
-				{Color: c2.Alpha(0), At: 1},
-			},
-		})
+	// Layer 1: wide, tall, low-alpha outer mist wave for soft defocused blur.
+	haloPath := buildBottomWavePath(r, smoothed, maxBandH*1.12, maxBandH*0.30, phase*0.75, 2.2, 0.35)
+	p.FillPathGradient(haloPath, ui.LinearGradient{
+		Angle: 0,
+		Oklab: true,
+		Stops: []ui.GradientStop{
+			{Color: c0.Alpha(haloAlpha), At: 0},
+			{Color: c1.Alpha(haloAlpha * 0.55), At: 0.52},
+			{Color: c2.Alpha(0), At: 1},
+		},
+	})
 
-		// Layer 2: primary horizontal aurora gradient wave driven by audio spectrum.
-		mainPath := buildBottomWavePath(r, smoothed, maxBandH*0.86, maxBandH*0.20, phase*1.25+0.9, 3.1, 0.28)
-		p.FillPathGradient(mainPath, ui.LinearGradient{
-			Angle: 90,
-			Oklab: true,
-			Stops: []ui.GradientStop{
-				{Color: c0.Alpha(mainAlpha * 0.85), At: 0},
-				{Color: c1.Alpha(mainAlpha), At: 0.48},
-				{Color: c2.Alpha(mainAlpha * 0.90), At: 1},
-			},
-		})
+	// Layer 2: primary horizontal aurora gradient wave driven by audio spectrum.
+	mainPath := buildBottomWavePath(r, smoothed, maxBandH*0.86, maxBandH*0.20, phase*1.25+0.9, 3.1, 0.28)
+	p.FillPathGradient(mainPath, ui.LinearGradient{
+		Angle: 90,
+		Oklab: true,
+		Stops: []ui.GradientStop{
+			{Color: c0.Alpha(mainAlpha * 0.85), At: 0},
+			{Color: c1.Alpha(mainAlpha), At: 0.48},
+			{Color: c2.Alpha(mainAlpha * 0.90), At: 1},
+		},
+	})
 
-		// Layer 3: counter-phase lower wave to add liquid depth and soft edge feathering.
-		innerPath := buildBottomWavePath(r, smoothed, maxBandH*0.58, maxBandH*0.14, -phase*1.05+2.1, 2.6, 0.22)
-		p.FillPathGradient(innerPath, ui.LinearGradient{
-			Angle: 105,
-			Oklab: true,
-			Stops: []ui.GradientStop{
-				{Color: c2.Alpha(innerAlpha * 0.78), At: 0},
-				{Color: c0.Alpha(innerAlpha), At: 0.55},
-				{Color: c1.Alpha(innerAlpha * 0.82), At: 1},
-			},
-		})
+	// Layer 3: counter-phase lower wave to add liquid depth and soft edge feathering.
+	innerPath := buildBottomWavePath(r, smoothed, maxBandH*0.58, maxBandH*0.14, -phase*1.05+2.1, 2.6, 0.22)
+	p.FillPathGradient(innerPath, ui.LinearGradient{
+		Angle: 105,
+		Oklab: true,
+		Stops: []ui.GradientStop{
+			{Color: c2.Alpha(innerAlpha * 0.78), At: 0},
+			{Color: c0.Alpha(innerAlpha), At: 0.55},
+			{Color: c1.Alpha(innerAlpha * 0.82), At: 1},
+		},
+	})
 
-		// Soft bottom floor diffusion so the wave blends smoothly into the lower edge.
-		floorRect := ui.Rect{X: r.X, Y: r.Y + r.H - maxBandH*0.55, W: r.W, H: maxBandH * 0.55}
-		p.FillGradient(floorRect, ui.LinearGradient{
-			Angle: 0,
-			Oklab: true,
-			Stops: []ui.GradientStop{
-				{Color: c1.Alpha(floorAlpha), At: 0},
-				{Color: c0.Alpha(floorAlpha * 0.35), At: 0.55},
-				{Color: ui.Transparent, At: 1},
-			},
-		}, 0)
-	}
-
-	if topNotch {
-		clipPath := notchOutlinePath(r, 0, notch, true)
-		p.ClipPath(clipPath, drawWaves)
-		return
-	}
-	p.Clip(r, islandCornerRadius(r.H), drawWaves)
+	// Soft bottom floor diffusion so the wave blends smoothly into the lower edge.
+	floorRect := ui.Rect{X: r.X, Y: r.Y + r.H - maxBandH*0.55, W: r.W, H: maxBandH * 0.55}
+	p.FillGradient(floorRect, ui.LinearGradient{
+		Angle: 0,
+		Oklab: true,
+		Stops: []ui.GradientStop{
+			{Color: c1.Alpha(floorAlpha), At: 0},
+			{Color: c0.Alpha(floorAlpha * 0.35), At: 0.55},
+			{Color: ui.Transparent, At: 1},
+		},
+	}, 0)
 }
 
 func smoothWaveSamples(wave audiolevel.Bars, count int) []float32 {

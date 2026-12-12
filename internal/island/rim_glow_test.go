@@ -162,7 +162,7 @@ func TestBottomGradientWaveSmoothingAndRender(t *testing.T) {
 	palette := rimGlowPalette(ui.Hex("#38bdf8"), true)
 	img := ui.Render(func(c *ui.Context) {
 		ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
-			paintBottomGradientWave(p, r, 0, false, true, 1, 0.7, 0.8, palette, wave)
+			paintBottomGradientWave(p, r, true, 1, 0.7, 0.8, palette, wave)
 		})
 	}, compactMediaLyricWidth, idleCapsuleHeight, 1)
 

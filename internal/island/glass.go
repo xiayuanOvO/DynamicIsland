@@ -34,8 +34,31 @@ func glassGradientColors(dark, vibrant bool) (start, end ui.Color) {
 	}
 }
 
+// The glass, vinyl glow and playback wave share one outline and paint in that order.
+func setSurfaceDraw(el ui.Element, notch float32, nativeMask bool, layers ...func(*ui.Painter, ui.Rect)) {
+	el.Draw(func(p *ui.Painter, r ui.Rect) {
+		draw := func() {
+			for _, layer := range layers {
+				if layer != nil {
+					layer(p, r)
+				}
+			}
+		}
+		switch {
+		case notch <= 0.001:
+			p.Clip(r, islandCornerRadius(r.H), draw)
+		case nativeMask:
+			// The transition canvas already clips the Metal surface to the notch.
+			// Only bound the tiled grain, avoiding a full-size path mask per frame.
+			p.Clip(r, 0, draw)
+		default:
+			p.ClipPath(notchOutlinePath(r, 0, notch, true), draw)
+		}
+	})
+}
+
 func glassNotchSurface(c *ui.Context, element ui.Element, vibrant bool, notch float32) {
-	element.Draw(glassNotchPainter(c, vibrant, notch))
+	setSurfaceDraw(element, notch, false, glassNotchPainter(c, vibrant, notch))
 }
 
 func glassNotchPainter(c *ui.Context, vibrant bool, notch float32) func(*ui.Painter, ui.Rect) {
@@ -47,33 +70,30 @@ func glassNotchPainter(c *ui.Context, vibrant bool, notch float32) func(*ui.Pain
 	dark := c.Theme().Dark
 	drawFrost := runtime.GOOS != "windows" || !vibrant
 	return func(p *ui.Painter, r ui.Rect) {
-		fillPath := notchOutlinePath(r, 0, notch, true)
-		p.FillPathGradient(fillPath, ui.LinearGradient{
+		p.FillGradient(r, ui.LinearGradient{
 			Angle: 160,
 			Stops: []ui.GradientStop{
 				{Color: start, At: 0},
 				{Color: end, At: 1},
 			},
-		})
+		}, 0)
 		if drawFrost {
 			light := white.Alpha(0.22)
 			if dark {
 				light = white.Alpha(0.05)
 			}
-			p.ClipPath(fillPath, func() {
-				p.FillRadialGradient(r, ui.RadialGradient{
-					Center: ui.Point{X: 0.16, Y: 0.0}, Radius: r.W * 0.92,
-					Stops: []ui.GradientStop{
-						{Color: light, At: 0},
-						{Color: ui.Transparent, At: 1},
-					},
-				}, 0)
-				for y := r.Y; y < r.Y+r.H; y += 128 {
-					for x := r.X; x < r.X+r.W; x += 128 {
-						p.Image(grain, ui.Rect{X: x, Y: y, W: 128, H: 128}, ui.Contain)
-					}
+			p.FillRadialGradient(r, ui.RadialGradient{
+				Center: ui.Point{X: 0.16, Y: 0.0}, Radius: r.W * 0.92,
+				Stops: []ui.GradientStop{
+					{Color: light, At: 0},
+					{Color: ui.Transparent, At: 1},
+				},
+			}, 0)
+			for y := r.Y; y < r.Y+r.H; y += 128 {
+				for x := r.X; x < r.X+r.W; x += 128 {
+					p.Image(grain, ui.Rect{X: x, Y: y, W: 128, H: 128}, ui.Contain)
 				}
-			})
+			}
 		}
 		borderPath := notchOutlinePath(r, 0.5, notch, false)
 		topBorder := edge
@@ -81,23 +101,21 @@ func glassNotchPainter(c *ui.Context, vibrant bool, notch float32) func(*ui.Pain
 			u := (notch - notchFlattenPhase) / (1 - notchFlattenPhase)
 			topBorder = edge.Alpha(1 - u)
 		}
-		p.ClipPath(fillPath, func() {
-			p.StrokePathGradient(borderPath, 1, ui.LinearGradient{
-				Angle: 180,
-				Stops: []ui.GradientStop{
-					{Color: topBorder, At: 0},
-					{Color: edge, At: 0.28},
-					{Color: middle, At: 0.62},
-					{Color: bottom, At: 1},
-				},
-			})
+		p.StrokePathGradient(borderPath, 1, ui.LinearGradient{
+			Angle: 180,
+			Stops: []ui.GradientStop{
+				{Color: topBorder, At: 0},
+				{Color: edge, At: 0.28},
+				{Color: middle, At: 0.62},
+				{Color: bottom, At: 1},
+			},
 		})
 	}
 }
 
 func glassSurface(c *ui.Context, element ui.Element, vibrant, movingGlass bool) {
 	if draw := configureGlassSurface(c, element, vibrant, movingGlass); draw != nil {
-		element.Draw(draw)
+		setSurfaceDraw(element, 0, false, draw)
 	}
 }
 
@@ -119,7 +137,7 @@ func configureGlassSurface(c *ui.Context, element ui.Element, vibrant, movingGla
 	var draw func(*ui.Painter, ui.Rect)
 	if runtime.GOOS != "windows" || !vibrant {
 		if movingGlass {
-			backdrop.Draw(paintFrost)
+			setSurfaceDraw(backdrop, 0, false, paintFrost)
 		} else {
 			draw = paintFrost
 		}
@@ -154,21 +172,19 @@ func paintFrost(p *ui.Painter, r ui.Rect) {
 	if p.Theme().Dark {
 		light = white.Alpha(0.03)
 	}
-	p.Clip(r, radius, func() {
-		p.FillRadialGradient(r, ui.RadialGradient{
-			Center: ui.Point{X: 0.12, Y: 0.02}, Radius: r.W * 0.9,
-			Stops: []ui.GradientStop{
-				{Color: light, At: 0},
-				{Color: ui.Transparent, At: 1},
-			},
-		}, radius)
-		// A small stationary texture avoids a perfectly flat digital surface.
-		for y := r.Y; y < r.Y+r.H; y += 128 {
-			for x := r.X; x < r.X+r.W; x += 128 {
-				p.Image(grain, ui.Rect{X: x, Y: y, W: 128, H: 128}, ui.Contain)
-			}
+	p.FillRadialGradient(r, ui.RadialGradient{
+		Center: ui.Point{X: 0.12, Y: 0.02}, Radius: r.W * 0.9,
+		Stops: []ui.GradientStop{
+			{Color: light, At: 0},
+			{Color: ui.Transparent, At: 1},
+		},
+	}, radius)
+	// A small stationary texture avoids a perfectly flat digital surface.
+	for y := r.Y; y < r.Y+r.H; y += 128 {
+		for x := r.X; x < r.X+r.W; x += 128 {
+			p.Image(grain, ui.Rect{X: x, Y: y, W: 128, H: 128}, ui.Contain)
 		}
-	})
+	}
 }
 
 func frostGrain() *ui.Bitmap {

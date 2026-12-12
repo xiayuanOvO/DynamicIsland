@@ -1,12 +1,51 @@
 package island
 
 import (
+	"image"
 	"testing"
 	"time"
 
+	"dynamicisland/internal/audiolevel"
 	"dynamicisland/internal/nowplaying"
 	"github.com/egoist/mygo/ui"
 )
+
+func TestNotchTransitionSharesSurfaceMask(t *testing.T) {
+	const left, w, h, notch = 44, 368, 136, 1
+	render := func(nativeMask bool) *image.RGBA {
+		return ui.Render(func(c *ui.Context) {
+			c.SetTheme(islandThemes[themeDark])
+			c.Root().Background(ui.Transparent)
+			panel := ui.Box(c).Absolute().Left(left).Top(0).Size(w, h)
+			aura := func(p *ui.Painter, r ui.Rect) {
+				paintVinylAura(p, r, ui.Hex("#ff0000").Alpha(0.5))
+			}
+			wave := func(p *ui.Painter, r ui.Rect) {
+				blue := ui.Hex("#0000ff")
+				paintBottomGradientWave(p, r, true, 1, 1, 0, [3]ui.Color{blue, blue, blue}, audiolevel.Bars{})
+			}
+			setSurfaceDraw(panel, notch, nativeMask, glassNotchPainter(c, true, notch), aura, wave)
+		}, w+2*left, h+20, 1)
+	}
+
+	// Inspect the submitted surface before macOS applies its shape layer.
+	// A second path mask would cut out the ear and lower corner here.
+	native, fallback := render(true), render(false)
+	for _, pt := range []image.Point{{left + 2, 6}, {left + 12, h - 2}} {
+		if native.RGBAAt(pt.X, pt.Y).A == 0 || fallback.RGBAAt(pt.X, pt.Y).A != 0 {
+			t.Errorf("unexpected notch coverage at %v with and without the native mask", pt)
+		}
+	}
+	for _, img := range []*image.RGBA{native, fallback} {
+		if img.RGBAAt(left+w+1, h/2).A != 0 || img.RGBAAt(left+w/2, h+1).A != 0 {
+			t.Error("glass texture escaped the animated bounds")
+		}
+		glow, wave := img.RGBAAt(left+52, h/3), img.RGBAAt(left+w/2, h-3)
+		if int(glow.R)-int(glow.B) < 32 || int(wave.B)-int(wave.R) < 32 {
+			t.Errorf("missing vinyl glow or playback wave: %v, %v", glow, wave)
+		}
+	}
+}
 
 func TestTransitionGlassCoversCanvasBeyondCapsule(t *testing.T) {
 	img := ui.Render(func(c *ui.Context) {
