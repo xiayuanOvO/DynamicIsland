@@ -87,8 +87,13 @@ func (p *fullscreenPlayer) vinylLayout(c *ui.Context, a *island, w, h float32) u
 		// Keep the type horizontal. Only the line starts follow the edge of the record.
 		pitch := size * 1.48
 		gap := size * 0.57
+		rowHeight := size * 4
 		if a.settings.ShowLyricTranslation && l.lines.HasTranslation() {
-			gap += size * 0.5
+			// The translation stops shrinking on small screens. Reserve its
+			// full line below two lyric lines and center the group as a unit.
+			translationSize := playerTranslationSize(size)
+			rowHeight = max(rowHeight, size*3+translationSize*1.5)
+			gap += translationSize * 0.8
 		}
 		offset := float32(0)
 		if motion && l.index > 0 {
@@ -109,7 +114,7 @@ func (p *fullscreenPlayer) vinylLayout(c *ui.Context, a *island, w, h float32) u
 			}
 			x := cx + radial - size*0.135*slot*slot
 			y := cy + pitch*slot + gap*clamp32(slot, -1, 1)
-			box := ui.Column(c.Key(l.index+i)).Absolute().Left(x).Top(y-size*2).Size(width, size*4).Justify(ui.Center).Gap(size * 0.10)
+			box := ui.Column(c.Key(l.index+i)).Absolute().Left(x).Top(y-rowHeight/2).Size(width, rowHeight).Justify(ui.Center).Gap(size * 0.10)
 			// Scale around the left edge during the handoff without remeasuring each frame.
 			emphasis := max(0, 1-distance)
 			const neighborScale = 0.72

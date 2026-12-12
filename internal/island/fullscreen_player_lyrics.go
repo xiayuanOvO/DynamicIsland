@@ -75,12 +75,16 @@ func (a *island) playerTranslation(c *ui.Context, translation string, width, siz
 	a.playerTranslationText(c, translation, width, size, align, color).TextShadow(0, 1, 4, ink.Alpha(0.22))
 }
 
+func playerTranslationSize(size float32) float32 {
+	return max(14, size*0.62)
+}
+
 func (a *island) playerTranslationText(c *ui.Context, translation string, width, size float32, align ui.Align, color ui.Color) ui.Element {
 	if !a.settings.ShowLyricTranslation || translation == "" {
 		return ui.Element{}
 	}
 	return ui.Text(c.Key("translation"), translation).Width(width).SingleLine().Ellipsis("…").TextAlign(align).
-		FontSize(max(14, size*0.62)).FontWeight(500).TextColor(color.Alpha(0.76))
+		FontSize(playerTranslationSize(size)).FontWeight(500).TextColor(color.Alpha(0.76))
 }
 
 func (p *fullscreenPlayer) currentLyric(c *ui.Context, line lyrics.Line, l playerLyricState, width, size float32, align ui.Align) {
