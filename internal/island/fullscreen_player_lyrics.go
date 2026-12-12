@@ -71,11 +71,15 @@ func (a *island) playerLyricsForDisplay(c *ui.Context, active bool) playerLyricS
 }
 
 func (a *island) playerTranslation(c *ui.Context, translation string, width, size float32, align ui.Align, color ui.Color) {
+	a.playerTranslationText(c, translation, width, size, align, color).TextShadow(0, 1, 4, ink.Alpha(0.22))
+}
+
+func (a *island) playerTranslationText(c *ui.Context, translation string, width, size float32, align ui.Align, color ui.Color) ui.Element {
 	if !a.settings.ShowLyricTranslation || translation == "" {
-		return
+		return ui.Element{}
 	}
-	ui.Text(c.Key("translation"), translation).Width(width).SingleLine().Ellipsis("…").TextAlign(align).
-		FontSize(max(14, size*0.62)).FontWeight(500).TextColor(color.Alpha(0.76)).TextShadow(0, 1, 4, ink.Alpha(0.22))
+	return ui.Text(c.Key("translation"), translation).Width(width).SingleLine().Ellipsis("…").TextAlign(align).
+		FontSize(max(14, size*0.62)).FontWeight(500).TextColor(color.Alpha(0.76))
 }
 
 func (p *fullscreenPlayer) currentLyric(c *ui.Context, line lyrics.Line, l playerLyricState, width, size float32, align ui.Align) {
@@ -299,12 +303,17 @@ func (p *fullscreenPlayer) scrollingLyrics(c *ui.Context, a *island, l playerLyr
 				content := ui.Column(c.Key("line")).Width(box.W).Height(pitch).Center()
 				p.scaleLyricRow(c, content, scale, origin, emphasis > 0 && emphasis < 1)
 				content.Children(func() {
+					translation := l.lines.TranslationAt(i)
 					if i == l.index {
 						p.currentLyric(c, line, l, box.W, size, align)
-					} else {
-						ui.Text(c, line.Text).Width(box.W).MaxLines(2).Ellipsis("…").TextAlign(align).FontSize(size).FontWeight(600).TextColor(white).TextShadow(0, 1, 4, ink.Alpha(0.22))
+						a.playerTranslation(c, translation, box.W, size, align, white)
+						return
 					}
-					a.playerTranslation(c, l.lines.TranslationAt(i), box.W, size, align, white)
+					// Keep contrast on bright covers without blurring every new glyph
+					// on the CPU when a row scrolls into view or changes scale.
+					content.TextShadow(0, 1, 0, ink.Alpha(0.16))
+					ui.Text(c, line.Text).Width(box.W).MaxLines(2).Ellipsis("…").TextAlign(align).FontSize(size).FontWeight(600).TextColor(white)
+					a.playerTranslationText(c, translation, box.W, size, align, white)
 				})
 			})
 		}

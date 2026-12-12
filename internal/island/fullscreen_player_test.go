@@ -1392,6 +1392,53 @@ func TestPlayerLyricHandoffKeepsRasterSize(t *testing.T) {
 	}
 }
 
+func TestPlayerScrollingLyricShadows(t *testing.T) {
+	p, a := testPlayer(t)
+	a.media.track.Seek = false
+	a.settings.ShowLyricTranslation = true
+	l := playerLyricState{lines: lyrics.Lines{
+		{Text: "Current", Translation: "Playing"},
+		{Text: "Next", Translation: "Upcoming"},
+	}}
+	// On white only the shadow is visible. On black the white glyphs
+	// give its horizontal bounds without relying on a particular font.
+	bg := white
+	v := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(bg)
+		p.scrollingLyrics(c, a, l, ui.Rect{W: 320, H: 440}, ui.Center, 32, 1)
+	}, 320, 440)
+	const scale = 2
+	v.SetScale(scale)
+	shadows := bytes.Clone(v.Image().Pix)
+	bg = ui.RGB(0, 0, 0)
+	v.Frame()
+	img := v.Image()
+	for i, line := range l.lines {
+		for _, label := range []string{line.Text, line.Translation} {
+			r, ok := v.Find(label)
+			if !ok {
+				t.Fatal("missing", label)
+			}
+			shadowLeft, glyphLeft := img.Rect.Max.X, img.Rect.Max.X
+			for y := int(r.Y * scale); y < int((r.Y+r.H)*scale); y++ {
+				for x := range img.Rect.Max.X {
+					if shadows[img.PixOffset(x, y)] < 253 {
+						shadowLeft = min(shadowLeft, x)
+					}
+					if img.RGBAAt(x, y).R > 64 {
+						glyphLeft = min(glyphLeft, x)
+					}
+				}
+			}
+			// Allow one DIP for antialiasing around the unblurred glyph.
+			blurred := glyphLeft-shadowLeft > scale
+			if shadowLeft == img.Rect.Max.X || glyphLeft == img.Rect.Max.X || blurred != (i == l.index) {
+				t.Errorf("%s: shadow starts at %d, glyph at %d", label, shadowLeft, glyphLeft)
+			}
+		}
+	}
+}
+
 func TestPlayerLyricScrollMotion(t *testing.T) {
 	for _, reduce := range []bool{false, true} {
 		p, a := testPlayer(t)
