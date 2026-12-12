@@ -2167,7 +2167,7 @@ func TestSustainMotionSmoothRelease(t *testing.T) {
 func TestSustainDisplayFrames(t *testing.T) {
 	p, a := testPlayer(t)
 	line := a.lyrics.cache[songForTrack(a.media.track)].lines[0]
-	l := playerLyricState{effect: wordSustain}
+	l := playerLyricState{effect: wordSustain, rate: 1}
 	v := ui.NewTester(func(c *ui.Context) {
 		p.currentLyric(c, line, l, 120, 16, ui.Center)
 	}, 120, 30)
@@ -2186,6 +2186,137 @@ func TestSustainDisplayFrames(t *testing.T) {
 		if v.FramePending() != tc.animate {
 			t.Fatalf("position %v playing=%v: display frame pending=%v", l.pos, l.playing, v.FramePending())
 		}
+	}
+}
+
+func TestSustainRepaintsOnlyTheLyricRow(t *testing.T) {
+	p, a := testPlayer(t)
+	lines := lyrics.Lines{
+		{At: 10, Text: "海风", Words: []lyrics.Word{
+			{Text: "海", Start: 10, End: 10.4},
+			{Text: "风", Start: 11, End: 12.4},
+		}},
+		{At: 13, Text: "潮汐"},
+	}
+	a.lyrics.cache[songForTrack(a.media.track)] = lyricCacheEntry{lines: lines}
+	a.settings.PlayerWordEffect = wordSustain
+	now := time.Now()
+	track := &a.media.track
+	track.Position, track.Sampled, track.Playing, track.Rate = 10, now, true, 2
+	builds, stillPaints := 0, 0
+	v := ui.NewTesterWith(func(c *ui.Context) {
+		builds++
+		c.Root().Background(ink)
+		ui.Box(c).Size(1, 1).Draw(func(*ui.Painter, ui.Rect) { stillPaints++ })
+		l := a.playerLyrics(c)
+		p.currentLyric(c, lines[l.index], l, 120, 24, ui.Center)
+	}, 120, 50, ui.TesterOptions{Now: now})
+	initialBuilds, initialPaints := builds, stillPaints
+	start := bytes.Clone(v.Image().Pix)
+	v.Advance(130 * time.Millisecond)
+	if bytes.Equal(start, v.Image().Pix) || builds != initialBuilds || stillPaints != initialPaints {
+		t.Fatalf("short word: extra builds=%d, static paints=%d", builds-initialBuilds, stillPaints-initialPaints)
+	}
+	v.Advance(150 * time.Millisecond)
+	gap := bytes.Clone(v.Image().Pix)
+	v.Advance(180 * time.Millisecond)
+	if v.FramePending() || !bytes.Equal(gap, v.Image().Pix) {
+		t.Fatal("kept animating between words")
+	}
+	v.Advance(300 * time.Millisecond)
+	if !v.FramePending() || bytes.Equal(gap, v.Image().Pix) || builds != initialBuilds {
+		t.Fatal("long note did not resume on the paint clock at double speed")
+	}
+	v.Advance(580 * time.Millisecond)
+	if v.FramePending() || builds != initialBuilds {
+		t.Fatal("lyric should settle after the glow tail without rebuilding")
+	}
+	v.Advance(200 * time.Millisecond)
+	if !v.HasText("潮汐") {
+		t.Fatal("missed line change after the last word")
+	}
+}
+
+func TestSustainStableGlyphs(t *testing.T) {
+	p, _ := testPlayer(t)
+	line := lyrics.Line{Text: "海风吹过", Words: []lyrics.Word{
+		{Text: "海", Start: 1, End: 1.35},
+		{Text: "风", Start: 1.35, End: 2.8},
+		{Text: "吹过", Start: 2.8, End: 3.1},
+	}}
+	l := playerLyricState{effect: wordSustain}
+	v := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(ui.RGB(0, 0, 0))
+		ui.Box(c).Absolute().Left(7.3).Top(12.4).Children(func() {
+			p.currentLyric(c, line, l, 183, 33.25, ui.Center)
+		})
+	}, 200, 80)
+	// Switching between the static and animated glyphs should leave the
+	// same pixels in place, even when the row is between device pixels.
+	for _, scale := range []float32{1, 1.25, 2} {
+		v.SetScale(scale)
+		for _, at := range []float64{1, 1.35, 2.8, 2.8 + wordRelease, 3.1} {
+			l.pos = at - 1e-6
+			v.Frame()
+			before := bytes.Clone(v.Image().Pix)
+			v.Advance(2 * time.Microsecond)
+			l.pos = at + 1e-6
+			v.Frame()
+			peak := 0
+			for i, b := range v.Image().Pix {
+				d := int(b) - int(before[i])
+				peak = max(peak, d, -d)
+			}
+			if peak > 2 {
+				t.Errorf("scale %v at %v: glyph jumped by %d levels", scale, at, peak)
+			}
+		}
+	}
+}
+
+func TestSustainGlowAndOverlappingWord(t *testing.T) {
+	p, _ := testPlayer(t)
+	line := lyrics.Line{Text: "海风", Words: []lyrics.Word{
+		{Text: "海", Start: 1, End: 2.5},
+		{Text: "风", Start: 2.5, End: 2.8},
+	}}
+	l := playerLyricState{pos: 2.54, effect: wordSustain}
+	v := ui.NewTester(func(c *ui.Context) {
+		c.Root().Background(ui.RGB(0, 0, 0))
+		ui.Box(c).Fill().Center().Children(func() {
+			p.currentLyric(c, line, l, 200, 38, ui.Center)
+		})
+	}, 200, 96)
+	v.SetScale(2)
+	// The next word must still be visible during the previous word's release.
+	img := v.Image()
+	var peak uint8
+	for y := range img.Bounds().Dy() {
+		for x := 220; x < 290; x++ {
+			peak = max(peak, img.RGBAAt(x, y).R)
+		}
+	}
+	if peak < 90 {
+		t.Fatal("next word missing during the halo tail")
+	}
+	l.pos = 1.8
+	v.Frame()
+	img = v.Image()
+	// Check the halo in the clear space to the left of the first glyph.
+	left := int(200 - p.words.rows[0].lineW)
+	peak = 0
+	for y := range img.Bounds().Dy() {
+		for x := left - 28; x < left-10; x++ {
+			peak = max(peak, img.RGBAAt(x, y).R)
+		}
+	}
+	if peak == 0 {
+		t.Fatal("long note lost its glow")
+	}
+	paused := bytes.Clone(v.Image().Pix)
+	v.Advance(time.Second)
+	if !bytes.Equal(paused, v.Image().Pix) || v.FramePending() {
+		t.Fatal("paused seek advanced the highlight")
 	}
 }
 

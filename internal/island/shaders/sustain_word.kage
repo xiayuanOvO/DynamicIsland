@@ -1,0 +1,25 @@
+package main
+
+var Size, Growth vec2
+var Lift, Progress, Glow, Inset float
+
+// Sample the original glyph even as the note swells. The highlight and
+// the halo follow the same transform, with no change of font size.
+func Fragment(dst vec4, pos vec2) vec4 {
+    origin := vec2(0, Size.y*0.5)
+    q := origin + (pos-vec2(Inset)-origin+vec2(0,Lift))/(vec2(1)+Growth)
+    uv := (q+vec2(Inset))*pixelScale()
+    glyph := image0Sample(uv)
+    base := glyph
+    if Progress < 1 {
+        feather := min(0.88, Size.y*0.50/Size.x)
+        edge := Progress*(1.0+feather)
+        fill := clamp((edge-clamp(q.x/(Size.x+1.0),0.0,1.0))/feather,0.0,1.0)
+        base = glyph*mix(0.43+0.26*Glow,1.0,fill)
+    }
+    if Glow > 0 {
+        halo := image0Sample(uv+vec2(0,image0Size().y*0.5))
+        base += halo*(0.54*Glow*(1.0-base.a))
+    }
+    return base
+}
