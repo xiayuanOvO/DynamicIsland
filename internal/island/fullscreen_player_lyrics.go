@@ -2,6 +2,7 @@ package island
 
 import (
 	"math"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -148,7 +149,12 @@ func (p *fullscreenPlayer) timedLyric(c *ui.Context, line lyrics.Line, l playerL
 				row.text = row.text[:bytes]
 			}
 			if l.effect == wordDefault {
-				shadows := wordShadows{gpuGlow: p.scene.accelerated, groupedTail: max(0, len(row.spans)-nativeSpans)}
+				// On Windows, blurring a DirectWrite text layer changes the
+				// halo intensity. Keep the native glyph shadow for the active word.
+				shadows := wordShadows{
+					gpuGlow:     p.scene.accelerated && runtime.GOOS != "windows",
+					groupedTail: max(0, len(row.spans)-nativeSpans),
+				}
 				nativeSpans = max(0, nativeSpans-len(row.spans))
 				renderCachedWordRow(c, strconv.Itoa(i), row, l.pos, float32(i)*rowH, rowH, width, align, color.Alpha(0.54), color, color, shadows)
 			} else {

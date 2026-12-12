@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
@@ -2034,22 +2035,18 @@ func TestPlayerDefaultWordGlow(t *testing.T) {
 		v.Frame()
 		// Only the active word needs an extra blurred layer. It must stay
 		// behind the sharp fill, clipped to the same moving boundary.
-		if tc.blur {
+		layerBlur := tc.blur && runtime.GOOS != "windows"
+		if layerBlur {
 			count++
 		}
 		if len(v.Texts()) != count {
 			t.Fatalf("%q at %.2f got %d text nodes, want %d", tc.text, tc.pos, len(v.Texts()), count)
 		}
-		// The two blur kernels round differently along glyph edges. Use
-		// the same peak and mean limits as grouped shadows across fonts.
-		var sum, peak int
 		for i, got := range v.Image().Pix {
-			diff := int(got) - int(want[i])
-			sum += max(diff, -diff)
-			peak = max(peak, diff, -diff)
-		}
-		if !tc.blur && peak != 0 || peak > 24 || sum > len(want)/2 {
-			t.Fatalf("%q at %.2f: shadow delta peak %d, mean %.3f", tc.text, tc.pos, peak, float64(sum)/float64(len(want)))
+			// The layer and glyph blur kernels round differently.
+			if diff := math.Abs(float64(got) - float64(want[i])); diff > 12 || !layerBlur && diff != 0 {
+				t.Fatalf("%q at %.2f byte %d differs from native shadow by %.0f", tc.text, tc.pos, i, diff)
+			}
 		}
 	}
 }
