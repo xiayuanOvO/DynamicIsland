@@ -8,7 +8,7 @@ import (
 
 const SampleInterval = 32 * time.Millisecond
 
-// Onset is a change in vocal-band energy at the center of an FFT window.
+// Onset is a confirmed rise in pitched foreground energy.
 type Onset struct {
 	At       time.Time
 	Strength float64
@@ -30,15 +30,19 @@ func Start(wake func()) *Capture {
 	go func() {
 		defer close(capture.onsets)
 		var analyzer spectrum
-		var previous Bars
+		var vocals vocalDetector
 		captureSystemLevel(ctx, func(samples *[fftSize]float32, rate int) {
 			center := time.Now().Add(-time.Second * fftSize / (2 * time.Duration(rate)))
 			levels := analyzer.measure(samples, rate)
-			select {
-			case capture.onsets <- Onset{center, onsetStrength(previous, levels)}:
-			default:
+			// Only the capture goroutine sends. Skip separation once the
+			// queue fills while no lyric view is consuming onsets.
+			if len(capture.onsets) < cap(capture.onsets) {
+				if onset := vocals.observe(&analyzer, levels, rate, center); !onset.At.IsZero() {
+					capture.onsets <- onset
+				}
+			} else {
+				vocals.last = time.Time{}
 			}
-			previous = levels
 			capture.publish(levels)
 		})
 		capture.publish(Bars{})
@@ -93,21 +97,3 @@ func (c *Capture) Stop() { c.cancel() }
 
 // Onsets is independent of the display wake-up and smoothing state.
 func (c *Capture) Onsets() <-chan Onset { return c.onsets }
-
-// Positive spectral flux in roughly 300–4000 Hz. Discount bass hits and
-// broadband transients, which often follow the beat rather than the singer.
-func onsetStrength(previous, current Bars) float64 {
-	var bass, mid, high float64
-	for i, level := range current {
-		rise := max(0, float64(level-previous[i]))
-		switch {
-		case i < 16:
-			bass += rise
-		case i < 40:
-			mid += rise
-		default:
-			high += rise
-		}
-	}
-	return max(0, mid/24-0.5*(bass/16+high/12))
-}
