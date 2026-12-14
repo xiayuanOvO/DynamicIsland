@@ -295,6 +295,7 @@ func (a *island) setExpanded(expanded bool) {
 	if !expanded {
 		a.activeStage = ""
 		a.todos.open = false
+		a.todos.reminderGroup = nil
 		a.todos.draft, a.todos.leaving = nil, nil
 		a.clipboard.open, a.clipboard.confirmClear = false, false
 		a.clipboard.pendingPaste = nil

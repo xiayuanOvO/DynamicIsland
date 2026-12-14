@@ -84,7 +84,23 @@ func (a *island) openTodos() {
 	}
 	t.open = true
 	t.revealID = ""
+	t.reminderGroup = nil
 	a.showPanel()
+}
+
+func (a *island) openTodoCapsule() {
+	alert := a.alert
+	a.clearCapsuleAlert()
+	a.openTodos()
+	a.todos.revealID = alert.todo.ID
+	if len(alert.moreTodos) > 0 {
+		group := make(map[string]time.Time, 1+len(alert.moreTodos))
+		group[alert.todo.ID] = alert.todo.Due
+		for _, item := range alert.moreTodos {
+			group[item.ID] = item.Due
+		}
+		a.todos.reminderGroup = group
+	}
 }
 
 func (a *island) openTodoReminder(id string) {
@@ -166,9 +182,40 @@ func (a *island) todoList(c *ui.Context, revealID string) {
 			c.After(time.Minute - c.Now().Sub(c.Now().Truncate(time.Minute)))
 		}
 		items := t.items
+		group := t.reminderGroup
+		inGroup := func(item todoItem) bool {
+			due, ok := group[item.ID]
+			return ok && !item.Done && item.Due.Equal(due)
+		}
 		ui.Scroll(c.Key("todo-list")).FillWidth().Grow(1).MinHeight(0).Children(func() {
+			// Two headings and three full rows fit in the normal list viewport.
+			heading := func(key, label string, color ui.Color) {
+				ui.Text(c.Key(key), label).Height(14).Shrink(0).Padding(0, 2).FontSize(11).TextColor(color)
+			}
+			// Keep the stored order intact for scheduling, completion and undo.
+			grouped := false
+			if group != nil {
+				for _, item := range items {
+					if !inGroup(item) {
+						continue
+					}
+					if !grouped {
+						heading("reminders", "本次提醒", c.Theme().Accent)
+					}
+					a.todoRow(c, item, revealID, grouped)
+					grouped = true
+				}
+			}
+			divider := false
 			for i, item := range items {
+				if grouped && inGroup(item) {
+					continue
+				}
+				if grouped && !divider && !item.Done {
+					heading("other", "其他待办", c.Theme().TextMuted)
+				}
 				if item.Done && (i == 0 || !items[i-1].Done) {
+					divider = false
 					ui.Row(c.Key("completed-header")).FillWidth().Padding(4, 2).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, "已完成").Grow(1).FontSize(11).TextColor(c.Theme().TextMuted)
 						clearBtn := ui.ButtonBase(c.Key("clear-completed")).Padding(2, 6).Radius(5).
@@ -184,55 +231,60 @@ func (a *island) todoList(c *ui.Context, revealID string) {
 						}
 					})
 				}
-				row := ui.Row(c.Key(item.ID)).FillWidth().Height(50).Shrink(0).Padding(0, 8).
-					Gap(8).AlignItems(ui.Center).Radius(10)
-				if row.FocusWithin() {
-					row.Background(c.Theme().Accent.Alpha(0.09))
-				} else if row.Hovered() {
-					row.Background(colorsFor(c.Theme().Dark).cardHover)
-				}
-				if i+1 < len(items) && item.Done == items[i+1].Done {
-					row.DrawOver(func(p *ui.Painter, r ui.Rect) {
-						p.Fill(ui.Rect{X: r.X + 8, Y: r.Y + r.H - 1, W: r.W - 16, H: 1}, colorsFor(p.Theme().Dark).hairline, 0)
-					})
-				}
-				row.Children(func() {
-					a.todoCheckbox(c, item)
-					edit := ui.ButtonBase(c.Key("edit")).Column().Grow(1).MinWidth(0).Height(46).Justify(ui.Center).AlignItems(ui.Stretch).TextAlign(ui.Start).
-						Gap(2).Radius(6).Cursor(ui.CursorPointer).Label("编辑 " + item.Title)
-					edit.Children(func() {
-						color := c.Theme().Text
-						if item.Done {
-							color = c.Theme().TextMuted
-						}
-						ui.Text(c, item.Title).FontSize(13).FontWeight(550).TextColor(color).SingleLine().Ellipsis("…")
-						if !item.Due.IsZero() {
-							dueColor := c.Theme().TextMuted
-							if item.overdue(c.Now()) {
-								dueColor = colorsFor(c.Theme().Dark).problem
-							}
-							ui.Text(c, item.deadlineLabel(c.Now())).SingleLine().Ellipsis("…").FontSize(11).TextColor(dueColor)
-						}
-					})
-					if revealID == item.ID && !item.Done {
-						row.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter})
-						edit.Focus()
-					}
-					if edit.Clicked() {
-						draft := todoDraft{item: item, scheduled: !item.Due.IsZero()}
-						if !draft.scheduled {
-							draft.item.Due = c.Now().Add(time.Hour).Truncate(time.Minute)
-							draft.item.LeadMinutes = 15
-						}
-						t.draft = &draft
-					}
-					if item.canSnooze(c.Now()) {
-						a.todoSnoozeButton(c, item)
-					}
-				})
+				a.todoRow(c, item, revealID, divider)
+				divider = true
 			}
 		})
 	}
+}
+
+func (a *island) todoRow(c *ui.Context, item todoItem, revealID string, divider bool) {
+	row := ui.Row(c.Key(item.ID)).FillWidth().Height(50).Shrink(0).Padding(0, 8).
+		Gap(8).AlignItems(ui.Center).Radius(10)
+	if row.FocusWithin() {
+		row.Background(c.Theme().Accent.Alpha(0.09))
+	} else if row.Hovered() {
+		row.Background(colorsFor(c.Theme().Dark).cardHover)
+	}
+	if divider {
+		row.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			p.Fill(ui.Rect{X: r.X + 8, Y: r.Y, W: r.W - 16, H: 1}, colorsFor(p.Theme().Dark).hairline, 0)
+		})
+	}
+	row.Children(func() {
+		a.todoCheckbox(c, item)
+		edit := ui.ButtonBase(c.Key("edit")).Column().Grow(1).MinWidth(0).Height(46).Justify(ui.Center).AlignItems(ui.Stretch).TextAlign(ui.Start).
+			Gap(2).Radius(6).Cursor(ui.CursorPointer).Label("编辑 " + item.Title)
+		edit.Children(func() {
+			color := c.Theme().Text
+			if item.Done {
+				color = c.Theme().TextMuted
+			}
+			ui.Text(c, item.Title).FontSize(13).FontWeight(550).TextColor(color).SingleLine().Ellipsis("…")
+			if !item.Due.IsZero() {
+				dueColor := c.Theme().TextMuted
+				if item.overdue(c.Now()) {
+					dueColor = colorsFor(c.Theme().Dark).problem
+				}
+				ui.Text(c, item.deadlineLabel(c.Now())).SingleLine().Ellipsis("…").FontSize(11).TextColor(dueColor)
+			}
+		})
+		if revealID == item.ID && !item.Done {
+			row.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter})
+			edit.Focus()
+		}
+		if edit.Clicked() {
+			draft := todoDraft{item: item, scheduled: !item.Due.IsZero()}
+			if !draft.scheduled {
+				draft.item.Due = c.Now().Add(time.Hour).Truncate(time.Minute)
+				draft.item.LeadMinutes = 15
+			}
+			a.todos.draft = &draft
+		}
+		if item.canSnooze(c.Now()) {
+			a.todoSnoozeButton(c, item)
+		}
+	})
 }
 
 func (a *island) todoCheckbox(c *ui.Context, item todoItem) {

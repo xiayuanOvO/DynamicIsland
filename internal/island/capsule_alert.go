@@ -3,6 +3,7 @@ package island
 import (
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"dynamicisland/internal/audioout"
@@ -78,6 +79,7 @@ type capsuleAlert struct {
 	kind       capsuleAlertKind
 	device     battery.Reading
 	todo       todoItem
+	moreTodos  []todoItem
 	timerTitle string
 	timerLabel string
 	volume     audioout.VolumeState
@@ -223,7 +225,7 @@ func (a *island) advanceCapsuleAlert(now time.Time) bool {
 			if !a.alertReady(item, now) {
 				continue
 			}
-			a.alertQueue = append(a.alertQueue[:i], a.alertQueue[i+1:]...)
+			a.alertQueue = slices.Delete(a.alertQueue, i, i+1)
 			item.startedAt = now
 			item.until = now.Add(capsuleAlertDuration)
 			a.alert = item
@@ -233,18 +235,32 @@ func (a *island) advanceCapsuleAlert(now time.Time) bool {
 	return changed
 }
 
-func (a *island) removeQueuedTodoAlert(todoID string) {
-	if todoID == "" || len(a.alertQueue) == 0 {
-		return
+// Return true when removing this occurrence empties the capsule.
+func (alert *capsuleAlert) removeTodo(id string) bool {
+	if alert.kind != capsuleAlertTodo {
+		return false
 	}
-	out := a.alertQueue[:0]
-	for _, item := range a.alertQueue {
-		if item.kind == capsuleAlertTodo && item.todo.ID == todoID {
-			continue
+	if alert.todo.ID != id {
+		alert.moreTodos = slices.DeleteFunc(alert.moreTodos, func(item todoItem) bool { return item.ID == id })
+		return false
+	}
+	if len(alert.moreTodos) == 0 {
+		return true
+	}
+	alert.todo = alert.moreTodos[0]
+	alert.moreTodos = alert.moreTodos[1:]
+	return false
+}
+
+func (a *island) dismissTodoAlert(id string) {
+	if a.alert.removeTodo(id) {
+		a.clearCapsuleAlert()
+	}
+	for i := len(a.alertQueue) - 1; i >= 0; i-- {
+		if a.alertQueue[i].removeTodo(id) {
+			a.alertQueue = slices.Delete(a.alertQueue, i, i+1)
 		}
-		out = append(out, item)
 	}
-	a.alertQueue = out
 }
 
 func (a *island) clearAllCapsuleAlerts() {
@@ -430,6 +446,10 @@ func (a *island) capsuleAlertView(c *ui.Context, opacity, progress float32, exit
 					TextColor(dueColor).Rotate(angle).Label("待办提醒动画")
 				ui.Text(c.Key("todo-alert-title"), item.Title).Grow(1).MinWidth(0).
 					SingleLine().Ellipsis("…").FontSize(12).FontWeight(600).TextColor(c.Theme().Text)
+				if n := len(a.alert.moreTodos); n > 0 {
+					ui.Text(c.Key("todo-alert-more"), fmt.Sprintf("+%d", n)).Shrink(0).
+						SingleLine().FontSize(11.5).FontWeight(650).FontFeatures("tnum").TextColor(c.Theme().TextMuted)
+				}
 				if label := todoAlertDueLabel(item.Due, now); label != "" {
 					ui.Text(c.Key("todo-alert-due"), label).Shrink(0).
 						SingleLine().FontSize(11.5).FontWeight(650).FontFeatures("tnum").TextColor(dueColor)

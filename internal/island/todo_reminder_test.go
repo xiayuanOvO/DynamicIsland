@@ -345,3 +345,131 @@ func TestTodoNotificationKeepsUnfinishedDraft(t *testing.T) {
 		t.Fatal("reminder should be revealed after closing the editor")
 	}
 }
+
+func TestTodoCapsuleGroupsOnlyThisCheckAndRestoresOrder(t *testing.T) {
+	now := time.Date(2026, 12, 14, 9, 0, 0, 0, time.Local)
+	a := newReminderIsland(t,
+		todoItem{ID: "old", Title: "旧提醒", Due: now.Add(-time.Hour), Notified: true},
+		todoItem{ID: "call", Title: "回电", Due: now.Add(-time.Minute), Notified: true, SnoozeUntil: now},
+		todoItem{ID: "later", Title: "寄件", Due: now.Add(time.Minute)},
+		todoItem{ID: "daily", Title: "晨会", Due: now.Add(15 * time.Minute), LeadMinutes: 15, Repeat: todoRepeatDaily},
+		todoItem{ID: "done", Title: "归档", Due: now, Done: true},
+	)
+	var delivered []string
+	deliver := func(_ context.Context, item todoItem, finish func(error)) {
+		delivered = append(delivered, item.ID)
+		finish(nil)
+	}
+	a.checkTodoReminders(now, deliver)
+	a.checkTodoReminders(now, deliver)
+	if !slices.Equal(delivered, []string{"call", "daily"}) || len(a.alertQueue) != 0 {
+		t.Fatalf("expected two notifications and one capsule, got %v, queue=%+v", delivered, a.alertQueue)
+	}
+	before := slices.Clone(a.todos.items)
+	v := ui.NewTesterWith(func(c *ui.Context) {
+		if a.todos.open {
+			a.todoView(c, a.targetFrame())
+		} else {
+			a.header(c, 0)
+		}
+	}, capsuleAlertTodoWidth, idleCapsuleHeight, ui.TesterOptions{Now: now})
+	v.Advance(capsuleAlertEnter)
+	if !v.HasText("回电") || !v.HasText("+1") || !v.HasText("08:59") {
+		t.Fatalf("missing first title, extra count or deadline: %v", v.Texts())
+	}
+	click := func(name string) {
+		t.Helper()
+		if err := v.Click(name); err != nil {
+			t.Fatal(err, v.Texts())
+		}
+	}
+	click("展开灵动岛")
+	v.SetSize(panelWidth-2, todoListHeight)
+	v.Frame()
+	checkOrder := func(labels ...string) {
+		t.Helper()
+		texts := v.Texts()
+		last := -1
+		for _, label := range labels {
+			i := slices.Index(texts, label)
+			if i <= last || slices.Contains(texts[i+1:], label) {
+				t.Fatalf("expected each row once in order %v, got %v", labels, texts)
+			}
+			last = i
+		}
+	}
+	checkOrder("本次提醒", "回电", "晨会", "其他待办", "旧提醒", "寄件", "已完成", "归档")
+	if row, ok := v.Find("编辑 旧提醒"); !ok || row.H != 46 || row.Y+row.H > todoListHeight-detailPadBottom {
+		t.Fatalf("group headings clipped the third row: %+v", row)
+	}
+	if !v.Focused("编辑 回电") || a.alert.kind != capsuleAlertNone || !slices.Equal(a.todos.items, before) {
+		t.Fatal("opening the group should focus the first reminder without changing the stored list")
+	}
+	click("完成状态 晨会")
+	checkOrder("本次提醒", "回电", "其他待办", "旧提醒", "寄件", "晨会")
+	click("撤销")
+	checkOrder("本次提醒", "回电", "晨会", "其他待办", "旧提醒")
+	click("稍后提醒 回电")
+	if err := v.ChooseMenuItem("5 分钟后"); err != nil {
+		t.Fatal(err)
+	}
+	checkOrder("本次提醒", "回电", "09:05 再提醒", "晨会")
+	a.openTodos()
+	v.Frame()
+	checkOrder("旧提醒", "回电", "寄件", "晨会", "已完成", "归档")
+	if v.HasText("本次提醒") || v.HasText("其他待办") {
+		t.Fatal("normal list should not retain temporary groups")
+	}
+}
+
+func TestTodoCapsuleLongTitlePreservesCountAndDate(t *testing.T) {
+	now := time.Date(2026, 12, 14, 23, 55, 0, 0, time.Local)
+	first := todoItem{ID: "first", Title: "整理明天项目评审会的演示材料", Due: now.Add(5 * time.Minute)}
+	a := newReminderIsland(t)
+	a.presentCapsuleAlert(capsuleAlert{kind: capsuleAlertTodo, todo: first, moreTodos: make([]todoItem, 12)}, now)
+	v := ui.NewTesterWith(func(c *ui.Context) { a.header(c, 0) }, capsuleAlertTodoWidth, idleCapsuleHeight, ui.TesterOptions{Now: now})
+	v.Advance(capsuleAlertEnter)
+	var right float32
+	for _, label := range []string{first.Title, "+12", "12-15 00:00"} {
+		box, ok := v.Find(label)
+		if !ok || box.W <= 0 || box.X < right || box.X+box.W > capsuleAlertTodoWidth {
+			t.Fatalf("missing, overlapping or clipped %q: %+v, previous right edge %v", label, box, right)
+		}
+		right = box.X + box.W
+	}
+}
+
+func TestTodoCapsuleUpdatesBatchWhileQueuedAndVisible(t *testing.T) {
+	now := time.Now().Truncate(time.Minute)
+	a := newReminderIsland(t)
+	for i := range maxAlertQueue + 2 {
+		a.todos.items = append(a.todos.items, todoItem{ID: fmt.Sprint(i), Title: fmt.Sprintf("待办 %d", i), Due: now})
+	}
+	a.expanded = true
+	a.checkTodoReminders(now, func(_ context.Context, _ todoItem, finish func(error)) { finish(nil) })
+	a.enqueueCapsuleAlert(capsuleAlert{kind: capsuleAlertTimer}, now)
+	if len(a.alertQueue) != 2 || len(a.alertQueue[0].moreTodos) != len(a.todos.items)-1 {
+		t.Fatalf("large batch should occupy one queue slot: %+v", a.alertQueue)
+	}
+	a.handleNotificationClick("todo-2")
+	if a.todos.revealID != "2" || a.todos.reminderGroup != nil || !a.snoozeTodo("0", now.Add(time.Hour), now) {
+		t.Fatal("system notification should open just its own row and leave other reminders actionable")
+	}
+	a.setExpanded(false)
+	if a.alert.todo.ID != "1" || len(a.alert.moreTodos) != len(a.todos.items)-3 || a.alert.moreTodos[0].ID != "3" {
+		t.Fatalf("wrong reminders after individual actions: %+v", a.alert)
+	}
+	until := a.alert.until
+	for _, item := range a.todos.items[3:] {
+		if !a.changeTodoAt(item, true, now) {
+			t.Fatalf("could not delete %s", item.ID)
+		}
+	}
+	if len(a.alert.moreTodos) != 0 || a.alert.todo.ID != "1" || a.alert.until != until {
+		t.Fatalf("the last reminder should keep its original timeout: %+v", a.alert)
+	}
+	if !a.snoozeTodo("1", now.Add(time.Hour), now) || a.alert.kind != capsuleAlertNone ||
+		len(a.alertQueue) != 1 || a.alertQueue[0].kind != capsuleAlertTimer {
+		t.Fatal("removing the last reminder should leave the timer queued")
+	}
+}

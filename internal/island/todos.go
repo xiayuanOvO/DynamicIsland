@@ -87,17 +87,18 @@ func (item todoItem) canSnooze(now time.Time) bool {
 }
 
 type todoComponent struct {
-	items        []todoItem
-	undo         *todoUndo
-	open         bool
-	revealID     string
-	draft        *todoDraft
-	leaving      *todoDraft
-	loadFailed   bool
-	problem      string
-	delivering   map[string]context.CancelFunc
-	reminderWake refreshTimer
-	rescheduled  map[string]time.Time
+	items         []todoItem
+	undo          *todoUndo
+	open          bool
+	revealID      string
+	reminderGroup map[string]time.Time // ID and deadline of each occurrence opened together
+	draft         *todoDraft
+	leaving       *todoDraft
+	loadFailed    bool
+	problem       string
+	delivering    map[string]context.CancelFunc
+	reminderWake  refreshTimer
+	rescheduled   map[string]time.Time
 }
 
 // Keep only the affected rows. Other reminders can finish during the undo window.
@@ -291,13 +292,6 @@ func (a *island) commitTodoChange(items []todoItem, previousIndex int) bool {
 	return true
 }
 
-func (a *island) dismissTodoAlert(id string) {
-	a.removeQueuedTodoAlert(id)
-	if a.alert.kind == capsuleAlertTodo && a.alert.todo.ID == id {
-		a.clearCapsuleAlert()
-	}
-}
-
 func (a *island) clearCompletedTodos(now time.Time) bool {
 	t := &a.todos
 	// sortTodos keeps all completed rows together at the end.
@@ -342,15 +336,17 @@ func (a *island) undoTodoChange(now time.Time) bool {
 // Delivery finishes on the UI thread, where edits and the delivery record are serialized.
 func (a *island) checkTodoReminders(now time.Time, deliver func(context.Context, todoItem, func(error))) {
 	t := &a.todos
-	var firstDue *todoItem
+	// Keep one capsule per check, in deadline order, even on resume.
+	var alert capsuleAlert
 	for _, item := range t.items {
 		at := item.reminderAt()
 		if at.IsZero() || now.Before(at) || t.delivering[item.ID] != nil {
 			continue
 		}
-		if firstDue == nil {
-			copyItem := item
-			firstDue = &copyItem
+		if alert.kind == capsuleAlertNone {
+			alert = capsuleAlert{kind: capsuleAlertTodo, todo: item}
+		} else {
+			alert.moreTodos = append(alert.moreTodos, item)
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		t.delivering[item.ID] = cancel
@@ -388,8 +384,8 @@ func (a *island) checkTodoReminders(now time.Time, deliver func(context.Context,
 			}
 		})
 	}
-	if firstDue != nil {
-		a.enqueueCapsuleAlert(capsuleAlert{kind: capsuleAlertTodo, todo: *firstDue}, now)
+	if alert.kind == capsuleAlertTodo {
+		a.enqueueCapsuleAlert(alert, now)
 		if a.win != nil && t.open {
 			a.win.Invalidate()
 		}
