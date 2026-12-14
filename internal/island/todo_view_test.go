@@ -183,7 +183,7 @@ func TestTodoRepeatDebounceClearCompletedOverdueAndQuickAdd(t *testing.T) {
 
 	// 4. Repeating todo checkbox shows next-due toast and debounces rapid clicks within 400ms.
 	listView := ui.NewTester(func(c *ui.Context) {
-		a.todoList(c)
+		a.todoList(c, "")
 	}, panelWidth, todoListHeight)
 	if _, hasClear := listView.Find("清空已完成"); hasClear {
 		t.Fatal("clear completed button should not appear when no completed items exist")

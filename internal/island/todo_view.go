@@ -51,18 +51,11 @@ func formatTodoNextDue(due, now time.Time) string {
 }
 
 func (item todoItem) deadlineLabel(now time.Time) string {
-	due := item.Due.Local()
-	format := "01-02 15:04"
-	if due.Year() != now.Year() {
-		format = "2006-01-02 15:04"
-	} else if due.YearDay() == now.YearDay() {
-		format = "今天 15:04"
-	}
-	text := due.Format(format)
+	text := formatTodoNextDue(item.Due, now)
 	if idx := slices.Index(todoRepeatValues, item.Repeat); idx > 0 {
 		text += " · " + todoRepeatLabels[idx]
 	}
-	if !item.Done && due.Before(now) {
+	if item.overdue(now) {
 		text = "已逾期 · " + text
 	}
 	return text
@@ -90,7 +83,14 @@ func (a *island) openTodos() {
 		a.loadTodos()
 	}
 	t.open = true
+	t.revealID = ""
 	a.showPanel()
+}
+
+func (a *island) openTodoReminder(id string) {
+	a.dismissTodoAlert(id)
+	a.openTodos()
+	a.todos.revealID = id
 }
 
 func (a *island) openNewTodo(now time.Time) {
@@ -121,9 +121,15 @@ func (a *island) todoView(c *ui.Context, frame islandFrame) {
 	ui.Themed(c.Key("todos"), panelTheme(c)).Fill().MinHeight(0).Padding(detailPadTop, detailPadX, detailPadBottom).Background(ui.Transparent).Children(func() {
 		ui.Box(c.Key("todo-pages")).Fill().MinHeight(0).Children(func() {
 			if editor < 1 {
+				// Focus is discarded while the opening panel ignores input.
+				// Wait for the list to be visible, including on return from a draft.
+				revealID := ""
+				if t.draft == nil && frame.todo >= panelCardDetailEnd && frame.content >= panelCardDetailEnd && editor <= 1-panelCardDetailEnd {
+					revealID, t.revealID = t.revealID, ""
+				}
 				ui.Column(c.Key("todo-list-page")).Absolute().Top(0).Left(0).Right(0).Bottom(footer).
 					Gap(detailHeaderBodyGap).Opacity(1-editor).Translate(0, -6*editor).
-					IgnoreInput(t.draft != nil).Children(func() { a.todoList(c) })
+					IgnoreInput(t.draft != nil).Children(func() { a.todoList(c, revealID) })
 			}
 			if draft != nil && editor > 0 {
 				ui.Column(c.Key("todo-editor-page")).Absolute().Top(0).Left(0).Right(0).Bottom(footer).
@@ -138,7 +144,7 @@ func (a *island) todoView(c *ui.Context, frame islandFrame) {
 	})
 }
 
-func (a *island) todoList(c *ui.Context) {
+func (a *island) todoList(c *ui.Context, revealID string) {
 	t := &a.todos
 	detailHeaderRow(c, "todo-header", func() {
 		detailBackButton(c, func() {
@@ -158,9 +164,10 @@ func (a *island) todoList(c *ui.Context) {
 		if next := t.next(); next != nil && !next.Due.IsZero() {
 			c.After(time.Minute - c.Now().Sub(c.Now().Truncate(time.Minute)))
 		}
+		items := t.items
 		ui.Scroll(c.Key("todo-list")).FillWidth().Grow(1).MinHeight(0).Children(func() {
-			for i, item := range t.items {
-				if item.Done && (i == 0 || !t.items[i-1].Done) {
+			for i, item := range items {
+				if item.Done && (i == 0 || !items[i-1].Done) {
 					ui.Row(c.Key("completed-header")).FillWidth().Padding(4, 2).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, "已完成").Grow(1).FontSize(11).TextColor(c.Theme().TextMuted)
 						clearBtn := ui.ButtonBase(c.Key("clear-completed")).Padding(2, 6).Radius(5).
@@ -178,10 +185,12 @@ func (a *island) todoList(c *ui.Context) {
 				}
 				row := ui.Row(c.Key(item.ID)).FillWidth().Height(50).Shrink(0).Padding(0, 8).
 					Gap(8).AlignItems(ui.Center).Radius(10)
-				if row.Hovered() {
+				if row.FocusWithin() {
+					row.Background(c.Theme().Accent.Alpha(0.09))
+				} else if row.Hovered() {
 					row.Background(colorsFor(c.Theme().Dark).cardHover)
 				}
-				if i+1 < len(t.items) && item.Done == t.items[i+1].Done {
+				if i+1 < len(items) && item.Done == items[i+1].Done {
 					row.DrawOver(func(p *ui.Painter, r ui.Rect) {
 						p.Fill(ui.Rect{X: r.X + 8, Y: r.Y + r.H - 1, W: r.W - 16, H: 1}, colorsFor(p.Theme().Dark).hairline, 0)
 					})
@@ -208,9 +217,13 @@ func (a *island) todoList(c *ui.Context) {
 							if item.overdue(c.Now()) {
 								dueColor = colorsFor(c.Theme().Dark).problem
 							}
-							ui.Text(c, item.deadlineLabel(c.Now())).SingleLine().FontSize(11).TextColor(dueColor)
+							ui.Text(c, item.deadlineLabel(c.Now())).SingleLine().Ellipsis("…").FontSize(11).TextColor(dueColor)
 						}
 					})
+					if revealID == item.ID && !item.Done {
+						row.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter})
+						edit.Focus()
+					}
 					if edit.Clicked() {
 						draft := todoDraft{item: item, scheduled: !item.Due.IsZero()}
 						if !draft.scheduled {
@@ -219,10 +232,68 @@ func (a *island) todoList(c *ui.Context) {
 						}
 						t.draft = &draft
 					}
+					if item.canSnooze(c.Now()) {
+						a.todoSnoozeButton(c, item)
+					}
 				})
 			}
 		})
 	}
+}
+
+func (a *island) todoSnoozeButton(c *ui.Context, item todoItem) {
+	now := c.Now()
+	label := "稍后提醒"
+	color := c.Theme().TextMuted
+	if item.SnoozeUntil.After(now) {
+		label = strings.TrimPrefix(formatTodoNextDue(item.SnoozeUntil, now), "今天 ") + " 再提醒"
+		color = c.Theme().Accent
+	}
+	button := ui.ButtonBase(c.Key("snooze")).Height(30).Shrink(0).Padding(0, 8).Radius(8).
+		Gap(5).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label + " " + item.Title)
+	if button.Hovered() {
+		button.Background(c.Theme().SurfaceHover)
+		color = c.Theme().Text
+	}
+	button.Children(func() {
+		ui.Icon(c, bellIcon).Size(14, 14).TextColor(color)
+		ui.Text(c, label).SingleLine().FontSize(11.5).FontFeatures("tnum").TextColor(color)
+	})
+	button.PopoverMenuButton(func(menu *ui.Menu) {
+		// The list shows minutes. Prefer the exact deadline over an
+		// equivalent relative choice and omit the current reminder.
+		current := item.SnoozeUntil.Truncate(time.Minute)
+		deadline := item.Due.Truncate(time.Minute)
+		choose := func(text string, until time.Time) {
+			if menu.Item(text).ID(text).Chosen() && a.snoozeTodo(item.ID, until, now) {
+				if until.IsZero() {
+					c.Announce("已取消稍后提醒")
+				} else {
+					c.Announce(formatTodoNextDue(until, now) + " 再提醒")
+				}
+			}
+		}
+		preset := func(label string, delay time.Duration) {
+			until := now.Add(delay)
+			minute := until.Truncate(time.Minute)
+			if !minute.Equal(current) && !minute.Equal(deadline) {
+				choose(label, until)
+			}
+		}
+		preset("5 分钟后", 5*time.Minute)
+		preset("15 分钟后", 15*time.Minute)
+		preset("1 小时后", time.Hour)
+		if item.Due.After(now) && !deadline.Equal(current) {
+			choose("截止时", item.Due)
+		}
+		if item.SnoozeUntil.After(now) {
+			menu.Separator()
+			choose("取消稍后提醒", time.Time{})
+		}
+	}, ui.PopoverMenuButtonOptions{
+		At: ui.AnchorTopStart, Self: ui.AnchorTopEnd,
+		Item: func(row ui.Element) { row.Padding(5, 10) },
+	})
 }
 
 func (a *island) todoEditor(c *ui.Context, d *todoDraft, schedule float32) {

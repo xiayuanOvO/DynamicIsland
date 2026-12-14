@@ -191,8 +191,7 @@ func (a *island) header(c *ui.Context, open float32) bool {
 		}
 		if header.Clicked() && (press == nil || (press.released && !press.moved)) {
 			if alertActive && a.alert.kind == capsuleAlertTodo {
-				a.clearCapsuleAlert()
-				a.openTodos()
+				a.openTodoReminder(a.alert.todo.ID)
 			} else if alertActive && a.alert.kind == capsuleAlertTimer {
 				a.clearCapsuleAlert()
 				a.openTimer()

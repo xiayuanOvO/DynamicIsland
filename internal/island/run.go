@@ -75,8 +75,8 @@ func Run(appIcon []byte) {
 }
 
 func (a *island) handleNotificationClick(id string) {
-	if strings.HasPrefix(id, "todo-") {
-		a.openTodos()
+	if todoID, ok := strings.CutPrefix(id, todoNotificationPrefix); ok {
+		a.openTodoReminder(todoID)
 	} else if strings.HasPrefix(id, "screenrec-") {
 		a.revealLastRecording()
 	} else if strings.HasPrefix(id, "timer-") {

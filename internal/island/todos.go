@@ -15,12 +15,13 @@ import (
 )
 
 const (
-	noTodoReminder     = -1
-	todoRepeatNone     = ""
-	todoRepeatDaily    = "daily"
-	todoRepeatWeekdays = "weekdays"
-	todoRepeatWeekly   = "weekly"
-	todoRepeatDebounce = 400 * time.Millisecond
+	noTodoReminder         = -1
+	todoRepeatNone         = ""
+	todoRepeatDaily        = "daily"
+	todoRepeatWeekdays     = "weekdays"
+	todoRepeatWeekly       = "weekly"
+	todoRepeatDebounce     = 400 * time.Millisecond
+	todoNotificationPrefix = "todo-"
 )
 
 var (
@@ -36,6 +37,7 @@ type todoItem struct {
 	Repeat      string    `json:"repeat,omitempty"`
 	Done        bool      `json:"done,omitempty"`
 	Notified    bool      `json:"notified,omitempty"`
+	SnoozeUntil time.Time `json:"snoozeUntil,omitzero"`
 }
 
 func nextTodoDue(due time.Time, repeat string, now time.Time) time.Time {
@@ -63,20 +65,37 @@ func nextTodoDue(due time.Time, repeat string, now time.Time) time.Time {
 	return next
 }
 
-func (item todoItem) reminderDue(now time.Time) bool {
-	return !item.Done && !item.Notified && !item.Due.IsZero() && item.LeadMinutes != noTodoReminder &&
-		!now.Before(item.Due.Add(-time.Duration(item.LeadMinutes)*time.Minute))
+func (item todoItem) hasReminder() bool {
+	return !item.Done && !item.Due.IsZero() && item.LeadMinutes != noTodoReminder
+}
+
+func (item todoItem) reminderAt() time.Time {
+	if !item.hasReminder() {
+		return time.Time{}
+	}
+	// Notified accounts for the original reminder. A snooze is a separate,
+	// one-shot reminder for this occurrence, even after its deadline.
+	if !item.SnoozeUntil.IsZero() || item.Notified {
+		return item.SnoozeUntil
+	}
+	return item.Due.Add(-time.Duration(item.LeadMinutes) * time.Minute)
+}
+
+func (item todoItem) canSnooze(now time.Time) bool {
+	return item.hasReminder() && (item.Notified || !now.Before(item.reminderAt()))
 }
 
 type todoComponent struct {
-	items       []todoItem
-	open        bool
-	draft       *todoDraft
-	leaving     *todoDraft
-	loadFailed  bool
-	problem     string
-	delivering  map[string]context.CancelFunc
-	rescheduled map[string]time.Time
+	items        []todoItem
+	open         bool
+	revealID     string
+	draft        *todoDraft
+	leaving      *todoDraft
+	loadFailed   bool
+	problem      string
+	delivering   map[string]context.CancelFunc
+	reminderWake refreshTimer
+	rescheduled  map[string]time.Time
 }
 
 func (t *todoComponent) next() *todoItem {
@@ -139,9 +158,9 @@ func (a *island) loadTodos() {
 	}
 	sortTodos(items)
 	a.todos.items, a.todos.problem = items, ""
+	a.scheduleTodoReminders()
 }
 
-// Commit the list before updating the panel or canceling a pending reminder.
 func (a *island) changeTodo(item todoItem, remove bool) bool {
 	ok, _ := a.changeTodoAt(item, remove, time.Now())
 	return ok
@@ -155,11 +174,17 @@ func (a *island) changeTodoAt(item todoItem, remove bool, now time.Time) (bool, 
 	var rescheduledDue time.Time
 	switch {
 	case remove:
+		if index < 0 {
+			return false, time.Time{}
+		}
 		items = slices.Delete(items, index, index+1)
 	case index < 0:
 		items = append(items, item)
 	default:
 		previous := items[index]
+		// The editor may have opened before a notification was delivered.
+		// Only carry live reminder state across edits to the same schedule.
+		item.SnoozeUntil = time.Time{}
 		if item.Done && !previous.Done && item.Repeat != todoRepeatNone && !item.Due.IsZero() {
 			if last, ok := t.rescheduled[item.ID]; ok && now.Sub(last) < todoRepeatDebounce {
 				return false, time.Time{}
@@ -168,38 +193,81 @@ func (a *island) changeTodoAt(item todoItem, remove bool, now time.Time) (bool, 
 			item.Done = false
 			item.Notified = false
 			rescheduledDue = item.Due
+		} else if previous.Due.Equal(item.Due) && previous.LeadMinutes == item.LeadMinutes {
+			item.Notified = previous.Notified
+			if item.hasReminder() {
+				item.SnoozeUntil = previous.SnoozeUntil
+			}
 		} else {
-			item.Notified = previous.Notified && previous.Due.Equal(item.Due) && previous.LeadMinutes == item.LeadMinutes
+			item.Notified = false
 		}
 		items[index] = item
 	}
 	sortTodos(items)
-	if err := saveJSON(a.todosPath(), items); err != nil {
-		log.Printf("save todos: %v", err)
-		t.problem = "待办保存失败"
+	if !a.commitTodoChange(items, index) {
 		return false, time.Time{}
 	}
-	t.items, t.problem = items, ""
 	if !rescheduledDue.IsZero() {
 		if t.rescheduled == nil {
 			t.rescheduled = make(map[string]time.Time)
 		}
 		t.rescheduled[item.ID] = now
 	}
-	if cancel := t.delivering[item.ID]; cancel != nil {
-		cancel()
-		delete(t.delivering, item.ID)
+	return true, rescheduledDue
+}
+
+func (a *island) snoozeTodo(id string, until, now time.Time) bool {
+	items := a.todos.items
+	index := slices.IndexFunc(items, func(item todoItem) bool { return item.ID == id })
+	if index < 0 || !items[index].canSnooze(now) {
+		return false
 	}
-	if remove || item.Done || !rescheduledDue.IsZero() {
-		a.removeQueuedTodoAlert(item.ID)
-		if a.alert.kind == capsuleAlertTodo && a.alert.todo.ID == item.ID {
-			a.clearCapsuleAlert()
+	if until.IsZero() {
+		if items[index].SnoozeUntil.IsZero() {
+			return false
+		}
+	} else if !until.After(now) {
+		return false
+	}
+	items = slices.Clone(items)
+	items[index].Notified = true
+	items[index].SnoozeUntil = until.Round(0)
+	return a.commitTodoChange(items, index)
+}
+
+// Commit the list before updating the panel or canceling a pending reminder.
+func (a *island) commitTodoChange(items []todoItem, previousIndex int) bool {
+	t := &a.todos
+	if err := saveJSON(a.todosPath(), items); err != nil {
+		log.Printf("save todos: %v", err)
+		t.problem = "待办保存失败"
+		return false
+	}
+	if previousIndex >= 0 {
+		old := t.items[previousIndex]
+		cancel := t.delivering[old.ID]
+		if cancel != nil {
+			cancel()
+			delete(t.delivering, old.ID)
+		}
+		a.dismissTodoAlert(old.ID)
+		if a.win != nil && (old.Notified || cancel != nil) {
+			mygo.NewNotification(mygo.NotificationOptions{ID: todoNotificationPrefix + old.ID}).Close()
 		}
 	}
+	t.items, t.problem = items, ""
+	a.scheduleTodoReminders()
 	if a.win != nil {
 		a.win.Invalidate()
 	}
-	return true, rescheduledDue
+	return true
+}
+
+func (a *island) dismissTodoAlert(id string) {
+	a.removeQueuedTodoAlert(id)
+	if a.alert.kind == capsuleAlertTodo && a.alert.todo.ID == id {
+		a.clearCapsuleAlert()
+	}
 }
 
 func (a *island) clearCompletedTodos() bool {
@@ -230,7 +298,8 @@ func (a *island) checkTodoReminders(now time.Time, deliver func(context.Context,
 	t := &a.todos
 	var firstDue *todoItem
 	for _, item := range t.items {
-		if !item.reminderDue(now) || t.delivering[item.ID] != nil {
+		at := item.reminderAt()
+		if at.IsZero() || now.Before(at) || t.delivering[item.ID] != nil {
 			continue
 		}
 		if firstDue == nil {
@@ -259,6 +328,7 @@ func (a *island) checkTodoReminders(now time.Time, deliver func(context.Context,
 				for i := range t.items {
 					if t.items[i].ID == item.ID {
 						t.items[i].Notified = true
+						t.items[i].SnoozeUntil = time.Time{}
 						break
 					}
 				}
@@ -274,42 +344,59 @@ func (a *island) checkTodoReminders(now time.Time, deliver func(context.Context,
 	}
 	if firstDue != nil {
 		a.enqueueCapsuleAlert(capsuleAlert{kind: capsuleAlertTodo, todo: *firstDue}, now)
+		if a.win != nil && t.open {
+			a.win.Invalidate()
+		}
 	}
+}
+
+func (t *todoComponent) nextReminderAt() time.Time {
+	var next time.Time
+	for _, item := range t.items {
+		at := item.reminderAt()
+		if !at.IsZero() && t.delivering[item.ID] == nil && (next.IsZero() || at.Before(next)) {
+			next = at
+		}
+	}
+	return next
+}
+
+func (a *island) scheduleTodoReminders() {
+	t := &a.todos
+	t.reminderWake.stop()
+	if a.win == nil || t.delivering == nil {
+		return
+	}
+	if next := t.nextReminderAt(); !next.IsZero() {
+		// Recheck wall time periodically in case the system clock changes.
+		t.reminderWake.schedule(min(time.Until(next), time.Minute), a.runTodoReminders)
+	}
+}
+
+func (a *island) runTodoReminders() {
+	a.checkTodoReminders(time.Now(), func(ctx context.Context, item todoItem, finish func(error)) {
+		notice := mygo.NewNotification(mygo.NotificationOptions{
+			ID: todoNotificationPrefix + item.ID, Group: "todos", Title: item.Title,
+			Body: "截止时间 " + item.Due.Format("2006-01-02 15:04"),
+		})
+		go func() {
+			err := notice.ShowContext(ctx)
+			mygo.RunOnMain(func() { finish(err) })
+		}()
+	})
+	a.scheduleTodoReminders()
 }
 
 func (a *island) watchTodoReminders() {
 	t := &a.todos
 	t.delivering = make(map[string]context.CancelFunc)
-	done := make(chan struct{})
+	off := mygo.Power.OnResume(a.runTodoReminders)
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
-		close(done)
+		off()
+		t.reminderWake.stop()
 		for _, cancel := range t.delivering {
 			cancel()
 		}
 	})
-	check := func() {
-		a.checkTodoReminders(time.Now(), func(ctx context.Context, item todoItem, finish func(error)) {
-			notice := mygo.NewNotification(mygo.NotificationOptions{
-				ID: "todo-" + item.ID, Group: "todos", Title: item.Title,
-				Body: "截止时间 " + item.Due.Format("2006-01-02 15:04"),
-			})
-			go func() {
-				err := notice.ShowContext(ctx)
-				mygo.RunOnMain(func() { finish(err) })
-			}()
-		})
-	}
-	check()
-	go func() {
-		tick := time.NewTicker(5 * time.Second)
-		defer tick.Stop()
-		for {
-			select {
-			case <-tick.C:
-				mygo.RunOnMain(check)
-			case <-done:
-				return
-			}
-		}
-	}()
+	a.runTodoReminders()
 }
