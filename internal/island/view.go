@@ -66,6 +66,10 @@ func (a *island) view(c *ui.Context) {
 	a.updateBattery()
 	a.updateIdleWeather()
 	a.advanceCapsuleAlert(c.Now())
+	// Release deleted rows on time even if the user left the todo panel.
+	if undo := a.todos.pendingUndo(c.Now()); undo != nil {
+		c.After(undo.expires.Sub(c.Now()))
+	}
 	if !a.moving {
 		a.retargetWindow(c.Now())
 		a.scheduleWindowFrame(time.Now().Add(windowFrameInterval))

@@ -181,7 +181,7 @@ func TestTodoRepeatDebounceClearCompletedOverdueAndQuickAdd(t *testing.T) {
 		t.Fatalf("expected '买牛奶' to be saved via Enter, got %+v", a.todos.items)
 	}
 
-	// 4. Repeating todo checkbox shows next-due toast and debounces rapid clicks within 400ms.
+	// 4. Repeating todo checkbox advances the deadline and debounces rapid clicks within 400ms.
 	listView := ui.NewTester(func(c *ui.Context) {
 		a.todoList(c, "")
 	}, panelWidth, todoListHeight)

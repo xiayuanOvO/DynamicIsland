@@ -21,6 +21,7 @@ const (
 	todoRepeatWeekdays     = "weekdays"
 	todoRepeatWeekly       = "weekly"
 	todoRepeatDebounce     = 400 * time.Millisecond
+	todoUndoDuration       = 8 * time.Second
 	todoNotificationPrefix = "todo-"
 )
 
@@ -87,6 +88,7 @@ func (item todoItem) canSnooze(now time.Time) bool {
 
 type todoComponent struct {
 	items        []todoItem
+	undo         *todoUndo
 	open         bool
 	revealID     string
 	draft        *todoDraft
@@ -96,6 +98,21 @@ type todoComponent struct {
 	delivering   map[string]context.CancelFunc
 	reminderWake refreshTimer
 	rescheduled  map[string]time.Time
+}
+
+// Keep only the affected rows. Other reminders can finish during the undo window.
+type todoUndo struct {
+	items   []todoItem
+	index   int
+	status  string
+	expires time.Time
+}
+
+func (t *todoComponent) pendingUndo(now time.Time) *todoUndo {
+	if t.undo != nil && !now.Before(t.undo.expires) {
+		t.undo = nil
+	}
+	return t.undo
 }
 
 func (t *todoComponent) next() *todoItem {
@@ -129,6 +146,7 @@ func (a *island) todosPath() string {
 }
 
 func (a *island) loadTodos() {
+	a.todos.undo = nil
 	var items []todoItem
 	data, err := os.ReadFile(a.todosPath())
 	if errors.Is(err, os.ErrNotExist) {
@@ -162,20 +180,21 @@ func (a *island) loadTodos() {
 }
 
 func (a *island) changeTodo(item todoItem, remove bool) bool {
-	ok, _ := a.changeTodoAt(item, remove, time.Now())
-	return ok
+	return a.changeTodoAt(item, remove, time.Now())
 }
 
-func (a *island) changeTodoAt(item todoItem, remove bool, now time.Time) (bool, time.Time) {
+func (a *island) changeTodoAt(item todoItem, remove bool, now time.Time) bool {
 	defer measurePerformance().finish("操作/修改待办")
 	t := &a.todos
 	index := slices.IndexFunc(t.items, func(other todoItem) bool { return other.ID == item.ID })
-	items := slices.Clone(t.items)
-	var rescheduledDue time.Time
+	before := t.items
+	items := slices.Clone(before)
+	completing := index >= 0 && item.Done && !before[index].Done
+	rescheduled := false
 	switch {
 	case remove:
 		if index < 0 {
-			return false, time.Time{}
+			return false
 		}
 		items = slices.Delete(items, index, index+1)
 	case index < 0:
@@ -185,14 +204,14 @@ func (a *island) changeTodoAt(item todoItem, remove bool, now time.Time) (bool, 
 		// The editor may have opened before a notification was delivered.
 		// Only carry live reminder state across edits to the same schedule.
 		item.SnoozeUntil = time.Time{}
-		if item.Done && !previous.Done && item.Repeat != todoRepeatNone && !item.Due.IsZero() {
+		if completing && item.Repeat != todoRepeatNone && !item.Due.IsZero() {
 			if last, ok := t.rescheduled[item.ID]; ok && now.Sub(last) < todoRepeatDebounce {
-				return false, time.Time{}
+				return false
 			}
 			item.Due = nextTodoDue(item.Due, item.Repeat, now)
 			item.Done = false
 			item.Notified = false
-			rescheduledDue = item.Due
+			rescheduled = true
 		} else if previous.Due.Equal(item.Due) && previous.LeadMinutes == item.LeadMinutes {
 			item.Notified = previous.Notified
 			if item.hasReminder() {
@@ -205,15 +224,24 @@ func (a *island) changeTodoAt(item todoItem, remove bool, now time.Time) (bool, 
 	}
 	sortTodos(items)
 	if !a.commitTodoChange(items, index) {
-		return false, time.Time{}
+		return false
 	}
-	if !rescheduledDue.IsZero() {
+	if remove || completing {
+		status := "已完成待办"
+		if remove {
+			status = "已删除待办"
+		} else if rescheduled {
+			status = "下次 " + formatTodoNextDue(item.Due, now)
+		}
+		t.undo = &todoUndo{items: []todoItem{before[index]}, index: index, status: status, expires: now.Add(todoUndoDuration)}
+	}
+	if rescheduled {
 		if t.rescheduled == nil {
 			t.rescheduled = make(map[string]time.Time)
 		}
 		t.rescheduled[item.ID] = now
 	}
-	return true, rescheduledDue
+	return true
 }
 
 func (a *island) snoozeTodo(id string, until, now time.Time) bool {
@@ -255,7 +283,7 @@ func (a *island) commitTodoChange(items []todoItem, previousIndex int) bool {
 			mygo.NewNotification(mygo.NotificationOptions{ID: todoNotificationPrefix + old.ID}).Close()
 		}
 	}
-	t.items, t.problem = items, ""
+	t.items, t.problem, t.undo = items, "", nil
 	a.scheduleTodoReminders()
 	if a.win != nil {
 		a.win.Invalidate()
@@ -270,26 +298,44 @@ func (a *island) dismissTodoAlert(id string) {
 	}
 }
 
-func (a *island) clearCompletedTodos() bool {
+func (a *island) clearCompletedTodos(now time.Time) bool {
 	t := &a.todos
-	remaining := make([]todoItem, 0, len(t.items))
-	for _, item := range t.items {
-		if !item.Done {
-			remaining = append(remaining, item)
-		}
-	}
-	if len(remaining) == len(t.items) {
-		return true
-	}
-	if err := saveJSON(a.todosPath(), remaining); err != nil {
-		log.Printf("clear completed todos: %v", err)
-		t.problem = "待办保存失败"
+	// sortTodos keeps all completed rows together at the end.
+	first := slices.IndexFunc(t.items, func(item todoItem) bool { return item.Done })
+	if first < 0 {
 		return false
 	}
-	t.items, t.problem = remaining, ""
-	if a.win != nil {
-		a.win.Invalidate()
+	completed := t.items[first:]
+	if !a.commitTodoChange(slices.Clone(t.items[:first]), -1) {
+		return false
 	}
+	t.undo = &todoUndo{
+		items: slices.Clone(completed), index: first, expires: now.Add(todoUndoDuration),
+		status: fmt.Sprintf("已清空 %d 项", len(completed)),
+	}
+	return true
+}
+
+func (a *island) undoTodoChange(now time.Time) bool {
+	t := &a.todos
+	undo := t.pendingUndo(now)
+	if undo == nil || t.draft != nil {
+		return false
+	}
+	// A completed item may have moved to a different row or advanced to
+	// the next occurrence. Remove that version before restoring its old slot.
+	id := undo.items[0].ID
+	index := slices.IndexFunc(t.items, func(item todoItem) bool { return item.ID == id })
+	items := slices.Clone(t.items)
+	if index >= 0 {
+		items = slices.Delete(items, index, index+1)
+	}
+	items = slices.Insert(items, undo.index, undo.items...)
+	if !a.commitTodoChange(items, index) {
+		undo.expires = now.Add(todoUndoDuration)
+		return false
+	}
+	delete(t.rescheduled, id)
 	return true
 }
 

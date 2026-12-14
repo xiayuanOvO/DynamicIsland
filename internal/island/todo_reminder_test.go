@@ -111,7 +111,7 @@ func TestTodoSnoozeEditCompleteAndCancel(t *testing.T) {
 			}
 			edited := a.todos.items[0]
 			tc.edit(&edited)
-			if ok, _ := a.changeTodoAt(edited, false, now); !ok {
+			if !a.changeTodoAt(edited, false, now) {
 				t.Fatal("edit failed")
 			}
 			a.loadTodos()

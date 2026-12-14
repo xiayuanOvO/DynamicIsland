@@ -294,7 +294,7 @@ func (a *island) stageTodoPanel(c *ui.Context) {
 	if card.Hovered() {
 		card.Background(colors.cardHover)
 	}
-	quickAdded := false
+	headerAction := false
 	pendingCount := 0
 	for _, item := range a.todos.items {
 		if item.Done {
@@ -312,9 +312,10 @@ func (a *island) stageTodoPanel(c *ui.Context) {
 					TextColor(c.Theme().Accent)
 			}
 			ui.Box(c).Grow(1)
+			headerAction = a.todoUndoButton(c, 22)
 			if iconButton(c.Key("quick-add-todo"), plusIcon, "新建待办").Size(22, 22).Radius(6).
 				Disabled(a.todos.loadFailed).Clicked() {
-				quickAdded = true
+				headerAction = true
 				a.openNewTodo(c.Now())
 			}
 		})
@@ -330,13 +331,7 @@ func (a *island) stageTodoPanel(c *ui.Context) {
 					break
 				}
 				ui.Row(c.Key(item.ID)).FillWidth().Height(30).Shrink(0).Gap(7).AlignItems(ui.Center).Children(func() {
-					done := item.Done
-					if ui.Checkbox(c.Key("done"), &done, "").Label("完成状态 " + item.Title).Changed() {
-						item.Done = done
-						if ok, nextDue := a.changeTodoAt(item, false, c.Now()); ok && !nextDue.IsZero() {
-							c.Toast("已完成，下次：" + formatTodoNextDue(nextDue, c.Now()))
-						}
-					}
+					a.todoCheckbox(c, item)
 					ui.Text(c, item.Title).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").
 						FontSize(12.5).FontWeight(550).TextColor(c.Theme().Text)
 					if !item.Due.IsZero() {
@@ -354,7 +349,7 @@ func (a *island) stageTodoPanel(c *ui.Context) {
 			}
 		})
 	})
-	if card.Clicked() && !quickAdded {
+	if card.Clicked() && !headerAction {
 		a.openTodos()
 	}
 }

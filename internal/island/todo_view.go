@@ -152,6 +152,7 @@ func (a *island) todoList(c *ui.Context, revealID string) {
 			a.extendHoverGrace()
 		})
 		ui.Text(c, "待办事项").Grow(1).FontSize(detailTitleFontSize).FontWeight(650).TextColor(c.Theme().Text)
+		a.todoUndoButton(c, detailHeaderHeight)
 		if ui.PrimaryButton(c.Key("add"), "新建待办").Label("新建待办").Height(detailHeaderHeight).Disabled(t.loadFailed).Clicked() {
 			t.draft = &todoDraft{item: todoItem{Due: c.Now().Add(time.Hour).Truncate(time.Minute), LeadMinutes: 15}}
 		}
@@ -178,8 +179,8 @@ func (a *island) todoList(c *ui.Context, revealID string) {
 						clearBtn.Children(func() {
 							ui.Text(c, "清空已完成").FontSize(11).TextColor(c.Theme().TextMuted)
 						})
-						if clearBtn.Clicked() {
-							a.clearCompletedTodos()
+						if clearBtn.Clicked() && a.clearCompletedTodos(c.Now()) {
+							c.Announce(t.undo.status + "，可撤销")
 						}
 					})
 				}
@@ -196,14 +197,7 @@ func (a *island) todoList(c *ui.Context, revealID string) {
 					})
 				}
 				row.Children(func() {
-					done := item.Done
-					if ui.Checkbox(c.Key("done"), &done, "").Label("完成状态 " + item.Title).Changed() {
-						updated := item
-						updated.Done = done
-						if ok, nextDue := a.changeTodoAt(updated, false, c.Now()); ok && !nextDue.IsZero() {
-							c.Toast("已完成，下次：" + formatTodoNextDue(nextDue, c.Now()))
-						}
-					}
+					a.todoCheckbox(c, item)
 					edit := ui.ButtonBase(c.Key("edit")).Column().Grow(1).MinWidth(0).Height(46).Justify(ui.Center).AlignItems(ui.Stretch).TextAlign(ui.Start).
 						Gap(2).Radius(6).Cursor(ui.CursorPointer).Label("编辑 " + item.Title)
 					edit.Children(func() {
@@ -239,6 +233,52 @@ func (a *island) todoList(c *ui.Context, revealID string) {
 			}
 		})
 	}
+}
+
+func (a *island) todoCheckbox(c *ui.Context, item todoItem) {
+	done := item.Done
+	if !ui.Checkbox(c.Key("done"), &done, "").Label("完成状态 " + item.Title).Changed() {
+		return
+	}
+	// Unchecking the just-completed row should restore its snooze, too.
+	if undo := a.todos.pendingUndo(c.Now()); !done && undo != nil && undo.items[0].ID == item.ID {
+		a.undoTodoChange(c.Now())
+		return
+	}
+	item.Done = done
+	if a.changeTodoAt(item, false, c.Now()) && a.todos.undo != nil {
+		c.Announce(a.todos.undo.status + "，可撤销")
+	}
+}
+
+func (a *island) todoUndoButton(c *ui.Context, height float32) bool {
+	t := &a.todos
+	undo := t.pendingUndo(c.Now())
+	if undo == nil || t.draft != nil {
+		return false
+	}
+	status, color := undo.status, c.Theme().TextMuted
+	if !t.open && t.problem != "" {
+		status, color = t.problem, colorsFor(c.Theme().Dark).problem
+	}
+	ui.Text(c, status).MinWidth(0).SingleLine().Ellipsis("…").FontSize(11).TextColor(color)
+	button := ui.ButtonBase(c.Key("undo")).Height(height).Shrink(0).Padding(0, 6).Radius(6).
+		Center().Cursor(ui.CursorPointer).Label("撤销")
+	if button.Hovered() {
+		button.Background(c.Theme().SurfaceHover)
+	}
+	button.Children(func() {
+		ui.Text(c, "撤销").FontSize(12).FontWeight(600).TextColor(c.Theme().Accent)
+	})
+	if !button.Clicked() && !c.Shortcut(ui.Cmd, ui.KeyZ) {
+		return false
+	}
+	if a.undoTodoChange(c.Now()) {
+		c.Announce("已撤销")
+	} else {
+		c.Announce(t.problem)
+	}
+	return true
 }
 
 func (a *island) todoSnoozeButton(c *ui.Context, item todoItem) {
@@ -363,8 +403,9 @@ func (a *island) todoEditor(c *ui.Context, d *todoDraft, schedule float32) {
 		}
 	})
 	ui.Row(c.Key("form-actions")).FillWidth().Height(todoEditorRow).Shrink(0).Gap(8).AlignItems(ui.Center).Children(func() {
-		if existing && iconButton(c.Key("delete"), trashIcon, "删除待办").Clicked() && a.changeTodo(d.item, true) {
+		if existing && iconButton(c.Key("delete"), trashIcon, "删除待办").Clicked() && a.changeTodoAt(d.item, true, c.Now()) {
 			a.todos.closeEditor()
+			c.Announce(a.todos.undo.status + "，可撤销")
 		}
 		ui.Box(c).Grow(1)
 		if ui.Button(c.Key("cancel"), "取消").Height(todoEditorRow).Clicked() {
