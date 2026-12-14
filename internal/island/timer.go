@@ -668,13 +668,93 @@ func (a *island) stageTimerPanel(c *ui.Context) {
 	})
 }
 
+// Align redraws to the rounded-up clock. A small ring without a readout
+// only needs a fraction of a pixel of progress per update.
+func (t *timerComponent) scheduleCompactTimer(c *ui.Context, clock bool) {
+	if t.phase != timerRunning {
+		return
+	}
+	step := time.Second
+	if !clock {
+		step = max(step, t.total/120)
+	}
+	if left := t.timeLeft(c.Now()); left > 0 {
+		c.After((left-time.Nanosecond)%step + time.Nanosecond)
+	}
+}
+
+// Keep the ring anchored at the right edge as its readout opens to the left.
+func (a *island) mediaTimerButton(c *ui.Context, alpha, shiftY float32, interactive, canClick bool) (float32, bool) {
+	const size = 32
+	t := &a.timer
+	btn := ui.ButtonBase(c.Key("media-timer")).Absolute().Top(4).Right(4).Height(size).
+		Opacity(alpha).Translate(0, shiftY).Radius(size/2).Padding(0, 6).Gap(6).
+		AlignItems(ui.Center).Justify(ui.End).Cursor(ui.CursorPointer).Label("查看倒计时").
+		IgnoreInput(!interactive)
+	if interactive {
+		btn.HandleInput(a.capsuleInput)
+	}
+	peek := interactive && (btn.Hovered() || btn.FocusVisible())
+	t.scheduleCompactTimer(c, peek)
+	width := float32(size)
+	paused := t.phase == timerPaused
+	var clock string
+	if peek {
+		clock = formatTimerClock(t.timeLeft(c.Now()))
+		status := string(t.stage)
+		if paused {
+			status += "已暂停"
+		}
+		btn.Description(status + " 剩余 " + clock)
+		width += 48
+		if len(clock) > len("00:00") {
+			width += 18
+		}
+		if t.stage != timerCountdown {
+			width += 30
+		}
+		btn.Background(c.Theme().SurfaceHover)
+	}
+	color := c.Theme().Accent
+	if paused {
+		color = c.Theme().TextMuted
+	}
+	fraction := t.progress(c.Now())
+	btn.Width(width).Children(func() {
+		if peek {
+			if t.stage != timerCountdown {
+				ui.Text(c, string(t.stage)).FontSize(11).SingleLine().TextColor(c.Theme().Text)
+			}
+			ui.Text(c, clock).FontSize(12).FontWeight(650).FontFeatures("tnum").
+				SingleLine().TextColor(color)
+		}
+		ui.Box(c.Key("ring")).Size(20, 20).Shrink(0).Center().Draw(func(p *ui.Painter, r ui.Rect) {
+			drawTimerRing(p, r, 8, 2.25, fraction, color, p.Theme().Text.Alpha(0.18))
+			if !paused {
+				x, y := r.X+r.W/2, r.Y+r.H/2
+				var hands ui.Path
+				hands.MoveTo(x, y-4)
+				hands.LineTo(x, y)
+				hands.LineTo(x+3, y+1.5)
+				p.StrokePath(&hands, 1.4, color)
+			}
+		}).Children(func() {
+			if paused {
+				ui.Icon(c, pauseIcon).Size(10, 10).TextColor(color).Label("倒计时已暂停")
+			}
+		})
+	})
+	if interactive && btn.Clicked() && canClick {
+		a.openTimer()
+	}
+	return width, peek
+}
+
 func (a *island) compactTimerView(c *ui.Context, docked bool, alpha, offset, shiftY float32) {
 	now := c.Now()
 	a.checkTimer(now)
 	t := &a.timer
-	if t.phase == timerRunning {
-		c.After(200 * time.Millisecond)
-	}
+	t.scheduleCompactTimer(c, !docked)
 	frac := t.progress(now)
 	rem := t.timeLeft(now)
 	text := c.Theme().Text

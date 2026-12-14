@@ -184,6 +184,7 @@ func (a *island) header(c *ui.Context, open float32) bool {
 	}
 	header := ui.Row(c.Key("header")).FillWidth().Height(height).Shrink(0).
 		Padding(0, 22).Gap(8).AlignItems(ui.Center)
+	canClick := true
 	if a.expanded {
 		header.DragWindow().Cursor(ui.CursorGrab)
 	} else {
@@ -193,7 +194,8 @@ func (a *island) header(c *ui.Context, open float32) bool {
 		if _, held := header.PressedButton(); press != nil && press.released && !held {
 			a.press = nil
 		}
-		if header.Clicked() && (press == nil || (press.released && !press.moved)) {
+		canClick = press == nil || (press.released && !press.moved)
+		if header.Clicked() && canClick {
 			if alertActive && a.alert.kind == capsuleAlertTodo {
 				a.openTodoCapsule()
 			} else if alertActive && a.alert.kind == capsuleAlertTimer {
@@ -242,10 +244,15 @@ func (a *island) header(c *ui.Context, open float32) bool {
 			if showLyric {
 				mediaWidth = float32(compactMediaLyricWidth - 20)
 			}
+			var timerInset float32
+			var peekTimer bool
+			if !docked && a.timer.active() && !a.settings.StageRailHidden[widgetTimer] {
+				timerInset, peekTimer = a.mediaTimerButton(c, baseAlpha, baseShiftY, !a.expanded && !alertActive, canClick)
+			}
 			if docked {
 				mediaHeight = compactHeight
 				mediaWidth, waveInset, bandsPerBar = 18, 0, 13
-			} else if !showLyric && track.Rate > 0 {
+			} else if !showLyric && !peekTimer && track.Rate > 0 {
 				position := track.Elapsed(now)
 				next := float64(int(position) + 1)
 				if track.Duration <= 0 || next <= track.Duration {
@@ -255,6 +262,7 @@ func (a *island) header(c *ui.Context, open float32) bool {
 			ui.Box(c.Key("compact-media")).Absolute().Left(0).Right(0).Top(0).Height(mediaHeight).
 				Opacity(baseAlpha).Translate(offset, baseShiftY).IgnoreInput(true).Center().Children(func() {
 				if showLyric {
+					lineWidth := max(1, mediaWidth-coverSize-8-timerInset)
 					line := strings.TrimSpace(a.lyrics.rows[1])
 					if line == "" {
 						line = track.Title
@@ -273,22 +281,30 @@ func (a *island) header(c *ui.Context, open float32) bool {
 								c.After(200 * time.Millisecond)
 							}
 						}
-						ui.Box(c.Key("compact-lyric-wave")).Absolute().Right(6).Bottom(0).
-							Size(156, 26).IgnoreInput(true).Label("歌词律动").
+						ui.Box(c.Key("compact-lyric-wave")).Absolute().Right(6+timerInset).Bottom(0).
+							Size(min(156, lineWidth), 26).IgnoreInput(true).Label("歌词律动").
 							Draw(func(p *ui.Painter, r ui.Rect) {
 								paintCompactBlurredPeakSpectrum(p, r, a.media.wave[:], a.media.wavePeaks[:], fraction, a.settings.waveColor(a.media.artworkColor, c.Theme().Dark))
 							})
 					}
-					ui.Row(c.Key("compact-lyric-row")).Size(mediaWidth, mediaHeight).Shrink(0).
+					ui.Row(c.Key("compact-lyric-row")).Size(mediaWidth, mediaHeight).Padding(0, timerInset, 0, 0).Shrink(0).
 						Gap(8).AlignItems(ui.Center).Children(func() {
 						a.media.cover(c.Key("compact-cover"), coverSize)
-						a.compactLyricContent(c, line, max(1, mediaWidth-coverSize-8), mediaHeight)
+						a.compactLyricContent(c, line, lineWidth, mediaHeight)
 					})
 					return
 				}
 				showWave = true
 				ui.Box(c).Size(mediaWidth, mediaHeight).Shrink(0).Children(func() {
-					ui.Box(c.Key("compact-wave")).Absolute().Left(waveInset).Right(waveInset).
+					left, right := waveInset, waveInset+timerInset
+					if peekTimer {
+						left, right = coverSize+10, timerInset
+						if mediaWidth-left-right < 52 {
+							// Use the four-bar dock layout when the clock needs more room.
+							bandsPerBar = 13
+						}
+					}
+					ui.Box(c.Key("compact-wave")).Absolute().Left(left).Right(right).
 						Top((mediaHeight - waveHeight) / 2).Height(waveHeight).Label("播放律动").
 						Draw(func(p *ui.Painter, r ui.Rect) {
 							paintMediaBars(p, r, a.media.wave[:], bandsPerBar, 1, a.settings.waveColor(a.media.artworkColor, c.Theme().Dark))
@@ -296,8 +312,10 @@ func (a *island) header(c *ui.Context, open float32) bool {
 					if !docked {
 						a.media.cover(c.Key("compact-cover"), coverSize).
 							Absolute().Left(0).Top((mediaHeight - coverSize) / 2)
+					}
+					if !docked && !peekTimer {
 						ui.Text(c.Key("compact-time"), mediaTime(track.Elapsed(now))).
-							Absolute().Right(0).Top((mediaHeight-16)/2).Size(timeWidth, 16).
+							Absolute().Right(timerInset).Top((mediaHeight-16)/2).Size(timeWidth, 16).
 							SingleLine().TextAlign(ui.Center).FontSize(11.5).FontWeight(600).TextColor(c.Theme().Text.Alpha(0.72))
 					}
 				})
